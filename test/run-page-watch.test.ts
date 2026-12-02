@@ -7,7 +7,8 @@ import {
   type PageWatchSchedule,
 } from "../src/page-watch/run.ts";
 import type { InvalidUrlCellOffset } from "../src/integrations/style-invalid-urls.ts";
-import type { Notifier } from "../src/page-watch/ports.ts";
+import { formatInvalidUrlsMessage, type InvalidUrlsAlert } from "../src/integrations/telegram-format.ts";
+import type { InvalidUrlsNotifier } from "../src/page-watch/ports.ts";
 
 type ToolRequest = Readonly<{
   name: string;
@@ -20,13 +21,13 @@ function textResult(value: unknown): Readonly<{
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
 
-function collectingNotifier(): Readonly<{ notifier: Notifier; notifications: string[] }> {
+function collectingNotifier(): Readonly<{ notifier: InvalidUrlsNotifier; notifications: string[] }> {
   const notifications: string[] = [];
   return {
     notifications,
     notifier: {
-      send: async (text: string): Promise<void> => {
-        notifications.push(text);
+      sendInvalidUrls: async (alert: InvalidUrlsAlert): Promise<void> => {
+        notifications.push(formatInvalidUrlsMessage(alert).text);
       },
     },
   };
@@ -93,7 +94,7 @@ test("skips invalid URL entries and notifies the admin with their locations", as
   assert.equal(notifications.length, 1);
   const message = notifications[0];
   assert.match(message, /not a url/);
-  assert.match(message, /urls row 2, column 1/);
+  assert.match(message, /row 2, column 1/);
   assert.match(message, /2 valid URLs will still be checked\./);
   assert.deepEqual(styledCells, [{ row: 2, column: 1 }]);
 });
@@ -118,8 +119,8 @@ test("reports that no pages will be checked when every URL entry is invalid", as
   assert.equal(notifications.length, 1);
   const message = notifications[0];
   assert.match(message, /oops/);
-  assert.match(message, /urls row 1, column 1/);
-  assert.match(message, /urls row 2, column 1: ""/);
+  assert.match(message, /row 1, column 1/);
+  assert.match(message, /row 2, column 1: ""/);
   assert.match(message, /No pages will be checked\./);
   assert.deepEqual(styledCells, [
     { row: 1, column: 1 },
@@ -138,8 +139,8 @@ test("propagates admin notification failures instead of suppressing them", async
       throw new Error(`Unexpected range: ${rangeName}`);
     },
   };
-  const notifier: Notifier = {
-    send: async (): Promise<void> => {
+  const notifier: InvalidUrlsNotifier = {
+    sendInvalidUrls: async (): Promise<void> => {
       throw new Error("telegram is down");
     },
   };

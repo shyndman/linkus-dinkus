@@ -117,6 +117,15 @@ class BookmarkRulesTest(unittest.TestCase):
         self.assertEqual(self.sheet.matching_rows(identity(direct)), [])
         self.assertIn(list(identity(self.job)), self.sheet.rows())
 
+    def test_user_remove_and_lookup_support_toggling_and_summarization(self) -> None:
+        self.assertEqual(self.operations.lookup("token"), self.job)
+        self.assertIsNone(self.operations.lookup("unknown"))
+        self.assertEqual(self.operations.remove("token"), "removed")
+        self.assertEqual(self.sheet.matching_rows(identity(self.job)), [])
+        self.assertEqual(self.operations.remove("token"), "not-saved")
+        self.assertEqual(self.operations.save("token"), "saved")
+        self.assertEqual(self.operations.remove("unknown"), "unavailable")
+
 
 if __name__ == "__main__":
     unittest.main()

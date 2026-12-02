@@ -1,5 +1,8 @@
 import type { BookmarkStore } from "../bookmarks/store.ts";
-import type { ExtractedJob, JobIdentity } from "./jobs.ts";
+import type { WrapUpBuilder } from "../chat/wrap-up.ts";
+import type { InvalidUrlsAlert } from "../integrations/telegram-format.ts";
+import type { JobFeedTelegramNotifier } from "../integrations/telegram.ts";
+import type { ExtractedJob } from "./jobs.ts";
 import type { SnapshotComparison } from "../snapshots/compare.ts";
 import type {
   CanonicalSnapshotPath,
@@ -89,13 +92,13 @@ export type ChangeJudge = Readonly<{
   run: (task: JudgeAgentTask) => Promise<JudgmentResult>;
 }>;
 
-export type Notifier = Readonly<{
-  send: (text: string) => Promise<void>;
+export type InvalidUrlsNotifier = Readonly<{
+  sendInvalidUrls: (alert: InvalidUrlsAlert) => Promise<void>;
 }>;
+
 export type RetryClock = Readonly<{
   wait: (milliseconds: number) => Promise<void>;
 }>;
-
 
 export type PageWatchDependencies = Readonly<{
   pageState: PageStateStore;
@@ -110,8 +113,8 @@ export type PageWatchDependencies = Readonly<{
   zeroJobInspector: Readonly<{
     run: (task: ZeroJobInspectionTask) => Promise<JudgmentResult>;
   }>;
-  notifier: Notifier;
-  jobNotifier: Readonly<{ send: (job: JobIdentity) => Promise<void> }>;
+  jobFeed: JobFeedTelegramNotifier;
+  wrapUp: WrapUpBuilder;
   bookmarks: BookmarkStore;
   retryClock: RetryClock;
 }>;
