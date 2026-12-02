@@ -73,7 +73,7 @@ jobs:
             test -w /usr/lib/linkus-dinkus/cache
             test -r /opt/linkus-dinkus/.omp/mcp.json
             PYTHONPATH=/opt/linkus-dinkus/service /opt/linkus-dinkus/service/.venv/bin/python -c "import linkus_service"
-            node --import tsx --input-type=module --eval "import 'cheerio'; console.log(process.version)" -- /var/lib/linkus-dinkus
+            node --import tsx --input-type=module --eval "import \"cheerio\"; console.log(process.version)" -- /var/lib/linkus-dinkus
           '
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'

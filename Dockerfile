@@ -82,7 +82,8 @@ RUN userdel ubuntu \
         --create-home \
         --shell /usr/sbin/nologin \
         linkus-dinkus \
-    && chmod 0700 /var/lib/linkus-dinkus
+    && chmod 0700 /var/lib/linkus-dinkus \
+    && chown --recursive linkus-dinkus:linkus-dinkus /usr/lib/linkus-dinkus/cache
 
 WORKDIR /opt/linkus-dinkus
 
