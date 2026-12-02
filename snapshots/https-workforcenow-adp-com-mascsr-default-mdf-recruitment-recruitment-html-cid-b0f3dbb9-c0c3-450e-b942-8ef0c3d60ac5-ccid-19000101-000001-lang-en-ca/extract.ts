@@ -2,6 +2,13 @@ import { readFileSync } from "node:fs";
 import * as cheerio from "cheerio";
 
 const EMPTY_RESULT_MARKDOWN = "# Job Openings\n\nWe currently have no open positions.\n";
+const TILE_HEADING_SELECTOR = "#tileCurrentOpenings";
+const JOB_CARD_SELECTOR = "div[id^='job_item_view_main_div_']";
+const TITLE_SELECTOR = "sdf-link[id^='lblTitle_']";
+// The openings heading reports the rendered count and the total, for example
+// "Current Openings (5 of 5)". The tile renders at most ten openings and offers
+// a "View All" button, so the total exceeds the rendered count on long lists.
+const REPORTED_COUNT_PATTERN = /\((\d+)\s+of\s+(\d+)\)/;
 
 interface Job {
   title: string;
@@ -29,12 +36,26 @@ function main(): void {
 
   const $ = cheerio.load(html);
 
+  // The openings heading renders in every state, including the empty state, so
+  // its presence shows the ADP application reached the openings area.
+  const heading = clean($(TILE_HEADING_SELECTOR).first().text());
+  if (heading.length === 0) {
+    throw new Error(`the ADP openings heading (${TILE_HEADING_SELECTOR}) is not in the snapshot`);
+  }
+
+  const reportedCountMatch = REPORTED_COUNT_PATTERN.exec(heading);
+  if (reportedCountMatch === null) {
+    throw new Error(`the openings heading ("${heading}") does not report its rendered and total counts`);
+  }
+  const renderedCount = Number(reportedCountMatch[1]);
+  const totalCount = Number(reportedCountMatch[2]);
+
   // Each job is rendered in a container whose id encodes the requisition id:
   // job_item_view_main_div_<requisitionId>_1
   const jobs: Job[] = [];
-  $("div[id^='job_item_view_main_div_']").each((_index, element) => {
+  $(JOB_CARD_SELECTOR).each((_index, element) => {
     const $card = $(element);
-    const title = clean($card.find("sdf-link[id^='lblTitle_']").first().text());
+    const title = clean($card.find(TITLE_SELECTOR).first().text());
     if (!title) throw new Error("The job listing has no title.");
 
     const location = clean($card.find(".current-opening-locations").text());
@@ -46,16 +67,22 @@ function main(): void {
     jobs.push({ title, location, link });
   });
 
+  // The heading reports the rendered openings count and the total, for example
+  // "Current Openings (5 of 5)". A zero count is a valid empty result without
+  // any explicit site statement, but a nonzero total with no rendered job means
+  // the tile never rendered its job list.
   if (jobs.length === 0) {
-    // The openings tile is part of the page shell on every load, so it gates
-    // a zero count: without it the ADP application never loaded.
-    const openingsCountText = clean($("#tileCurrentOpenings").first().text());
-    if (openingsCountText.length === 0) {
-      console.error("extract: ADP openings tile (#tileCurrentOpenings) not found in snapshot");
-      process.exit(1);
+    if (totalCount !== 0) {
+      throw new Error(`the snapshot reports ${totalCount} openings but the tile rendered no jobs`);
     }
     process.stdout.write(`${JSON.stringify({ markdown: EMPTY_RESULT_MARKDOWN, jobCount: 0, jobs: [] })}\n`);
     return;
+  }
+
+  // A rendered count different from the rendered job cards means the job list
+  // rendered partially.
+  if (renderedCount !== jobs.length) {
+    throw new Error(`the snapshot reports ${renderedCount} rendered openings but the job list holds ${jobs.length}`);
   }
 
   const lines = jobs
@@ -63,7 +90,7 @@ function main(): void {
     .sort((a, b) => a.title.localeCompare(b.title))
     .map((job) => {
       const suffix = job.location ? ` (${job.location})` : "";
-      return job.link ? `- ${job.title}${suffix}: ${job.link}` : `- ${job.title}${suffix}`;
+      return `- ${job.title}${suffix}`;
     });
 
   process.stdout.write(`${JSON.stringify({ markdown: `# Job Openings\n\n${lines.join("\n")}\n`, jobCount: jobs.length, jobs: jobs.map(({ title, link }) => ({ title, link })) })}\n`);
