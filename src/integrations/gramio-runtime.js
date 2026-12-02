@@ -1,1 +1,1 @@
-export { Bot } from "gramio";
+export { Bot, MediaUpload } from "gramio";

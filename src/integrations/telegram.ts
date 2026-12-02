@@ -1,190 +1,194 @@
 import type { BookmarkStore } from "../bookmarks/store.ts";
 import type { JobIdentity } from "../page-watch/jobs.ts";
-import { LinkifyIt } from "linkify-it";
-
-import { Bot } from "./gramio-runtime.js";
 import { errorDetail, logger } from "../logger.ts";
+import {
+  Bot,
+  MediaUpload,
+  type TelegramInlineKeyboardMarkup,
+  type TelegramSendDocumentParams,
+  type TelegramSendMessageParams,
+} from "./gramio-runtime.js";
+import {
+  buildJobCardMarkup,
+  formatBookmarkRemovalMessage,
+  formatInvalidUrlsMessage,
+  formatJobCardMessage,
+  formatPageIncidentMessage,
+  formatPageRecoveryMessage,
+  formatPageUpdateMessage,
+  formatProcessFailureMessage,
+  formatWrapUpMessage,
+  type InvalidUrlsAlert,
+  type PageIncidentAlert,
+  type PageRecoveryAlert,
+  type PageUpdateNotice,
+  type ProcessFailureAlert,
+  type TelegramMessage,
+} from "./telegram-format.ts";
 
 import "../runtime.ts";
-const PAGE_CHANGE_SIGNATURE = "-Linkus Dinkus";
-const PAGE_CHANGE_SIGNATURE_SEPARATOR = "\n\n";
+
+const DISABLED_LINK_PREVIEW = { is_disabled: true } as const;
+const PROCESS_LOG_FILENAME = "page-watch.log";
 
 type TelegramEnvironmentName =
   | "TELEGRAM_BOT_TOKEN"
   | "TELEGRAM_CHAT_ID"
   | "TELEGRAM_PAGE_CHANGE_CHAT_ID";
-type TelegramRecipient = Readonly<{
-  name: "admin" | "page-change";
-  chatId: string;
-}>;
-type TelegramMessageEntity = Readonly<{
-  type: "bold" | "italic" | "text_link";
-  offset: number;
-  length: number;
-  url?: string;
-}>;
-type TelegramMessage = Readonly<{
-  text: string;
-  entities: readonly TelegramMessageEntity[];
-}>;
-type TelegramMessageFormatter = (message: string) => TelegramMessage;
-type TelegramBotConstructor = new (token: string) => Readonly<{
+
+export type TelegramBotConstructor = new (token: string) => Readonly<{
   api: Readonly<{
-    sendMessage(parameters: Readonly<{
-      chat_id: string;
-      text: string;
-      entities: readonly TelegramMessageEntity[];
-      reply_markup?: Readonly<{ inline_keyboard: readonly (readonly Readonly<{ text: string; callback_data: string }>[])[] }>;
-    }>): Promise<unknown>;
+    sendMessage(parameters: TelegramSendMessageParams): Promise<unknown>;
+    sendDocument(parameters: TelegramSendDocumentParams): Promise<unknown>;
   }>;
 }>;
-export type TelegramNotifier = (message: string) => Promise<void>;
 
+export type DocumentLoader = (path: string, filename: string) => Promise<File>;
+
+export type DeliveryOptions = Readonly<{
+  silent?: boolean;
+}>;
+
+export type AdminTelegramNotifier = Readonly<{
+  sendProcessFailure: (alert: ProcessFailureAlert) => Promise<void>;
+  sendPageIncident: (alert: PageIncidentAlert) => Promise<void>;
+  sendPageRecovery: (alert: PageRecoveryAlert) => Promise<void>;
+  sendInvalidUrls: (alert: InvalidUrlsAlert) => Promise<void>;
+}>;
+
+export type JobFeedTelegramNotifier = Readonly<{
+  sendJob: (job: JobIdentity, options?: DeliveryOptions) => Promise<void>;
+  sendPageUpdate: (update: PageUpdateNotice, options?: DeliveryOptions) => Promise<void>;
+  sendBookmarkRemoval: (job: JobIdentity, options?: DeliveryOptions) => Promise<void>;
+  sendWrapUp: (summaryLine: string, quip: string | null, options?: DeliveryOptions) => Promise<void>;
+}>;
 
 function requireTelegramEnvironment(name: TelegramEnvironmentName): string {
   const value = process.env[name];
-  if (value) {
-    return value;
-  }
+  if (value) return value;
+
   logger.error("a required Telegram setting is missing.", { setting: name });
   throw new Error(`Missing required environment variable: ${name}`);
 }
-const linkify = new LinkifyIt({ fuzzyEmail: false });
-const COMPACT_LINK_LABEL = "link";
 
-function linkifyMessage(message: string): TelegramMessage {
-  const matches = linkify.match(message) ?? [];
-  let text = "";
-  let cursor = 0;
-  const entities: TelegramMessageEntity[] = [];
-  for (const match of matches) {
-    text += message.slice(cursor, match.index);
-    entities.push({
-      type: "text_link",
-      offset: text.length,
-      length: COMPACT_LINK_LABEL.length,
-      url: match.url,
+async function sendTelegramMessage(
+  bot: InstanceType<TelegramBotConstructor>,
+  chatId: string,
+  channel: "admin-chat" | "job-feed",
+  message: TelegramMessage,
+  options: Readonly<{ silent?: boolean; replyMarkup?: TelegramInlineKeyboardMarkup }> = {},
+): Promise<void> {
+  logger.debug("sending a Telegram message.", {
+    channel,
+    characters: message.text.length,
+    silent: options.silent === true,
+  });
+
+  try {
+    await bot.api.sendMessage({
+      chat_id: chatId,
+      text: message.text,
+      entities: message.entities,
+      link_preview_options: DISABLED_LINK_PREVIEW,
+      ...(options.silent ? { disable_notification: true } : {}),
+      ...(options.replyMarkup !== undefined ? { reply_markup: options.replyMarkup } : {}),
     });
-    text += COMPACT_LINK_LABEL;
-    cursor = match.lastIndex;
+    logger.info("telegram accepted the message.", { channel });
+  } catch (error: unknown) {
+    const detail = errorDetail(error);
+    logger.error("telegram rejected the message.", { channel, error: detail });
+    throw new Error(`Could not send the Telegram message to ${channel}: ${detail}`);
   }
-  text += message.slice(cursor);
-  return { text, entities };
-}
-function formatPlainMessage(message: string): TelegramMessage {
-  return linkifyMessage(message);
 }
 
-function formatPageChangeMessage(message: string): TelegramMessage {
-  const linked = linkifyMessage(message);
-  return {
-    text: `${linked.text}${PAGE_CHANGE_SIGNATURE_SEPARATOR}${PAGE_CHANGE_SIGNATURE}`,
-    entities: [
-      ...linked.entities,
-      {
-        type: "italic",
-        offset: linked.text.length + PAGE_CHANGE_SIGNATURE_SEPARATOR.length,
-        length: PAGE_CHANGE_SIGNATURE.length,
-      },
-    ],
-  };
-}
+async function attachProcessLog(
+  bot: InstanceType<TelegramBotConstructor>,
+  chatId: string,
+  logPath: string,
+  loadDocument: DocumentLoader,
+): Promise<void> {
+  logger.debug("attaching the process log to the admin chat.", { logPath });
 
-
-function createTelegramNotifier(
-  recipients: readonly TelegramRecipient[],
-  formatMessage: TelegramMessageFormatter,
-  BotClass: TelegramBotConstructor,
-): TelegramNotifier {
-  const bot = new BotClass(requireTelegramEnvironment("TELEGRAM_BOT_TOKEN"));
-  logger.debug("telegram notifier is ready.", { recipients: recipients.length });
-  return async (message: string): Promise<void> => {
-    const formattedMessage = formatMessage(message);
-    logger.debug("sending a Telegram notification.", {
-      characters: formattedMessage.text.length,
-      recipients: recipients.length,
+  try {
+    const document = await loadDocument(logPath, PROCESS_LOG_FILENAME);
+    await bot.api.sendDocument({
+      chat_id: chatId,
+      document,
+      disable_notification: true,
     });
-    await Promise.all(recipients.map(async (recipient: TelegramRecipient): Promise<void> => {
-      try {
-        await bot.api.sendMessage({ chat_id: recipient.chatId, ...formattedMessage });
-        logger.info("telegram accepted the notification.", { recipient: recipient.name });
-      } catch (error: unknown) {
-        const detail = errorDetail(error);
-        logger.error("telegram rejected the notification.", {
-          error: detail,
-          recipient: recipient.name,
-        });
-        throw new Error(`Could not send the Telegram notification to ${recipient.name}: ${detail}`);
-      }
-    }));
-  };
+    logger.info("telegram accepted the process log attachment.", { filename: PROCESS_LOG_FILENAME });
+  } catch (error: unknown) {
+    const detail = errorDetail(error);
+    logger.error("telegram rejected the process log attachment.", { logPath, error: detail });
+    throw new Error(`Could not attach ${PROCESS_LOG_FILENAME} to admin-chat: ${detail}`);
+  }
 }
 
 export function createAdminTelegramNotifier(
   BotClass: TelegramBotConstructor = Bot,
-): TelegramNotifier {
-  return createTelegramNotifier([{
-    name: "admin",
-    chatId: requireTelegramEnvironment("TELEGRAM_CHAT_ID"),
-  }], formatPlainMessage, BotClass);
+  loadDocument: DocumentLoader = (path, filename) => MediaUpload.path(path, filename),
+): AdminTelegramNotifier {
+  const bot = new BotClass(requireTelegramEnvironment("TELEGRAM_BOT_TOKEN"));
+  const chatId = requireTelegramEnvironment("TELEGRAM_CHAT_ID");
+  logger.debug("admin chat Telegram notifier is ready.");
+
+  return {
+    sendProcessFailure: async (alert): Promise<void> => {
+      await sendTelegramMessage(bot, chatId, "admin-chat", formatProcessFailureMessage(alert));
+      if (alert.retrievalError === null && alert.log.length > 0) {
+        await attachProcessLog(bot, chatId, alert.logPath, loadDocument);
+      }
+    },
+    sendPageIncident: async (alert): Promise<void> => {
+      await sendTelegramMessage(bot, chatId, "admin-chat", formatPageIncidentMessage(alert));
+      if (alert.retrievalError === null && alert.log.length > 0) {
+        await attachProcessLog(bot, chatId, alert.logPath, loadDocument);
+      }
+    },
+    sendPageRecovery: async (alert): Promise<void> => {
+      await sendTelegramMessage(bot, chatId, "admin-chat", formatPageRecoveryMessage(alert));
+    },
+    sendInvalidUrls: async (alert): Promise<void> => {
+      await sendTelegramMessage(bot, chatId, "admin-chat", formatInvalidUrlsMessage(alert));
+    },
+  };
 }
 
-export function createPageChangeTelegramNotifier(
-  BotClass: TelegramBotConstructor = Bot,
-): TelegramNotifier {
-  return createTelegramNotifier([
-    {
-      name: "admin",
-      chatId: requireTelegramEnvironment("TELEGRAM_CHAT_ID"),
-    },
-    {
-      name: "page-change",
-      chatId: requireTelegramEnvironment("TELEGRAM_PAGE_CHANGE_CHAT_ID"),
-    },
-  ], formatPageChangeMessage, BotClass);
-}
-
-export function createJobTelegramNotifier(
+export function createJobFeedTelegramNotifier(
   store: Pick<BookmarkStore, "register">,
   BotClass: TelegramBotConstructor = Bot,
-): (job: JobIdentity) => Promise<void> {
+): JobFeedTelegramNotifier {
   const bot = new BotClass(requireTelegramEnvironment("TELEGRAM_BOT_TOKEN"));
-  const recipients = [...new Set([
-    requireTelegramEnvironment("TELEGRAM_CHAT_ID"),
-    requireTelegramEnvironment("TELEGRAM_PAGE_CHANGE_CHAT_ID"),
-  ])];
-  return async (job): Promise<void> => {
-    const token = await store.register(job);
-    const heading = `${job.organizationName}\n`;
-    const titleLine = `${job.title} (${COMPACT_LINK_LABEL})`;
-    const content = `${heading}${titleLine}`;
-    const message: TelegramMessage = {
-      text: `${content}${PAGE_CHANGE_SIGNATURE_SEPARATOR}${PAGE_CHANGE_SIGNATURE}`,
-      entities: [
-        { type: "bold", offset: 0, length: job.organizationName.length },
-        {
-          type: "text_link",
-          offset: heading.length + job.title.length + " (".length,
-          length: COMPACT_LINK_LABEL.length,
-          url: job.link,
-        },
-        {
-          type: "italic",
-          offset: content.length + PAGE_CHANGE_SIGNATURE_SEPARATOR.length,
-          length: PAGE_CHANGE_SIGNATURE.length,
-        },
-      ],
-    };
-    try {
-      await Promise.all(recipients.map(async (chatId) => bot.api.sendMessage({
-        chat_id: chatId,
-        ...message,
-        reply_markup: { inline_keyboard: [[{ text: "🔖 Bookmark", callback_data: `save:${token}` }]] },
-      })));
-      logger.info("sent the new job with a bookmark button.", { organization: job.organizationName, title: job.title });
-    } catch (error: unknown) {
-      logger.error("could not send the new job.", { title: job.title, error: errorDetail(error) });
-      throw error;
-    }
+  const chatId = requireTelegramEnvironment("TELEGRAM_PAGE_CHANGE_CHAT_ID");
+  logger.debug("job feed Telegram notifier is ready.");
+
+  return {
+    sendJob: async (job, options = {}): Promise<void> => {
+      const token = await store.register(job);
+      const hasDirectLink = job.link !== job.pageUrl;
+      const replyMarkup = buildJobCardMarkup(token, {
+        bookmark: "unsaved",
+        summarize: hasDirectLink ? "idle" : "none",
+      });
+
+      await sendTelegramMessage(bot, chatId, "job-feed", formatJobCardMessage(job), {
+        silent: options.silent,
+        replyMarkup,
+      });
+      logger.info("sent the new job card to the job feed.", {
+        organization: job.organizationName,
+        title: job.title,
+        directLink: hasDirectLink,
+      });
+    },
+    sendPageUpdate: async (update, options = {}): Promise<void> => {
+      await sendTelegramMessage(bot, chatId, "job-feed", formatPageUpdateMessage(update), options);
+    },
+    sendBookmarkRemoval: async (job, options = {}): Promise<void> => {
+      await sendTelegramMessage(bot, chatId, "job-feed", formatBookmarkRemovalMessage(job), options);
+    },
+    sendWrapUp: async (summaryLine, quip, options = {}): Promise<void> => {
+      await sendTelegramMessage(bot, chatId, "job-feed", formatWrapUpMessage(summaryLine, quip), options);
+    },
   };
 }

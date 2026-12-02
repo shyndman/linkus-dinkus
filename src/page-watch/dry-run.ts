@@ -2,7 +2,9 @@ import { cp, mkdir, mkdtemp, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { BookmarkStore, JobObservation } from "../bookmarks/store.ts";
+import { formatFactualSummary } from "../chat/wrap-up.ts";
 import { runChangeJudge, runExtractorAgent, runZeroJobInspection } from "../integrations/agents.ts";
+import type { PageIncidentAlert, PageRecoveryAlert, PageUpdateNotice } from "../integrations/telegram-format.ts";
 import { logger } from "../logger.ts";
 import {
   DEFAULT_SNAPSHOTS_ROOT,
@@ -28,12 +30,16 @@ import {
 import type { JobIdentity } from "./jobs.ts";
 import { readOrganizationName } from "./organization-name.ts";
 import type { OrganizationStore, PageWatchDependencies, SnapshotStore } from "./ports.ts";
-import { recordUrlResult } from "./record-result.ts";
+import { recordUrlResult, type PageHealthNotifier } from "./record-result.ts";
 import { getUrlState } from "./url-state.ts";
 
 const DRY_RUN_TEMP_PREFIX = "linkus-dry-run-";
 const SNAPSHOTS_DIRECTORY_NAME = "snapshots";
-const EXCLUDED_SNAPSHOT_ENTRIES: ReadonlySet<string> = new Set(["bookmarks", "page-watch.log"]);
+const EXCLUDED_SNAPSHOT_ENTRIES: ReadonlySet<string> = new Set([
+  "bookmarks",
+  "page-watch.log",
+  "last-quip-date.txt",
+]);
 const LINKED_PROJECT_ENTRIES: readonly string[] = ["node_modules", "package.json"];
 const DRY_RUN_BOOKMARK_TOKEN = "0".repeat(40);
 
@@ -89,6 +95,11 @@ function createDryRunBookmarkStore(): BookmarkStore {
       logger.info("[dry-run] skipped saving a job bookmark.", { token });
       return "saved";
     },
+    remove: async (token: string): Promise<"removed" | "not-saved" | "unavailable"> => {
+      logger.info("[dry-run] skipped removing a job bookmark.", { token });
+      return "removed";
+    },
+    lookup: async (): Promise<JobIdentity | null> => null,
     observe: async (observation: JobObservation): Promise<void> => {
       logger.info("[dry-run] skipped recording observed jobs in the bookmark store.", {
         organization: observation.organizationName,
@@ -133,13 +144,57 @@ function createOrganizationReader(): OrganizationStore {
   };
 }
 
+function createDryRunAdminNotifier(): PageHealthNotifier {
+  return {
+    sendPageIncident: async (alert: PageIncidentAlert): Promise<void> => {
+      logger.info("[dry-run] would send an admin page-incident alert.", {
+        url: alert.url,
+        organization: alert.organizationName,
+        consecutiveFailures: alert.consecutiveFailures,
+      });
+    },
+    sendPageRecovery: async (alert: PageRecoveryAlert): Promise<void> => {
+      logger.info("[dry-run] would send an admin page-recovery notice.", {
+        url: alert.url,
+        organization: alert.organizationName,
+        previousConsecutiveFailures: alert.previousConsecutiveFailures,
+      });
+    },
+  };
+}
+
+function createDryRunJobFeedNotifier(): PageWatchDependencies["jobFeed"] {
+  return {
+    sendJob: async (job: JobIdentity): Promise<void> => {
+      logger.info("[dry-run] would send a job card to the job feed.", {
+        organization: job.organizationName,
+        title: job.title,
+        link: job.link,
+      });
+    },
+    sendPageUpdate: async (update: PageUpdateNotice): Promise<void> => {
+      logger.info("[dry-run] would send a page update to the job feed.", {
+        organization: update.organizationName,
+        text: update.text,
+      });
+    },
+    sendBookmarkRemoval: async (job: JobIdentity): Promise<void> => {
+      logger.info("[dry-run] would send a bookmark removal to the job feed.", {
+        organization: job.organizationName,
+        title: job.title,
+      });
+    },
+    sendWrapUp: async (summaryLine: string, quip: string | null): Promise<void> => {
+      logger.info("[dry-run] would send a poll wrap-up to the job feed.", { summaryLine, quip });
+    },
+  };
+}
+
 export function createDryRunPageWatchDependencies(snapshotRoot: string): PageWatchDependencies {
   const resolveSnapshotDirectory = (url: string): Promise<string> => (
     getUrlSnapshotDirectory(url, snapshotRoot)
   );
-  const dryRunAdminNotifier = async (text: string): Promise<void> => {
-    logger.info("[dry-run] would send an admin Telegram alert.", { text });
-  };
+  const dryRunAdminNotifier = createDryRunAdminNotifier();
 
   return {
     pageState: {
@@ -154,21 +209,11 @@ export function createDryRunPageWatchDependencies(snapshotRoot: string): PageWat
     extractorAgent: { run: runExtractorAgent },
     changeJudge: { run: runChangeJudge },
     zeroJobInspector: { run: runZeroJobInspection },
-    notifier: {
-      send: async (text: string): Promise<void> => {
-        logger.info("[dry-run] would send a page-change Telegram message.", { text });
-      },
+    jobFeed: createDryRunJobFeedNotifier(),
+    wrapUp: {
+      build: async (summary) => ({ summaryLine: formatFactualSummary(summary), quip: null }),
     },
     bookmarks: createDryRunBookmarkStore(),
-    jobNotifier: {
-      send: async (job: JobIdentity): Promise<void> => {
-        logger.info("[dry-run] would send a job Telegram message.", {
-          organization: job.organizationName,
-          title: job.title,
-          link: job.link,
-        });
-      },
-    },
     retryClock: {
       wait: async (milliseconds: number): Promise<void> => {
         await new Promise<void>((resolveWait): void => {

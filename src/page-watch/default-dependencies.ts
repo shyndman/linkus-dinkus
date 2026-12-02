@@ -1,6 +1,7 @@
 import { createBookmarkStore } from "../bookmarks/store.ts";
+import { createWrapUpBuilder } from "../chat/wrap-up.ts";
 import { runChangeJudge, runExtractorAgent, runZeroJobInspection } from "../integrations/agents.ts";
-import { createJobTelegramNotifier, createPageChangeTelegramNotifier } from "../integrations/telegram.ts";
+import { createJobFeedTelegramNotifier } from "../integrations/telegram.ts";
 import { capturePage } from "../snapshots/capture.ts";
 import { extractorAuditDue, recordExtractorAudit } from "../snapshots/extractor-audit.ts";
 import { collectExpiredSnapshots } from "../snapshots/collect.ts";
@@ -48,13 +49,9 @@ export function createDefaultPageWatchDependencies(): PageWatchDependencies {
     extractorAgent: { run: runExtractorAgent },
     changeJudge: { run: runChangeJudge },
     zeroJobInspector: { run: runZeroJobInspection },
-    notifier: {
-      send: async (text: string): Promise<void> => {
-        await createPageChangeTelegramNotifier()(text);
-      },
-    },
+    jobFeed: createJobFeedTelegramNotifier(bookmarks),
+    wrapUp: createWrapUpBuilder(),
     bookmarks,
-    jobNotifier: { send: createJobTelegramNotifier(bookmarks) },
     retryClock: {
       wait: async (milliseconds: number): Promise<void> => {
         await new Promise<void>((resolveWait): void => {

@@ -14,10 +14,16 @@ export type JobObservation = Readonly<{
   jobs: readonly ExtractedJob[];
   extractionId: string;
 }>;
+
+export type SaveBookmarkResult = "saved" | "already-saved" | "unavailable";
+export type RemoveBookmarkResult = "removed" | "not-saved" | "unavailable";
+
 export type BookmarkStore = Readonly<{
   initialize: () => Promise<void>;
   register: (job: JobIdentity) => Promise<string>;
-  save: (token: string) => Promise<"saved" | "already-saved" | "unavailable">;
+  save: (token: string) => Promise<SaveBookmarkResult>;
+  remove: (token: string) => Promise<RemoveBookmarkResult>;
+  lookup: (token: string) => Promise<JobIdentity | null>;
   observe: (observation: JobObservation) => Promise<void>;
   pendingRemovals: () => Promise<readonly Readonly<{ id: string; job: JobIdentity }>[]>;
   acknowledgeRemoval: (id: string) => Promise<void>;
@@ -31,6 +37,8 @@ const ObservationSchema = z.strictObject({
   jobs: z.array(ExtractedJobSchema), extractionId: z.string().min(1),
 });
 const SaveResultSchema = z.enum(["saved", "already-saved", "unavailable"]);
+const RemoveResultSchema = z.enum(["removed", "not-saved", "unavailable"]);
+const LookupResultSchema = JobIdentitySchema.nullable();
 const RemovalsSchema = z.array(z.strictObject({ id: z.string().min(1), job: JobIdentitySchema }));
 const TokenSchema = z.string().regex(/^[a-f0-9]{40}$/);
 const TOKEN_LENGTH = 40;
@@ -41,7 +49,7 @@ const STATE_DIRECTORY = resolve(PROJECT_ROOT, "snapshots/bookmarks");
 type Command =
   | Readonly<{ action: "initialize" | "pending-removals" }>
   | Readonly<{ action: "register"; token: string; job: JobIdentity }>
-  | Readonly<{ action: "save"; token: string }>
+  | Readonly<{ action: "save" | "remove" | "lookup"; token: string }>
   | Readonly<{ action: "observe"; observation: JobObservation }>
   | Readonly<{ action: "acknowledge-removal"; id: string }>;
 
@@ -72,6 +80,8 @@ export function createBookmarkStore(): BookmarkStore {
       return token;
     },
     save: async (token) => SaveResultSchema.parse(await call({ action: "save", token: TokenSchema.parse(token) })),
+    remove: async (token) => RemoveResultSchema.parse(await call({ action: "remove", token: TokenSchema.parse(token) })),
+    lookup: async (token) => LookupResultSchema.parse(await call({ action: "lookup", token: TokenSchema.parse(token) })),
     observe: async (observation) => { await call({ action: "observe", observation: ObservationSchema.parse(observation) }); },
     pendingRemovals: async () => RemovalsSchema.parse(await call({ action: "pending-removals" })),
     acknowledgeRemoval: async (id) => { await call({ action: "acknowledge-removal", id }); },

@@ -20,8 +20,9 @@ import {
   type WatchedUrl,
 } from "./domain.ts";
 import { createAdminTelegramNotifier } from "../integrations/telegram.ts";
+import type { InvalidUrlsAlert } from "../integrations/telegram-format.ts";
 import { createInvalidUrlCellStyler, type InvalidUrlCellOffset } from "../integrations/style-invalid-urls.ts";
-import type { ConfigurationSource, Notifier, PageWatchConfiguration } from "./ports.ts";
+import type { ConfigurationSource, InvalidUrlsNotifier, PageWatchConfiguration } from "./ports.ts";
 import { watchUrls } from "./watch-urls.ts";
 
 const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
@@ -186,24 +187,17 @@ function readUrlCells(text: string, rangeName: string): UrlCellsResult {
   return { urls, invalidEntries };
 }
 
-function invalidUrlNotification(
+function buildInvalidUrlsAlert(
   rangeName: string,
   invalidEntries: readonly InvalidUrlEntry[],
   validUrlCount: number,
-): string {
-  const entries = invalidEntries.map((entry: InvalidUrlEntry): string => {
-    return `- ${rangeName} row ${entry.row}, column ${entry.column}: ${JSON.stringify(entry.value)}`;
-  }).join("\n");
-  const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${APPLICATION_CONFIG.googleSheets.spreadsheetId}/edit`;
-  const continuation = validUrlCount === 0
-    ? "No pages will be checked."
-    : `${validUrlCount} valid URLs will still be checked.`;
-  return [
-    `Linkus Dinkus skipped invalid URL entries in the ${rangeName} range:`,
-    entries,
-    `Spreadsheet: ${spreadsheetUrl}`,
-    continuation,
-  ].join("\n");
+): InvalidUrlsAlert {
+  return {
+    rangeName,
+    invalidEntries,
+    validUrlCount,
+    spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${APPLICATION_CONFIG.googleSheets.spreadsheetId}/edit`,
+  };
 }
 
 function getHostDateTime(): string {
@@ -220,23 +214,24 @@ async function handleInvalidUrlEntries(
   invalidEntries: readonly InvalidUrlEntry[],
   validUrlCount: number,
   dryRun: boolean,
-  notifyInvalidInput: Notifier,
+  notifyInvalidInput: InvalidUrlsNotifier | undefined,
   styleInvalidCells: (cells: readonly InvalidUrlCellOffset[]) => Promise<void>,
 ): Promise<void> {
   logger.error("the watched URL list contains invalid entries.", {
     invalidEntryCount: invalidEntries.length,
     validUrlCount,
   });
-  const text = invalidUrlNotification(APPLICATION_CONFIG.googleSheets.urlsRange, invalidEntries, validUrlCount);
+  const alert = buildInvalidUrlsAlert(APPLICATION_CONFIG.googleSheets.urlsRange, invalidEntries, validUrlCount);
   if (dryRun) {
     logger.info("[dry-run] skipped sending invalid-URL notification and styling invalid cells.", {
       invalidEntryCount: invalidEntries.length,
-      text,
+      rangeName: alert.rangeName,
     });
     return;
   }
 
-  await notifyInvalidInput.send(text);
+  const notifier = notifyInvalidInput ?? createAdminTelegramNotifier();
+  await notifier.sendInvalidUrls(alert);
   await styleInvalidCells(
     invalidEntries.map((entry: InvalidUrlEntry): InvalidUrlCellOffset => ({ row: entry.row, column: entry.column })),
   );
@@ -244,7 +239,7 @@ async function handleInvalidUrlEntries(
 
 export async function readConfigurationAndWriteTimestamp(
   client: ToolClient,
-  notifyInvalidInput: Notifier = { send: createAdminTelegramNotifier() },
+  notifyInvalidInput: InvalidUrlsNotifier | undefined,
   styleInvalidCells: (cells: readonly InvalidUrlCellOffset[]) => Promise<void>,
   options: Readonly<{ dryRun?: boolean }> = {},
 ): Promise<PageWatchConfiguration> {
@@ -446,8 +441,8 @@ function createGoogleSheetsConfigurationSource(
   const styleInvalidCells = dryRun
     ? async (): Promise<void> => undefined
     : createInvalidUrlCellStyler(mcpServer.command, mcpServer.args);
-  const notifyInvalidInput: Notifier | undefined = dryRun
-    ? { send: async (): Promise<void> => undefined }
+  const notifyInvalidInput: InvalidUrlsNotifier | undefined = dryRun
+    ? { sendInvalidUrls: async (): Promise<void> => undefined }
     : undefined;
   return {
     readAndRecordCheck: async (): Promise<PageWatchConfiguration> => (

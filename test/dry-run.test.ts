@@ -47,7 +47,7 @@ test("skips Google Sheets writes, invalid-cell styling, and notifications in dry
   const configuration = await readConfigurationAndWriteTimestamp(
     client,
     {
-      send: async (): Promise<void> => {
+      sendInvalidUrls: async (): Promise<void> => {
         notified = true;
       },
     },
@@ -137,13 +137,18 @@ exec node --import tsx "$script_dir/extract.ts" "$@"
     assert.equal(await pathExists(join(state.snapshotDirectory, "failure-state.json")), true);
     assert.equal(await pathExists(join(sourceSiteDir, "failure-state.json")), false);
 
-    await dependencies.notifier.send("test change");
-    await dependencies.jobNotifier.send({
+    await dependencies.jobFeed.sendPageUpdate({
+      organizationName: "Example",
+      pageUrl: url,
+      text: "test change",
+    });
+    await dependencies.jobFeed.sendJob({
       organizationName: "Example",
       title: "Role One",
       link: "https://jobs.example/role-1",
       pageUrl: url,
     });
+    await dependencies.jobFeed.sendWrapUp("1 new posting.", null, { silent: true });
     await dependencies.bookmarks.observe({
       pageUrl: url,
       organizationName: "Example",

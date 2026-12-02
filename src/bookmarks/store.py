@@ -46,6 +46,16 @@ class SaveCommand(TypedDict):
     token: str
 
 
+class RemoveCommand(TypedDict):
+    action: Literal["remove"]
+    token: str
+
+
+class LookupCommand(TypedDict):
+    action: Literal["lookup"]
+    token: str
+
+
 class ObserveCommand(TypedDict):
     action: Literal["observe"]
     observation: Observation
@@ -56,7 +66,15 @@ class AcknowledgeCommand(TypedDict):
     id: str
 
 
-Command = SimpleCommand | RegisterCommand | SaveCommand | ObserveCommand | AcknowledgeCommand
+Command = (
+    SimpleCommand
+    | RegisterCommand
+    | SaveCommand
+    | RemoveCommand
+    | LookupCommand
+    | ObserveCommand
+    | AcknowledgeCommand
+)
 ABSENCE_LIMIT = 6
 
 
@@ -123,6 +141,26 @@ class BookmarkOperations:
         logging.info("The bookmark is saved: %s", job["title"])
         return "saved" if added else "already-saved"
 
+    def remove(self, token: str) -> str:
+        row = self.database.execute("SELECT job, retired FROM jobs WHERE token = ?", (token,)).fetchone()
+        if row is None or row["retired"]:
+            return "unavailable"
+        job = cast(Job, json.loads(row["job"]))
+        key = identity(job)
+        present = bool(self.sheet.matching_rows(key))
+        if present:
+            self.sheet.remove(key)
+        self.database.execute("UPDATE jobs SET missing = 0 WHERE token = ?", (token,))
+        self.database.commit()
+        logging.info("The bookmark was removed by user action: %s", job["title"])
+        return "removed" if present else "not-saved"
+
+    def lookup(self, token: str) -> Job | None:
+        row = self.database.execute("SELECT job FROM jobs WHERE token = ?", (token,)).fetchone()
+        if row is None:
+            return None
+        return cast(Job, json.loads(row["job"]))
+
     def observe(self, observation: Observation) -> None:
         rows = self.database.execute(
             "SELECT token, job, missing, last_extraction FROM jobs WHERE page_url = ? AND retired = 0",
@@ -174,6 +212,10 @@ class BookmarkOperations:
             self.register(command["token"], command["job"])
         elif action == "save":
             return self.save(command["token"])
+        elif action == "remove":
+            return self.remove(command["token"])
+        elif action == "lookup":
+            return self.lookup(command["token"])
         elif action == "observe":
             self.observe(command["observation"])
         elif action == "pending-removals":

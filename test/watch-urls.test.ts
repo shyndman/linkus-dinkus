@@ -153,14 +153,32 @@ function makeDependencies(
     zeroJobInspector: {
       run: overrides.inspectZeroJobs ?? (async () => { throw new Error("Unexpected zero-job inspection"); }),
     },
-    notifier: { send: sendNotification },
-    jobNotifier: { send: overrides.sendJobNotification ?? (async (job) => {
-      calls.push(`send-job:${job.organizationName}:${job.title}:${job.link}`);
-    }) },
+    jobFeed: {
+      sendJob: overrides.sendJobNotification ?? (async (job, options) => {
+        calls.push(`send-job:${job.organizationName}:${job.title}:${job.link}${options?.silent ? ":silent" : ""}`);
+      }),
+      sendPageUpdate: async (update, options) => {
+        await sendNotification(`${update.organizationName}\n${update.text}${options?.silent ? ":silent" : ""}`);
+      },
+      sendBookmarkRemoval: async (job, options) => {
+        calls.push(`send-removal:${job.organizationName}:${job.title}${options?.silent ? ":silent" : ""}`);
+      },
+      sendWrapUp: async (summaryLine, quip, options) => {
+        calls.push(`send-wrap-up:${summaryLine}:${quip ?? "flat"}${options?.silent ? ":silent" : ""}`);
+      },
+    },
+    wrapUp: {
+      build: async (summary) => ({
+        summaryLine: `${summary.addedJobs.length} jobs/${summary.pageUpdates.length} updates/${summary.removedBookmarks.length} removals`,
+        quip: null,
+      }),
+    },
     bookmarks: {
       initialize: async () => {},
       register: async () => "test",
       save: async () => "saved",
+      remove: async () => "removed",
+      lookup: async () => null,
       observe: async () => {},
       pendingRemovals: async () => [],
       acknowledgeRemoval: async () => {},
@@ -329,9 +347,9 @@ test("sends a separate message for each added job across pages", async (): Promi
   const notificationCalls = calls.filter((call: string): boolean => call.startsWith("send-job:"));
   assert.deepEqual(notificationCalls, [
     "send-job:First Organization:Engineer:https://example.com/jobs/engineer",
-    `send-job:First Organization:Biologist:${firstUrl}`,
-    "send-job:Second Organization:Engineer:https://example.com/jobs/engineer",
-    `send-job:Second Organization:Biologist:${secondUrl}`,
+    `send-job:First Organization:Biologist:${firstUrl}:silent`,
+    "send-job:Second Organization:Engineer:https://example.com/jobs/engineer:silent",
+    `send-job:Second Organization:Biologist:${secondUrl}:silent`,
   ]);
 });
 
@@ -675,4 +693,31 @@ test("surfaces notification delivery failures instead of classifying them as unr
   });
   await assert.rejects(watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, dependencies), /Telegram delivery failed/);
   assert.deepEqual(results, ["success"]);
+});
+
+test("silences messages after the first in a burst and sends a trailing wrap-up only on active polls", async () => {
+  const quietCalls: string[] = [];
+  await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, makeDependencies(quietCalls));
+  assert.ok(!quietCalls.some((call) => call.startsWith("send-wrap-up:")));
+
+  const activeCalls: string[] = [];
+  const activeDeps = makeDependencies(activeCalls, {
+    compareSnapshots: async () => CHANGED_COMPARISON,
+    runJudgeAgent: async () => ({ state: "matched", text: "Two new roles." }),
+    readJobs: async (snapshot) => (snapshot === CHANGED_COMPARISON.current
+      ? [
+        { title: "Role A", link: "https://example.com/jobs/a" },
+        { title: "Role B", link: "https://example.com/jobs/b" },
+      ]
+      : []),
+  });
+  await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, activeDeps);
+  assert.deepEqual(
+    activeCalls.filter((call) => call.startsWith("send-job:") || call.startsWith("send-wrap-up:")),
+    [
+      "send-job:Example Company:Role A:https://example.com/jobs/a",
+      "send-job:Example Company:Role B:https://example.com/jobs/b:silent",
+      "send-wrap-up:2 jobs/0 updates/0 removals:flat:silent",
+    ],
+  );
 });

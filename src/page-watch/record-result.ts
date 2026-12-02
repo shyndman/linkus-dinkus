@@ -1,18 +1,27 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { z } from "zod";
+import { createAdminTelegramNotifier, type AdminTelegramNotifier } from "../integrations/telegram.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { fail, getUrlSnapshotDirectory } from "../runtime.ts";
-import { createAdminTelegramNotifier, type TelegramNotifier } from "../integrations/telegram.ts";
 import {
-  buildPageIncidentNotificationText,
+  buildPageIncidentAlert,
   retrieveProcessFailureContext,
-  splitFailureNotification,
   type ProcessFailureContext,
 } from "./failure-context.ts";
+import { readOrganizationName } from "./organization-name.ts";
 
 export type UrlResult = "success" | "failure";
-type FailureState = Readonly<{ consecutiveFailures: number; alertSent: boolean; lastFailureReason: string | null }>;
+
+const FailureStateSchema = z.object({
+  consecutiveFailures: z.number().int().nonnegative(),
+  alertSent: z.boolean().default(false),
+  lastFailureReason: z.string().nullable().default(null),
+});
+
+type FailureState = Readonly<z.infer<typeof FailureStateSchema>>;
+
 export type RecordResult = Readonly<{
   url: string;
   result: UrlResult;
@@ -20,28 +29,21 @@ export type RecordResult = Readonly<{
   notified: boolean;
 }>;
 
+export type PageHealthNotifier = Pick<AdminTelegramNotifier, "sendPageIncident" | "sendPageRecovery">;
+
 const STATE_FILENAME = "failure-state.json";
 const FAILURE_ALERT_THRESHOLD = 6;
 type ProcessContextRetriever = () => ProcessFailureContext;
 
 async function readFailureState(path: string): Promise<FailureState> {
   try {
-    const value = JSON.parse(await readFile(path, "utf8")) as unknown;
-    if (
-      typeof value !== "object"
-      || value === null
-      || !("consecutiveFailures" in value)
-      || !Number.isInteger(value.consecutiveFailures)
-      || (value.consecutiveFailures as number) < 0
-    ) {
-      throw new Error(`Invalid failure state in ${path}`);
-    }
-    const state = value as Record<string, unknown>;
-    const consecutiveFailures = state.consecutiveFailures as number;
-    const alertSent = state.alertSent === true;
-    const lastFailureReason = typeof state.lastFailureReason === "string" ? state.lastFailureReason : null;
-    logger.debug("read the failure streak.", { consecutiveFailures, alertSent });
-    return { consecutiveFailures, alertSent, lastFailureReason };
+    const raw: unknown = JSON.parse(await readFile(path, "utf8"));
+    const state = FailureStateSchema.parse(raw);
+    logger.debug("read the failure streak.", {
+      consecutiveFailures: state.consecutiveFailures,
+      alertSent: state.alertSent,
+    });
+    return state;
   } catch (error: unknown) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       logger.debug("no failure state exists yet. The failure streak starts at zero.");
@@ -61,11 +63,83 @@ async function writeFailureState(path: string, state: FailureState): Promise<voi
   }
 }
 
+async function sendIncidentAlert(
+  notifier: PageHealthNotifier | null,
+  organizationName: string | null,
+  url: string,
+  consecutiveFailures: number,
+  detail: string | null,
+  retrieveProcessContext: ProcessContextRetriever,
+): Promise<boolean> {
+  try {
+    const admin = notifier ?? createAdminTelegramNotifier();
+    const context = retrieveProcessContext();
+    await admin.sendPageIncident(
+      buildPageIncidentAlert(organizationName, url, consecutiveFailures, detail, context),
+    );
+    logger.info("sent the page incident alert.", { url, organizationName, consecutiveFailures });
+    return true;
+  } catch (error: unknown) {
+    logger.error("could not send the page watch failure alert. It will be retried on the next failure.", {
+      url,
+      error: errorDetail(error),
+    });
+    throw error;
+  }
+}
+
+async function sendRecoveryAlert(
+  notifier: PageHealthNotifier | null,
+  organizationName: string | null,
+  url: string,
+  previousConsecutiveFailures: number,
+): Promise<boolean> {
+  try {
+    const admin = notifier ?? createAdminTelegramNotifier();
+    await admin.sendPageRecovery({ organizationName, url, previousConsecutiveFailures });
+    logger.info("sent the page recovery notice.", { url, organizationName, previousConsecutiveFailures });
+    return true;
+  } catch (error: unknown) {
+    logger.error("could not send the page recovery notice.", { url, error: errorDetail(error) });
+    throw error;
+  }
+}
+
+async function notifyHealthTransition(
+  result: UrlResult,
+  previous: FailureState,
+  consecutiveFailures: number,
+  url: string,
+  detail: string | null,
+  snapshotDirectory: string,
+  notifier: PageHealthNotifier | null,
+  retrieveProcessContext: ProcessContextRetriever,
+): Promise<boolean> {
+  if (result === "failure" && consecutiveFailures >= FAILURE_ALERT_THRESHOLD && !previous.alertSent) {
+    const organizationName = await readOrganizationName(snapshotDirectory);
+    return sendIncidentAlert(
+      notifier,
+      organizationName,
+      url,
+      consecutiveFailures,
+      detail,
+      retrieveProcessContext,
+    );
+  }
+
+  if (result === "success" && previous.alertSent) {
+    const organizationName = await readOrganizationName(snapshotDirectory);
+    return sendRecoveryAlert(notifier, organizationName, url, previous.consecutiveFailures);
+  }
+
+  return false;
+}
+
 export async function recordUrlResult(
   url: string,
   result: UrlResult,
   detail: string | null = null,
-  notify: TelegramNotifier | null = null,
+  notifier: PageHealthNotifier | null = null,
   resolveSnapshotDirectory: (url: string) => Promise<string> = getUrlSnapshotDirectory,
   retrieveProcessContext: ProcessContextRetriever = retrieveProcessFailureContext,
 ): Promise<RecordResult> {
@@ -74,32 +148,28 @@ export async function recordUrlResult(
   const statePath = join(snapshotDirectory, STATE_FILENAME);
   const previous = await readFailureState(statePath);
   const consecutiveFailures = result === "success" ? 0 : previous.consecutiveFailures + 1;
-  logger.debug(
-    result === "success" ? "page succeeded." : "page failed.",
-    {
-      previousConsecutiveFailures: previous.consecutiveFailures,
-      consecutiveFailures,
-    },
-  );
+
+  logger.debug(result === "success" ? "page succeeded." : "page failed.", {
+    previousConsecutiveFailures: previous.consecutiveFailures,
+    consecutiveFailures,
+  });
+
   let notified = false;
   let alertSent = result === "success" ? false : previous.alertSent;
   const lastFailureReason = result === "failure" ? detail : null;
 
   try {
-    if (
-      result === "failure"
-      && consecutiveFailures >= FAILURE_ALERT_THRESHOLD
-      && !alertSent
-    ) {
-      notified = await sendIncidentAlert(
-        notify,
-        url,
-        consecutiveFailures,
-        detail,
-        retrieveProcessContext,
-      );
-      alertSent = notified;
-    }
+    notified = await notifyHealthTransition(
+      result,
+      previous,
+      consecutiveFailures,
+      url,
+      detail,
+      snapshotDirectory,
+      notifier,
+      retrieveProcessContext,
+    );
+    if (result === "failure" && notified) alertSent = true;
   } finally {
     await mkdir(snapshotDirectory, { recursive: true });
     await writeFailureState(statePath, { consecutiveFailures, alertSent, lastFailureReason });
@@ -109,30 +179,8 @@ export async function recordUrlResult(
       logger.info("the page recovered.", { url, previousConsecutiveFailures: previous.consecutiveFailures });
     }
   }
-  return { url, result, consecutiveFailures, notified };
-}
 
-async function sendIncidentAlert(
-  notify: TelegramNotifier | null,
-  url: string,
-  consecutiveFailures: number,
-  detail: string | null,
-  retrieveProcessContext: ProcessContextRetriever,
-): Promise<boolean> {
-  try {
-    const send = notify ?? createAdminTelegramNotifier();
-    const context = retrieveProcessContext();
-    const text = buildPageIncidentNotificationText(url, consecutiveFailures, detail, context);
-    for (const message of splitFailureNotification(text)) await send(message);
-    logger.info("sent the page incident alert.", { url, consecutiveFailures });
-    return true;
-  } catch (error: unknown) {
-    logger.error("could not send the page watch failure alert. It will be retried on the next failure.", {
-      url,
-      error: errorDetail(error),
-    });
-    throw error;
-  }
+  return { url, result, consecutiveFailures, notified };
 }
 
 async function main(): Promise<void> {
