@@ -1,9 +1,15 @@
 import { access, constants } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { logger } from "../logger.ts";
 import { SnapshotDirectorySchema, type SnapshotDirectory } from "./domain.ts";
-import { PROJECT_ROOT, fail, getUrlSnapshotDirectory, pathExists } from "../runtime.ts";
+import {
+  DEFAULT_SNAPSHOTS_ROOT,
+  fail,
+  formatSnapshotPath,
+  getUrlSnapshotDirectory,
+  pathExists,
+} from "../runtime.ts";
 
 export type UrlState = "new" | "configured" | "incomplete";
 export type UrlStateResult = Readonly<{
@@ -11,8 +17,11 @@ export type UrlStateResult = Readonly<{
   snapshotDirectory: SnapshotDirectory;
 }>;
 
-export async function getUrlState(url: string): Promise<UrlStateResult> {
-  const snapshotDirectory = await getUrlSnapshotDirectory(url);
+export async function getUrlState(
+  url: string,
+  snapshotRoot: string = DEFAULT_SNAPSHOTS_ROOT,
+): Promise<UrlStateResult> {
+  const snapshotDirectory = await getUrlSnapshotDirectory(url, snapshotRoot);
   const extractorPath = join(snapshotDirectory, "extract");
   logger.debug("checking whether this page has a usable saved extractor.");
   let state: UrlState;
@@ -25,14 +34,15 @@ export async function getUrlState(url: string): Promise<UrlStateResult> {
     await access(extractorPath, constants.X_OK);
     state = "configured";
   }
-  const relativeSnapshotDirectory = relative(PROJECT_ROOT, snapshotDirectory);
+
+  const formattedSnapshotDirectory = formatSnapshotPath(snapshotDirectory);
   logger.debug("read the page configuration state.", {
     state,
-    snapshotDirectory: relativeSnapshotDirectory,
+    snapshotDirectory: formattedSnapshotDirectory,
   });
   return {
     state,
-    snapshotDirectory: SnapshotDirectorySchema.parse(relativeSnapshotDirectory),
+    snapshotDirectory: SnapshotDirectorySchema.parse(formattedSnapshotDirectory),
   };
 }
 
