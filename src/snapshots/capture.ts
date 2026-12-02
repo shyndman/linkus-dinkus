@@ -1,10 +1,16 @@
 import { createHash } from "node:crypto";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { errorDetail, getSiteLogTag, logger } from "../logger.ts";
-import { PROJECT_ROOT, fail, getUrlSnapshotDirectory, runTool } from "../runtime.ts";
+import {
+  DEFAULT_SNAPSHOTS_ROOT,
+  fail,
+  formatSnapshotPath,
+  getUrlSnapshotDirectory,
+  runTool,
+} from "../runtime.ts";
 
 const OUTER_HTML_EXPRESSION = "document.documentElement.outerHTML";
 const CONTENT_HASH_ALGORITHM = "sha256";
@@ -43,11 +49,15 @@ export async function storeHtmlSnapshot(
 }
 
 
-export async function capturePage(url: string, renderSettleMs: number): Promise<string> {
+export async function capturePage(
+  url: string,
+  renderSettleMs: number,
+  snapshotRoot: string = DEFAULT_SNAPSHOTS_ROOT,
+): Promise<string> {
   const startedAt = performance.now();
   logger.info("capturing the rendered page.");
 
-  const snapshotDirectory = await getUrlSnapshotDirectory(url);
+  const snapshotDirectory = await getUrlSnapshotDirectory(url, snapshotRoot);
   const browserSession = getSiteLogTag();
   if (browserSession === undefined) {
     logger.error("cannot capture a page without a site log tag.");
@@ -82,7 +92,7 @@ export async function capturePage(url: string, renderSettleMs: number): Promise<
       bytes: Buffer.byteLength(html),
       durationMs: Math.round(performance.now() - startedAt),
     });
-    return relative(PROJECT_ROOT, snapshotPath);
+    return formatSnapshotPath(snapshotPath);
   } catch (error: unknown) {
     logger.error("page capture failed.", { url, error: errorDetail(error) });
     throw error;

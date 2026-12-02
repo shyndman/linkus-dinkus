@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import test from "node:test";
+import { parsePageWatchArguments } from "../src/page-watch/main.ts";
+import {
+  createDryRunPageWatchDependencies,
+  prepareDryRunWorkspace,
+} from "../src/page-watch/dry-run.ts";
+import { HtmlSnapshotPathSchema, WatchedUrlSchema } from "../src/page-watch/domain.ts";
+import { readConfigurationAndWriteTimestamp } from "../src/page-watch/run.ts";
+import { getUrlSnapshotDirectory, pathExists } from "../src/runtime.ts";
+import { storeHtmlSnapshot } from "../src/snapshots/capture.ts";
+
+function textResult(value: unknown): Readonly<{
+  content: readonly Readonly<{ type: "text"; text: string }>[];
+}> {
+  return { content: [{ type: "text", text: JSON.stringify(value) }] };
+}
+
+test("parses page-watch CLI arguments", (): void => {
+  assert.deepEqual(parsePageWatchArguments([]), { dryRun: false });
+  assert.deepEqual(parsePageWatchArguments(["--dry-run"]), { dryRun: true });
+  assert.throws(() => parsePageWatchArguments(["--unknown"]), /Invalid arguments/);
+  assert.throws(() => parsePageWatchArguments(["--dry-run", "--extra"]), /Invalid arguments/);
+});
+
+test("skips Google Sheets writes, invalid-cell styling, and notifications in dry-run mode", async (): Promise<void> => {
+  const toolCalls: string[] = [];
+  const client = {
+    async callTool(request: Readonly<{ name: string; arguments: Readonly<Record<string, string>> }>): Promise<unknown> {
+      toolCalls.push(request.name);
+      if (request.name === "write_cells") {
+        throw new Error("dry-run must not write to Google Sheets");
+      }
+      const rangeName = request.arguments.range_notation;
+      if (rangeName === "notificationTrigger") return textResult([["new job"]]);
+      if (rangeName === "pollFrequency") return textResult([["every 15 minutes"]]);
+      if (rangeName === "urls") return textResult([["https://one.example"], ["not a url"]]);
+      throw new Error(`Unexpected range: ${rangeName}`);
+    },
+  };
+
+  let notified = false;
+  let styled = false;
+  const configuration = await readConfigurationAndWriteTimestamp(
+    client,
+    {
+      send: async (): Promise<void> => {
+        notified = true;
+      },
+    },
+    async (): Promise<void> => {
+      styled = true;
+    },
+    { dryRun: true },
+  );
+
+  assert.deepEqual(configuration, {
+    notificationTrigger: "new job",
+    pollFrequency: "every 15 minutes",
+    urls: ["https://one.example"],
+  });
+  assert.deepEqual(toolCalls, ["read_cells", "read_cells", "read_cells"]);
+  assert.equal(notified, false);
+  assert.equal(styled, false);
+});
+
+test("copies snapshots to a temp workspace, excludes bookmarks, preserves symlinks, and resolves node_modules", async (): Promise<void> => {
+  const sourceRoot = await mkdtemp(join(tmpdir(), "linkus-dry-run-source-"));
+  let workspaceRoot: string | null = null;
+  try {
+    const url = WatchedUrlSchema.parse("https://jobs.example/openings");
+    const sourceSiteDir = await getUrlSnapshotDirectory(url, sourceRoot);
+    await mkdir(sourceSiteDir, { recursive: true });
+    await mkdir(join(sourceRoot, "bookmarks"), { recursive: true });
+    await writeFile(join(sourceRoot, "bookmarks", "state.json"), "{}\n", "utf8");
+    await writeFile(join(sourceRoot, "page-watch.log"), "old log\n", "utf8");
+    await writeFile(join(sourceRoot, "poll-frequency-input.txt"), "every hour", "utf8");
+
+    const sourceHtml = await storeHtmlSnapshot(
+      sourceSiteDir,
+      "<html><body><h1>Role One</h1></body></html>",
+      new Date("2026-10-01T12:00:00Z"),
+    );
+
+    const extractorTs = `import { readFileSync } from "node:fs";
+import * as cheerio from "cheerio";
+const html = readFileSync(process.argv[2], "utf8");
+const $ = cheerio.load(html);
+const title = $("h1").text().trim();
+process.stdout.write(JSON.stringify({
+  markdown: "# " + title + "\\n",
+  jobCount: 1,
+  jobs: [{ title, link: "https://jobs.example/role-1" }],
+}));
+`;
+    const extractorSh = `#!/usr/bin/env sh
+set -eu
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec node --import tsx "$script_dir/extract.ts" "$@"
+`;
+    await writeFile(join(sourceSiteDir, "extract.ts"), extractorTs, "utf8");
+    await writeFile(join(sourceSiteDir, "extract"), extractorSh, "utf8");
+    await chmod(join(sourceSiteDir, "extract"), 0o755);
+
+    const workspace = await prepareDryRunWorkspace(sourceRoot);
+    workspaceRoot = workspace.rootDirectory;
+
+    assert.equal(await pathExists(join(workspace.snapshotRoot, "bookmarks")), false);
+    assert.equal(await pathExists(join(workspace.snapshotRoot, "page-watch.log")), false);
+    assert.equal(
+      await readFile(join(workspace.snapshotRoot, "poll-frequency-input.txt"), "utf8"),
+      "every hour",
+    );
+
+    const dependencies = createDryRunPageWatchDependencies(workspace.snapshotRoot);
+    const state = await dependencies.pageState.classify(url);
+    assert.equal(state.state, "configured");
+    assert.equal(isAbsolute(state.snapshotDirectory), true);
+    assert.equal(state.snapshotDirectory.startsWith(workspace.snapshotRoot), true);
+
+    const copiedHtml = join(state.snapshotDirectory, "snapshot-20261001T120000Z.html");
+    assert.equal((await lstat(copiedHtml)).isSymbolicLink(), true);
+    assert.equal((await readlink(copiedHtml)).startsWith("objects/"), true);
+
+    const canonical = await dependencies.snapshots.extract(HtmlSnapshotPathSchema.parse(copiedHtml));
+    assert.equal(isAbsolute(canonical), true);
+    assert.equal(await readFile(canonical, "utf8"), "# Role One\n");
+    assert.equal(await pathExists(sourceHtml.replace(/\.html$/, ".md")), false);
+
+    // Dry-run side-effect dependencies should be safe no-ops and isolate failure-state.json.
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await dependencies.pageState.recordResult(url, "failure", "simulated failure");
+    }
+    assert.equal(await pathExists(join(state.snapshotDirectory, "failure-state.json")), true);
+    assert.equal(await pathExists(join(sourceSiteDir, "failure-state.json")), false);
+
+    await dependencies.notifier.send("test change");
+    await dependencies.jobNotifier.send({
+      organizationName: "Example",
+      title: "Role One",
+      link: "https://jobs.example/role-1",
+      pageUrl: url,
+    });
+    await dependencies.bookmarks.observe({
+      pageUrl: url,
+      organizationName: "Example",
+      jobs: [{ title: "Role One", link: "https://jobs.example/role-1" }],
+      extractionId: canonical,
+    });
+    assert.deepEqual(await dependencies.bookmarks.pendingRemovals(), []);
+    await dependencies.snapshots.collectExpired();
+  } finally {
+    await rm(sourceRoot, { recursive: true, force: true });
+    if (workspaceRoot !== null) await rm(workspaceRoot, { recursive: true, force: true });
+  }
+});

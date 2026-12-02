@@ -4,4 +4,4 @@ set -eu
 project_directory=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 . "$project_directory/bin/runtime-env"
 cd "$project_directory"
-exec pnpm exec tsx "$project_directory/src/page-watch/main.ts"
+exec pnpm exec tsx "$project_directory/src/page-watch/main.ts" "$@"

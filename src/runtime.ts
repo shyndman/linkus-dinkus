@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { access } from "node:fs/promises";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import slugify, { type Options as SlugifyOptions } from "@sindresorhus/slugify";
 import { config } from "dotenv";
@@ -13,6 +13,7 @@ const URL_SLUG_OPTIONS = {
 } as const satisfies SlugifyOptions;
 
 export const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+export const DEFAULT_SNAPSHOTS_ROOT = resolve(PROJECT_ROOT, "snapshots");
 const PROJECT_ENV_PATH = resolve(PROJECT_ROOT, ".env");
 config({ path: PROJECT_ENV_PATH, quiet: true });
 
@@ -91,14 +92,27 @@ export async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-export async function getUrlSnapshotDirectory(url: string): Promise<string> {
+export function formatSnapshotPath(targetPath: string): string {
+  const relativePath = relative(PROJECT_ROOT, targetPath);
+  if (relativePath === "" || relativePath.startsWith("..") || isAbsolute(relativePath)) {
+    return targetPath;
+  }
+
+  return relativePath;
+}
+
+export async function getUrlSnapshotDirectory(
+  url: string,
+  snapshotRoot: string = DEFAULT_SNAPSHOTS_ROOT,
+): Promise<string> {
   const slug = slugify(url, URL_SLUG_OPTIONS);
   if (slug.length === 0) {
     throw new Error(`could not create a snapshot directory slug for ${url}`);
   }
-  const snapshotDirectory = resolve(PROJECT_ROOT, "snapshots", slug);
+
+  const snapshotDirectory = resolve(snapshotRoot, slug);
   logger.debug("mapped the watched page to its snapshot directory.", {
-    snapshotDirectory: relative(PROJECT_ROOT, snapshotDirectory),
+    snapshotDirectory: formatSnapshotPath(snapshotDirectory),
   });
   return snapshotDirectory;
 }

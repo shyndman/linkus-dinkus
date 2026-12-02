@@ -1,11 +1,11 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { errorDetail, logger } from "../logger.ts";
 import { ExtractedJobSchema, type ExtractedJob } from "../page-watch/jobs.ts";
 import { JudgmentResultSchema, type JudgmentResult } from "../page-watch/judgment.ts";
-import { PROJECT_ROOT, fail, pathExists, runTool } from "../runtime.ts";
+import { fail, formatSnapshotPath, pathExists, runTool } from "../runtime.ts";
 
 const JobCountSchema = z.number().int().nonnegative();
 const SNAPSHOT_STATISTICS_SCHEMA = z.strictObject({
@@ -120,7 +120,7 @@ export async function extractSnapshot(snapshotPath: string): Promise<string> {
     jobCount,
     durationMs: Math.round(performance.now() - startedAt),
   });
-  return relative(PROJECT_ROOT, outputPath);
+  return formatSnapshotPath(outputPath);
 }
 
 // Derive historical inventories once without changing the saved Markdown.

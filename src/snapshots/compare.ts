@@ -1,8 +1,8 @@
 import { readdir, readFile } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { logger } from "../logger.ts";
-import { PROJECT_ROOT, fail, runTool } from "../runtime.ts";
+import { fail, formatSnapshotPath, runTool } from "../runtime.ts";
 
 export type BaselineComparison = Readonly<{ state: "baseline"; current: string }>;
 export type ChangedComparison = Readonly<{
@@ -47,7 +47,7 @@ export async function compareSnapshots(snapshotDirectory: string): Promise<Snaps
   if (snapshots.length === 0) throw new Error(`No canonical snapshots in ${snapshotDirectory}`);
 
   const currentPath = join(snapshotDirectory, snapshots.at(-1)!);
-  const currentName = relative(PROJECT_ROOT, currentPath);
+  const currentName = formatSnapshotPath(currentPath);
   logger.debug("selected the current canonical snapshot.", { snapshot: basename(currentPath) });
   if (snapshots.length === 1) {
     logger.info("this is the first canonical snapshot, so it establishes the baseline.");
@@ -59,7 +59,7 @@ export async function compareSnapshots(snapshotDirectory: string): Promise<Snaps
     readFile(previousPath, "utf8"),
     readFile(currentPath, "utf8"),
   ]);
-  const previousName = relative(PROJECT_ROOT, previousPath);
+  const previousName = formatSnapshotPath(previousPath);
   logger.debug("comparing canonical snapshots.", {
     previousSnapshot: basename(previousPath),
     currentSnapshot: basename(currentPath),

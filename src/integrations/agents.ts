@@ -49,7 +49,7 @@ const EXTRACTOR_REASON_INSTRUCTIONS = {
 6. Determine the actual job count from the completely rendered page.
 7. Treat a zero count as valid without any explicit empty statement.
 8. Treat an observed bot block, a missing job list, or an unloaded job-list structure as an extraction failure.
-9. Create \`snapshots/<url-slug>/extract\` and its typed source file.
+9. Create \`extract\` and its typed source file inside \`task.snapshotDirectory\`.
 10. Run \`bin/extract-snapshot <currentSnapshot>\`.
 11. Compare the canonical Markdown with every extraction expectation.
 12. Make sure stdout is JSON \`{ markdown, jobCount, jobs }\`. The jobCount must equal jobs.length and the actual extracted count.
@@ -73,8 +73,9 @@ const EXTRACTOR_REASON_INSTRUCTIONS = {
 6. Do not edit the extractor or a snapshot.`,
 } as const satisfies Readonly<Record<ExtractorReason, string>>;
 
-const EXTRACTOR_CONTRACT_INSTRUCTIONS = `The fixed extractor path is \`snapshots/<url-slug>/extract\`.
-The fixed organization-name path is \`snapshots/<url-slug>/organization-name.txt\`.
+const EXTRACTOR_CONTRACT_INSTRUCTIONS = `The fixed extractor path is \`<task.snapshotDirectory>/extract\`.
+The fixed organization-name path is \`task.organizationNamePath\` (\`<task.snapshotDirectory>/organization-name.txt\`).
+Do not write outside \`task.snapshotDirectory\`.
 The command contract is \`extract <snapshot.html>\`.
 The extractor must read one local HTML snapshot.
 The extractor must make no network requests.
@@ -149,7 +150,7 @@ Call \`submit-judgment\` exactly once.
 Do not change the canonical Markdown.`;
 
 async function runOmpAgent(
-  thinking: "high" | "xhigh",
+  thinking: "high",
   maxTime: string,
   prompt: string,
   environment: Readonly<Record<string, string>> = {},
@@ -214,7 +215,7 @@ export async function runExtractorAgent(task: ScriptAgentTask): Promise<void> {
   const messages = EXTRACTOR_RUN_MESSAGES[task.reason];
   logger.info(messages.start, { snapshot: basename(task.currentSnapshot) });
   await runOmpAgent(
-    "xhigh",
+    "high",
     APPLICATION_CONFIG.agents.extractorMaxTimeSeconds,
     buildExtractorAgentPrompt(task),
   );
