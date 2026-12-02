@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import type { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,20 +9,14 @@ import {
   type RecordResult,
   type UrlResult,
 } from "../src/page-watch/record-result.ts";
-import {
-  retrieveCurrentJournalContext,
-  type JournalFailureContext,
-} from "../src/systemd/journal.ts";
+import type { ProcessFailureContext } from "../src/page-watch/failure-context.ts";
 
 const TEST_URL_PREFIX = "https://record-result.test/incident-";
 const STATE_FILENAME = "failure-state.json";
-const JOURNAL_CONTEXT: JournalFailureContext = {
-  unit: "linkus-dinkus.service",
-  invocationId: "current-run",
-  serviceResult: null,
-  exitCode: null,
+const PROCESS_CONTEXT: ProcessFailureContext = {
+  name: "Linkus Dinkus",
   exitStatus: null,
-  log: "latest current-run journal entry",
+  log: "latest current-run process output",
   retrievalError: null,
 };
 
@@ -72,7 +65,7 @@ async function withSnapshotDirectory(run: (harness: Harness) => Promise<void>): 
         detail,
         notify,
         async (): Promise<string> => directory,
-        (): JournalFailureContext => JOURNAL_CONTEXT,
+        (): ProcessFailureContext => PROCESS_CONTEXT,
       );
     const readState = async (): Promise<StateSnapshot> =>
       JSON.parse(await readFile(join(directory, STATE_FILENAME), "utf8"));
@@ -101,7 +94,7 @@ test("alerts after six failed checks, suppresses repeats, and resets silently", 
     const thresholdMessage = firstMessage(sent);
     assert.ok(thresholdMessage.includes(url));
     assert.match(thresholdMessage, /6 consecutive page checks failed/);
-    assert.match(thresholdMessage, /latest current-run journal entry/);
+    assert.match(thresholdMessage, /latest current-run process output/);
 
     await record("failure", "HTTP 503 from origin", notify);
     assert.equal(sent.length, 1);
@@ -167,19 +160,3 @@ test("does not require Telegram configuration before the threshold", async (): P
   });
 });
 
-test("uses the current service invocation rather than OnFailure metadata for the journal", (): void => {
-  const invocations: string[] = [];
-  const journalctl = ((_: string, arguments_: readonly string[]) => {
-    invocations.push(arguments_.join("\n"));
-    return { error: undefined, status: 0, stderr: "", stdout: "current run journal" };
-  }) as unknown as typeof spawnSync;
-
-  const context = retrieveCurrentJournalContext({
-    INVOCATION_ID: "current-invocation",
-    MONITOR_INVOCATION_ID: "completed-invocation",
-  }, journalctl);
-
-  assert.equal(context.invocationId, "current-invocation");
-  assert.match(invocations[0]!, /_SYSTEMD_INVOCATION_ID=current-invocation/);
-  assert.doesNotMatch(invocations[0]!, /completed-invocation/);
-});

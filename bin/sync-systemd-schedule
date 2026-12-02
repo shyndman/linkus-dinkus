@@ -1,7 +1,0 @@
-#!/usr/bin/env sh
-set -eu
-
-project_directory=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-. "$project_directory/bin/runtime-env"
-cd "$project_directory"
-exec pnpm exec tsx "$project_directory/src/systemd/sync-schedule.ts" "$@"

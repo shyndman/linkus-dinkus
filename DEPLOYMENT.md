@@ -1,19 +1,16 @@
 # Docker deployment
 
-The image runs systemd as PID 1, then a lingering `linkus-dinkus` user manager
-(UID/GID 1000). That manager runs the Google Sheets poller, its generated timer,
-and the Telegram bookmark bot. Do not override the image command or enable
-Compose's `init` option.
+The image runs as `linkus-dinkus` (UID/GID 1000) under Compose's `init`
+process. Its long-running Python process (`service/linkus_service.py`) runs an
+initial page watch on startup, schedules later page watches in-process with
+DigonIO `scheduler`, and supervises the Telegram bookmark bot.
 
 ## Host requirements
 
-Use a dedicated Linux Docker Engine host with Docker Compose v2 and cgroup v2.
-The published image targets `linux/amd64`; other architectures need emulation.
-This deployment grants the container privileged access and a writable host cgroup
-mount so systemd can manage its system and user services. It is **not a sandbox**:
-do not use a shared/untrusted host. Rootless Docker and Docker Desktop are not
-supported by this configuration. No inbound network ports are needed; outbound
-HTTPS must reach the LLM provider, Google Sheets, Telegram, and watched sites.
+Use a Linux Docker Engine host with Docker Compose v2. The published image
+targets `linux/amd64`; other architectures need emulation. No special container
+privileges or inbound network ports are needed; outbound HTTPS must reach the
+LLM provider, Google Sheets, Telegram, and watched sites.
 
 ## Configure
 
@@ -67,29 +64,19 @@ From this repository's root (the location of `compose.yml`):
 ```sh
 docker compose --env-file /etc/linkus-dinkus/container.env pull
 docker compose --env-file /etc/linkus-dinkus/container.env up -d
-# PID 1 and user-manager status:
-docker compose exec linkus systemctl status user@1000.service --no-pager
-# Status as the application user, connected to its user bus:
-docker compose exec --user 1000:1000 -e XDG_RUNTIME_DIR=/run/user/1000 linkus \
-  systemctl --user status linkus-dinkus-bootstrap.service linkus-dinkus-bookmarks.service --no-pager
-docker compose exec --user 1000:1000 -e XDG_RUNTIME_DIR=/run/user/1000 linkus \
-  systemctl --user list-timers --all --no-pager
-docker compose exec linkus journalctl --no-pager -n 100 \
-  _SYSTEMD_USER_UNIT=linkus-dinkus.service \
-  _SYSTEMD_USER_UNIT=linkus-dinkus-bootstrap.service \
-  _SYSTEMD_USER_UNIT=linkus-dinkus-bookmarks.service
+docker compose logs --follow --tail=100 linkus
 ```
 
-The bootstrap performs the initial real poll and creates the persistent user
-timer when it does not exist. A completed bootstrap oneshot may show `inactive
-(dead)`; inspect its journal and the generated timer rather than treating this
-as a failed daemon. On later starts, the persisted enabled timer is reused.
-Service journals are inside the container; `docker compose logs` alone does not
-show all application logs. Journals are not retained across container replacement.
+On startup, the service runs one real poll immediately and applies the schedule
+written to `/var/lib/linkus-dinkus/schedule.json`. Every process writes to
+container stdout/stderr, so `docker compose logs` shows the full output. The
+most recent page watch's output is also written to
+`/var/lib/linkus-dinkus/page-watch.log` for Telegram failure and page-incident
+notifications.
 
 The Compose-managed `state` volume mounts the user's entire home at
 `/var/lib/linkus-dinkus`. It preserves snapshots, generated extractors, bookmark
-state, and user timer configuration across upgrades. A new named volume inherits
+state, and saved schedules across upgrades. A new named volume inherits
 the image directory's UID/GID 1000 and mode 0700. If replacing it with a bind
 mount or restoring a backup, provision that ownership and permissions first.
 Do not share the volume between independent deployments/users. Use distinct
@@ -98,7 +85,7 @@ you deliberately want to erase all persistent state. Stop the service before
 backing up/restoring the volume for a consistent snapshot.
 
 To update, repeat `pull` and `up -d`. Environment changes require container
-recreation (`up -d --force-recreate`), not just restarting a user service.
+recreation (`up -d --force-recreate`).
 To build locally without credentials:
 
 ```sh
@@ -109,15 +96,15 @@ LINKUS_IMAGE=linkus-dinkus:local docker compose \
 
 Local shell launchers share `bin/runtime-env`, which adds the installed
 `~/.local/share/pnpm/bin` directory to PATH before invoking dependencies.
-The container uses its installed `/usr/local/bin` runtimes; local user services
+The container uses its installed `/usr/local/bin` runtimes; local runs
 also include the existing Homebrew runtime directory through that shared setup.
 
 ## GitHub-built images
 
 `.github/workflows/publish-image.yml` builds on pull requests, pushes to `main`,
 `v*` tags, and manual dispatch. Every build loads the image and checks installed
-runtimes, the TypeScript loader, service enablement, and application-user access
-before publication. Pull requests never log in or publish. Other events publish
+runtimes, the TypeScript loader, the Python service module, and application-user
+access before publication. Pull requests never log in or publish. Other events publish
 `ghcr.io/<repository>:sha-<full-commit-sha>`; `main` additionally publishes
 `latest`, and version tags publish their exact tag. A manual run on another
 branch publishes only its commit tag. BuildKit layers are cached through GitHub
@@ -128,10 +115,10 @@ For a private GHCR package, authenticate Docker with a token allowed to read tha
 package before pulling. Public deployments require making the package public
 in GitHub's package settings. Repository administrators must allow Actions to
 publish packages. Runtime validation against real integrations still requires
-the private configuration above; CI's smoke check does not boot systemd or call
-external services.
+the private configuration above; CI's smoke check does not call external
+services.
 
-The browser CLI source is pinned with `CAMOUFOX_REVISION` in the Dockerfile;
-spreadsheet MCP uses `SPREADSHEET_MCP_REVISION`. Browser Python dependencies
-are resolved by `uv sync` because that upstream revision does not contain a
-`uv.lock`; the spreadsheet integration uses its committed frozen lockfile.
+The browser CLI is installed from `camoufox-cli`, with `uv sync --prerelease=allow`
+and `camoufox fetch` selecting the current Camoufox release and its paired
+browser. Spreadsheet MCP is pinned with `SPREADSHEET_MCP_REVISION` and uses its
+committed frozen lockfile.

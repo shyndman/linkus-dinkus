@@ -1,0 +1,21 @@
+[project]
+name = "linkus-dinkus-service"
+version = "0.1.0"
+description = "Runs scheduled page watches and keeps the bookmark bot running."
+requires-python = ">=3.14"
+dependencies = [
+    "scheduler==0.8.11",
+    "structlog==26.1.0",
+]
+
+[dependency-groups]
+dev = [
+    "basedpyright==1.40.2",
+]
+
+[tool.basedpyright]
+pythonVersion = "3.14"
+typeCheckingMode = "recommended"
+
+[tool.uv]
+package = false
