@@ -31,7 +31,7 @@ export type ApplicationConfig = Readonly<{
 export const APPLICATION_CONFIG = {
   agents: {
     extractorMaxTimeSeconds: "900",
-    judgeMaxTimeSeconds: "90",
+    judgeMaxTimeSeconds: "180",
     scheduleMaxTimeSeconds: "60",
   },
   googleSheets: {
