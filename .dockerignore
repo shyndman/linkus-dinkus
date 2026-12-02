@@ -6,6 +6,7 @@
 snapshots
 node_modules
 .tools
+service/.venv
 core
 core.*
 Dockerfile*

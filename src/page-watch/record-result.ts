@@ -6,10 +6,10 @@ import { fail, getUrlSnapshotDirectory } from "../runtime.ts";
 import { createAdminTelegramNotifier, type TelegramNotifier } from "../integrations/telegram.ts";
 import {
   buildPageIncidentNotificationText,
-  retrieveCurrentJournalContext,
+  retrieveProcessFailureContext,
   splitFailureNotification,
-  type JournalFailureContext,
-} from "../systemd/journal.ts";
+  type ProcessFailureContext,
+} from "./failure-context.ts";
 
 export type UrlResult = "success" | "failure";
 type FailureState = Readonly<{ consecutiveFailures: number; alertSent: boolean; lastFailureReason: string | null }>;
@@ -22,7 +22,7 @@ export type RecordResult = Readonly<{
 
 const STATE_FILENAME = "failure-state.json";
 const FAILURE_ALERT_THRESHOLD = 6;
-type JournalContextRetriever = () => JournalFailureContext;
+type ProcessContextRetriever = () => ProcessFailureContext;
 
 async function readFailureState(path: string): Promise<FailureState> {
   try {
@@ -67,7 +67,7 @@ export async function recordUrlResult(
   detail: string | null = null,
   notify: TelegramNotifier | null = null,
   resolveSnapshotDirectory: (url: string) => Promise<string> = getUrlSnapshotDirectory,
-  retrieveJournalContext: JournalContextRetriever = retrieveCurrentJournalContext,
+  retrieveProcessContext: ProcessContextRetriever = retrieveProcessFailureContext,
 ): Promise<RecordResult> {
   logger.debug("recording the result of one watched page.");
   const snapshotDirectory = await resolveSnapshotDirectory(url);
@@ -96,7 +96,7 @@ export async function recordUrlResult(
         url,
         consecutiveFailures,
         detail,
-        retrieveJournalContext,
+        retrieveProcessContext,
       );
       alertSent = notified;
     }
@@ -117,11 +117,11 @@ async function sendIncidentAlert(
   url: string,
   consecutiveFailures: number,
   detail: string | null,
-  retrieveJournalContext: JournalContextRetriever,
+  retrieveProcessContext: ProcessContextRetriever,
 ): Promise<boolean> {
   try {
     const send = notify ?? createAdminTelegramNotifier();
-    const context = retrieveJournalContext();
+    const context = retrieveProcessContext();
     const text = buildPageIncidentNotificationText(url, consecutiveFailures, detail, context);
     for (const message of splitFailureNotification(text)) await send(message);
     logger.info("sent the page incident alert.", { url, consecutiveFailures });

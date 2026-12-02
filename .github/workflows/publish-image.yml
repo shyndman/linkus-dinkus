@@ -60,19 +60,20 @@ jobs:
       - name: Validate installed runtime and service layout
         run: |
           docker run --rm --entrypoint /bin/sh linkus-dinkus:validation -ec '
+            test "$(id --user)" = "1000"
             node --version
             bun --version
             pnpm --version
-            /sbin/init --version
+            omp --version
+            python3 --version
             test -x /opt/linkus-dinkus/.tools/camoufox-cli/.venv/bin/camou
             test -x /opt/linkus-dinkus/.tools/spreadsheet-mcp/.venv/bin/spreadsheet-mcp
-            test -L /etc/systemd/user/default.target.wants/linkus-dinkus-bootstrap.service
-            test -L /etc/systemd/user/default.target.wants/linkus-dinkus-bookmarks.service
-            test -f /var/lib/systemd/linger/linkus-dinkus
-            runuser -u linkus-dinkus -- test -w /var/lib/linkus-dinkus
-            runuser -u linkus-dinkus -- test -w /usr/lib/linkus-dinkus/cache
-            runuser -u linkus-dinkus -- test -r /opt/linkus-dinkus/.omp/mcp.json
-            runuser -u linkus-dinkus -- node --import tsx --eval "console.log(process.version)"
+            test -x /opt/linkus-dinkus/service/.venv/bin/python
+            test -w /var/lib/linkus-dinkus
+            test -w /usr/lib/linkus-dinkus/cache
+            test -r /opt/linkus-dinkus/.omp/mcp.json
+            PYTHONPATH=/opt/linkus-dinkus/service /opt/linkus-dinkus/service/.venv/bin/python -c "import linkus_service"
+            node --import tsx --input-type=module --eval "import 'cheerio'; console.log(process.version)" -- /var/lib/linkus-dinkus
           '
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'

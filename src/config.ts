@@ -22,10 +22,6 @@ export type ApplicationConfig = Readonly<{
     renderSettleMs: number;
     retryRenderSettleMs: number;
   }>;
-  systemd: Readonly<{
-    timerUnitName: string;
-    serviceUnitName: string;
-  }>;
 }>;
 
 export const APPLICATION_CONFIG = {
@@ -51,9 +47,5 @@ export const APPLICATION_CONFIG = {
     retentionDays: 7,
     renderSettleMs: 10_000,
     retryRenderSettleMs: 25_000,
-  },
-  systemd: {
-    timerUnitName: "linkus-dinkus.timer",
-    serviceUnitName: "linkus-dinkus.service",
   },
 } as const satisfies ApplicationConfig;

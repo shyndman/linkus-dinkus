@@ -1,5 +1,5 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -7,7 +7,6 @@ import { z } from "zod";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { PROJECT_ROOT } from "../runtime.ts";
-import { syncSystemdSchedule } from "../systemd/sync-schedule.ts";
 import { createDefaultPageWatchDependencies } from "./default-dependencies.ts";
 import {
   NotificationTriggerSchema,
@@ -21,7 +20,7 @@ import { watchUrls } from "./watch-urls.ts";
 
 const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
 const POLL_FREQUENCY_INPUT_PATH = resolve(PROJECT_ROOT, "snapshots", "poll-frequency-input.txt");
-const SYSTEMD_TIME_REFERENCE_PATH = resolve(PROJECT_ROOT, "src", "resources", "systemd.time.md");
+const SCHEDULE_PATH = resolve(PROJECT_ROOT, "snapshots", "schedule.json");
 const DATE_FORMAT = "+%b %-d, %-I:%M %p";
 const CONFIGURED_AGENT_RUNNER = resolve(PROJECT_ROOT, "src", "integrations", "run-agent.ts");
 
@@ -43,11 +42,28 @@ const ToolTextResultSchema = z.object({
   })),
 });
 const CellMatrixSchema = z.array(z.array(z.unknown()));
-const SystemdCalendarResponseSchema = z.object({
-  calendarExpressions: z.array(z.string().min(1)).min(1),
-});
-type CalendarValidationResult =
-  | Readonly<{ state: "valid" }>
+const CLOCK_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const MARKDOWN_JSON_FENCE_PATTERN = /^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/i;
+const ClockTimesSchema = z.array(z.string().regex(CLOCK_TIME_PATTERN, "times must use 24-hour HH:MM"))
+  .min(1)
+  .refine((times) => new Set(times).size === times.length, "times within one job must be unique");
+const WeekdaySchema = z.enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
+const ScheduleJobSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("cyclic"), intervalMinutes: z.int().min(1) }),
+  z.strictObject({ kind: z.literal("daily"), times: ClockTimesSchema }),
+  z.strictObject({
+    kind: z.literal("weekly"),
+    days: z.array(WeekdaySchema)
+      .min(1)
+      .refine((days) => new Set(days).size === days.length, "days within one job must be unique"),
+    times: ClockTimesSchema,
+  }),
+]);
+const PageWatchScheduleSchema = z.strictObject({ jobs: z.array(ScheduleJobSchema).min(1) });
+
+export type PageWatchSchedule = z.infer<typeof PageWatchScheduleSchema>;
+type ScheduleParseResult =
+  | Readonly<{ state: "valid"; schedule: PageWatchSchedule }>
   | Readonly<{ state: "invalid"; detail: string }>;
 
 
@@ -60,9 +76,9 @@ type ToolClient = Readonly<{
 
 type PollFrequencyDependencies = Readonly<{
   readCachedText: () => string | null;
-  getCalendarExpressions: (pollFrequency: string, validationError: string | null) => readonly string[];
-  validateCalendarExpressions: (expressions: readonly string[]) => CalendarValidationResult;
-  installCalendarExpressions: (expressions: readonly string[]) => void;
+  scheduleExists: () => boolean;
+  requestSchedule: (pollFrequency: string, validationError: string | null) => string;
+  installSchedule: (schedule: PageWatchSchedule) => void;
   writeCachedText: (pollFrequency: string) => void;
 }>;
 
@@ -283,72 +299,57 @@ function runOmp(arguments_: readonly string[]): string {
   logger.debug("schedule model finished.", { durationMs: Math.round(performance.now() - startedAt) });
   return result.stdout;
 }
-function readSystemdTimeDocumentation(): string {
-  logger.debug("reading the bundled systemd calendar reference for the schedule model.");
-  const documentation = readFileSync(SYSTEMD_TIME_REFERENCE_PATH, "utf8").trim();
-  if (documentation.length === 0) {
-    throw new Error(`The systemd calendar reference is empty: ${SYSTEMD_TIME_REFERENCE_PATH}`);
-  }
-  logger.debug("read the systemd calendar reference.", {
-    bytes: Buffer.byteLength(documentation),
-  });
-  return documentation;
-}
+export function parseScheduleResponse(output: string): ScheduleParseResult {
+  const json = output.trim().replace(MARKDOWN_JSON_FENCE_PATTERN, "$1");
 
-
-export function parseSystemdCalendarResponse(output: string): readonly string[] {
-  const json = output.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/i, "$1");
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
   } catch (error: unknown) {
-    throw new Error(`The schedule model returned invalid JSON: ${output}`, { cause: error });
+    return { state: "invalid", detail: `The response is not valid JSON: ${errorDetail(error)}` };
   }
-  const response = SystemdCalendarResponseSchema.safeParse(parsed);
-  if (!response.success) {
-    throw new Error(`The schedule model returned an invalid response: ${output}`);
-  }
-  return response.data.calendarExpressions;
+
+  const result = PageWatchScheduleSchema.safeParse(parsed);
+  if (!result.success) return { state: "invalid", detail: z.prettifyError(result.error) };
+  return { state: "valid", schedule: result.data };
 }
 
-export function buildSystemdCalendarPrompt(
+export function buildSchedulePrompt(
   pollFrequency: string,
   validationError: string | null,
-  documentation: string,
 ): string {
   const promptParts = [
-    "Convert this schedule to one or more systemd OnCalendar expressions.",
-    "Return only a JSON object with one key named calendarExpressions.",
-    "calendarExpressions must be a JSON array with one expression per string.",
-    "Use systemd calendar syntax, not cron syntax.",
+    "Convert this schedule to scheduler jobs.",
+    "Return only a JSON object with one key named jobs, holding a non-empty array of job objects.",
+    "Each job object has exactly one of these shapes:",
+    "{\"kind\": \"cyclic\", \"intervalMinutes\": 15} runs repeatedly at that interval, at every hour of every day.",
+    "{\"kind\": \"daily\", \"times\": [\"09:00\", \"13:30\"]} runs every day at each listed time.",
+    "{\"kind\": \"weekly\", \"days\": [\"monday\", \"friday\"], \"times\": [\"09:00\"]} runs on each listed day at each listed time.",
+    "Times use 24-hour HH:MM. Days use lowercase English weekday names.",
+    "Times within one job must be unique, and days within one job must be unique.",
+    "To limit runs to certain hours or days, list every run time explicitly in a daily or weekly job.",
+    "Times are in the scheduler's local timezone.",
     "Interpret approximate schedule terms yourself.",
     "Do not use Markdown or add an explanation.",
-    "The complete systemd.time documentation follows.",
-    documentation,
-    "End of systemd.time documentation.",
   ];
   if (validationError !== null) {
     promptParts.push(
-      "Your previous expression failed systemd-analyze validation.",
+      "Your previous response failed validation.",
       `Validation error: ${validationError}`,
-      "Correct the expression without asking for a more exact schedule.",
+      "Correct the response without asking for a more exact schedule.",
     );
   }
   promptParts.push("Schedule:", pollFrequency);
   return promptParts.join("\n");
 }
 
-function getCalendarExpressions(pollFrequency: string, validationError: string | null): readonly string[] {
+function requestSchedule(pollFrequency: string, validationError: string | null): string {
   logger.info(
     validationError === null
-      ? "requesting an initial systemd calendar schedule."
-      : "requesting a corrected systemd calendar schedule after validation failed.",
+      ? "requesting an initial schedule."
+      : "requesting a corrected schedule after validation failed.",
   );
-  const prompt = buildSystemdCalendarPrompt(
-    pollFrequency,
-    validationError,
-    readSystemdTimeDocumentation(),
-  );
+
   const output = runOmp([
     "--thinking=off",
     `--max-time=${APPLICATION_CONFIG.agents.scheduleMaxTimeSeconds}`,
@@ -356,47 +357,19 @@ function getCalendarExpressions(pollFrequency: string, validationError: string |
     "--mode=text",
     "--no-tools",
     "--no-session",
-    prompt,
+    buildSchedulePrompt(pollFrequency, validationError),
   ]).trim();
-  const expressions = parseSystemdCalendarResponse(output);
-  logger.info("schedule model returned calendar expressions.", { expressions: JSON.stringify(expressions) });
-  return expressions;
+  logger.info("schedule model returned a response.", { response: output });
+  return output;
 }
 
-function validateCalendarExpressions(expressions: readonly string[]): CalendarValidationResult {
-  logger.debug("validating calendar expressions with systemd.", { expressionCount: expressions.length });
-  for (const [index, expression] of expressions.entries()) {
-    logger.debug("validating a calendar expression.", {
-      expressionNumber: index + 1,
-      expressionCount: expressions.length,
-      expression,
-    });
-    const result: SpawnSyncReturns<string> = spawnSync("systemd-analyze", ["calendar", expression], {
-      encoding: "utf8",
-    });
-    if (result.error) throw new Error(`systemd-analyze failed to start: ${result.error.message}`);
-    if (result.status === 0) continue;
-    const detail = result.stderr.trim() || result.stdout.trim() || `exit status ${result.status}`;
-    logger.warn("a calendar expression failed validation.", {
-      expressionNumber: index + 1,
-      expression,
-      error: detail,
-    });
-    return { state: "invalid", detail: `${JSON.stringify(expression)}: ${detail}` };
-  }
-  logger.debug("every calendar expression passed systemd validation.");
-  return { state: "valid" };
-}
+function installSchedule(schedule: PageWatchSchedule): void {
+  mkdirSync(dirname(SCHEDULE_PATH), { recursive: true });
 
-function installCalendarExpressions(expressions: readonly string[]): void {
-  logger.debug("installing calendar expressions.", { expressions: JSON.stringify(expressions) });
-  try {
-    syncSystemdSchedule(expressions);
-  } catch (error: unknown) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not install systemd calendar expressions ${JSON.stringify(expressions)}: ${detail}`, { cause: error });
-  }
-  logger.debug("installed the new systemd calendar schedule.");
+  const temporaryPath = `${SCHEDULE_PATH}.tmp`;
+  writeFileSync(temporaryPath, `${JSON.stringify(schedule)}\n`, "utf8");
+  renameSync(temporaryPath, SCHEDULE_PATH);
+  logger.info("saved the new schedule.", { path: SCHEDULE_PATH, jobCount: schedule.jobs.length });
 }
 
 function writeCachedPollFrequency(pollFrequency: string): void {
@@ -406,33 +379,33 @@ function writeCachedPollFrequency(pollFrequency: string): void {
 
 export function syncPollFrequency(pollFrequency: string, dependencies: PollFrequencyDependencies = {
   readCachedText: readCachedPollFrequency,
-  getCalendarExpressions,
-  validateCalendarExpressions,
-  installCalendarExpressions,
+  scheduleExists: (): boolean => existsSync(SCHEDULE_PATH),
+  requestSchedule,
+  installSchedule,
   writeCachedText: writeCachedPollFrequency,
 }): boolean {
   logger.debug("checking whether the poll schedule changed.");
-  if (dependencies.readCachedText() === pollFrequency) {
-    logger.debug("poll schedule did not change. The installed timer remains unchanged.");
+  if (dependencies.readCachedText() === pollFrequency && dependencies.scheduleExists()) {
+    logger.debug("poll schedule did not change. The saved schedule remains unchanged.");
     return false;
   }
-  logger.info("poll schedule changed. A new timer schedule is required.", { pollFrequency });
+  logger.info("a new schedule is required.", { pollFrequency });
 
-  let expressions = dependencies.getCalendarExpressions(pollFrequency, null);
-  const initialValidation = dependencies.validateCalendarExpressions(expressions);
-  logger.debug("initial schedule validation finished.", { result: initialValidation.state });
-  if (initialValidation.state === "invalid") {
-    expressions = dependencies.getCalendarExpressions(pollFrequency, initialValidation.detail);
-    const correctedValidation = dependencies.validateCalendarExpressions(expressions);
-    logger.debug("corrected schedule validation finished.", { result: correctedValidation.state });
-    if (correctedValidation.state === "invalid") {
-      throw new Error(`The corrected systemd calendar expression is invalid: ${correctedValidation.detail}`);
+  let result = parseScheduleResponse(dependencies.requestSchedule(pollFrequency, null));
+  logger.debug("initial schedule validation finished.", { result: result.state });
+  if (result.state === "invalid") {
+    logger.warn("the schedule failed validation.", { error: result.detail });
+    result = parseScheduleResponse(dependencies.requestSchedule(pollFrequency, result.detail));
+    logger.debug("corrected schedule validation finished.", { result: result.state });
+    if (result.state === "invalid") {
+      logger.error("the corrected schedule failed validation.", { error: result.detail });
+      throw new Error(`The corrected schedule is invalid: ${result.detail}`);
     }
   }
 
-  dependencies.installCalendarExpressions(expressions);
+  dependencies.installSchedule(result.schedule);
   dependencies.writeCachedText(pollFrequency);
-  logger.debug("saved the poll schedule after the timer update succeeded.");
+  logger.debug("saved the poll schedule after the schedule update succeeded.");
   return true;
 }
 function createGoogleSheetsConfigurationSource(

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  buildSystemdCalendarPrompt,
-  parseSystemdCalendarResponse,
+  parseScheduleResponse,
   readConfigurationAndWriteTimestamp,
   syncPollFrequency,
+  type PageWatchSchedule,
 } from "../src/page-watch/run.ts";
 import type { InvalidUrlCellOffset } from "../src/integrations/style-invalid-urls.ts";
 import type { Notifier } from "../src/page-watch/ports.ts";
@@ -173,47 +173,46 @@ test("notifies even when marking the invalid cells fails, then propagates the st
   assert.match(notifications[0], /not a url/);
 });
 
-test("parses systemd calendar expressions from the JSON response", (): void => {
+const EVERY_FIFTEEN_MINUTES: PageWatchSchedule = { jobs: [{ kind: "cyclic", intervalMinutes: 15 }] };
+const WEEKDAY_BUSINESS_HOURS: PageWatchSchedule = {
+  jobs: [{ kind: "weekly", days: ["monday", "tuesday", "wednesday", "thursday", "friday"], times: ["09:00", "13:00"] }],
+};
+
+test("parses a schedule inside Markdown fences", (): void => {
   assert.deepEqual(
-    parseSystemdCalendarResponse('{\"calendarExpressions\":[\"Mon..Fri *-*-* *:0/20:00\"]}'),
-    ["Mon..Fri *-*-* *:0/20:00"],
+    parseScheduleResponse(`\`\`\`json\n${JSON.stringify(WEEKDAY_BUSINESS_HOURS)}\n\`\`\``),
+    { state: "valid", schedule: WEEKDAY_BUSINESS_HOURS },
   );
 });
 
-test("parses systemd calendar expressions inside Markdown fences", (): void => {
-  assert.deepEqual(
-    parseSystemdCalendarResponse('```json\n{"calendarExpressions": ["*-*-* 12..20:00/10:00"]}\n```'),
-    ["*-*-* 12..20:00/10:00"],
-  );
-});
-test("supplies complete systemd documentation and validation feedback", (): void => {
-  const documentation = "SYSTEMD.TIME COMPLETE REFERENCE\nFinal reference line.";
-  const prompt = buildSystemdCalendarPrompt(
-    "business hours",
-    "bad expression: Invalid argument",
-    documentation,
-  );
+test("rejects schedules the scheduler cannot register", (): void => {
+  const invalidResponses = [
+    "every 15 minutes",
+    '{"jobs":[]}',
+    '{"jobs":[{"kind":"daily","times":["9:00"]}]}',
+    '{"jobs":[{"kind":"daily","times":["24:00"]}]}',
+    '{"jobs":[{"kind":"daily","times":["09:00","09:00"]}]}',
+    '{"jobs":[{"kind":"weekly","days":["monday","monday"],"times":["09:00"]}]}',
+    '{"jobs":[{"kind":"cyclic","intervalMinutes":0}]}',
+    '{"jobs":[{"kind":"cyclic","intervalMinutes":1.5}]}',
+  ];
 
-  assert.ok(prompt.includes(documentation));
-  assert.match(prompt, /Validation error: bad expression: Invalid argument/);
-  assert.match(prompt, /Schedule:\nbusiness hours$/);
+  for (const response of invalidResponses) {
+    assert.equal(parseScheduleResponse(response).state, "invalid", response);
+  }
 });
-
 
 test("does no schedule work when the spreadsheet text matches", (): void => {
   const calls: string[] = [];
 
   const changed = syncPollFrequency("every 15 minutes", {
     readCachedText: (): string => "every 15 minutes",
-    getCalendarExpressions: (): readonly string[] => {
+    scheduleExists: (): boolean => true,
+    requestSchedule: (): string => {
       calls.push("ask");
-      return ["*:0/15"];
+      return JSON.stringify(EVERY_FIFTEEN_MINUTES);
     },
-    validateCalendarExpressions: (): Readonly<{ state: "valid" }> => {
-      calls.push("validate");
-      return { state: "valid" };
-    },
-    installCalendarExpressions: (): void => {
+    installSchedule: (): void => {
       calls.push("install");
     },
     writeCachedText: (): void => {
@@ -225,21 +224,18 @@ test("does no schedule work when the spreadsheet text matches", (): void => {
   assert.deepEqual(calls, []);
 });
 
-test("caches changed text only after the systemd update succeeds", (): void => {
+test("caches changed text only after the schedule update succeeds", (): void => {
   const calls: string[] = [];
 
-  const changed = syncPollFrequency("every 20 minutes", {
-    readCachedText: (): string => "every 15 minutes",
-    getCalendarExpressions: (text: string, validationError: string | null): readonly string[] => {
+  const changed = syncPollFrequency("every 15 minutes", {
+    readCachedText: (): string => "every hour",
+    scheduleExists: (): boolean => true,
+    requestSchedule: (text: string, validationError: string | null): string => {
       calls.push(`ask:${text}:${validationError ?? "none"}`);
-      return ["*:0/20"];
+      return JSON.stringify(EVERY_FIFTEEN_MINUTES);
     },
-    validateCalendarExpressions: (expressions: readonly string[]): Readonly<{ state: "valid" }> => {
-      calls.push(`validate:${expressions.join("|")}`);
-      return { state: "valid" };
-    },
-    installCalendarExpressions: (expressions: readonly string[]): void => {
-      calls.push(`install:${expressions.join("|")}`);
+    installSchedule: (schedule: PageWatchSchedule): void => {
+      calls.push(`install:${JSON.stringify(schedule)}`);
     },
     writeCachedText: (text: string): void => {
       calls.push(`write:${text}`);
@@ -248,50 +244,46 @@ test("caches changed text only after the systemd update succeeds", (): void => {
 
   assert.equal(changed, true);
   assert.deepEqual(calls, [
-    "ask:every 20 minutes:none",
-    "validate:*:0/20",
-    "install:*:0/20",
-    "write:every 20 minutes",
+    "ask:every 15 minutes:none",
+    `install:${JSON.stringify(EVERY_FIFTEEN_MINUTES)}`,
+    "write:every 15 minutes",
   ]);
 });
 
-test("does not cache changed text when the systemd update fails", (): void => {
+test("does not cache changed text when saving the schedule fails", (): void => {
   let wroteCache = false;
 
   assert.throws((): void => {
-    syncPollFrequency("every hour", {
-      readCachedText: (): string => "every 15 minutes",
-      getCalendarExpressions: (): readonly string[] => ["hourly"],
-      validateCalendarExpressions: (): Readonly<{ state: "valid" }> => ({ state: "valid" }),
-      installCalendarExpressions: (): never => {
-        throw new Error("systemd rejected the expression");
+    syncPollFrequency("every 15 minutes", {
+      readCachedText: (): string => "every hour",
+      scheduleExists: (): boolean => true,
+      requestSchedule: (): string => JSON.stringify(EVERY_FIFTEEN_MINUTES),
+      installSchedule: (): never => {
+        throw new Error("schedule file is not writable");
       },
       writeCachedText: (): void => {
         wroteCache = true;
       },
     });
-  }, /systemd rejected the expression/);
+  }, /schedule file is not writable/);
   assert.equal(wroteCache, false);
 });
 
-test("asks the model to correct an invalid calendar expression", (): void => {
+test("asks the model to correct an invalid schedule with the validation error", (): void => {
   const calls: string[] = [];
+  const validationErrors: (string | null)[] = [];
 
   const changed = syncPollFrequency("business hours", {
     readCachedText: (): string => "all day",
-    getCalendarExpressions: (_text: string, validationError: string | null): readonly string[] => {
-      calls.push(`ask:${validationError ?? "none"}`);
-      return validationError === null ? ["bad expression"] : ["corrected expression"];
+    scheduleExists: (): boolean => true,
+    requestSchedule: (_text: string, validationError: string | null): string => {
+      validationErrors.push(validationError);
+      return validationError === null
+        ? '{"jobs":[{"kind":"daily","times":["9am"]}]}'
+        : JSON.stringify(WEEKDAY_BUSINESS_HOURS);
     },
-    validateCalendarExpressions: (expressions: readonly string[]) => {
-      const expression = expressions[0];
-      calls.push(`validate:${expression}`);
-      return expression === "bad expression"
-        ? { state: "invalid" as const, detail: "Invalid argument" }
-        : { state: "valid" as const };
-    },
-    installCalendarExpressions: (expressions: readonly string[]): void => {
-      calls.push(`install:${expressions.join("|")}`);
+    installSchedule: (schedule: PageWatchSchedule): void => {
+      calls.push(`install:${JSON.stringify(schedule)}`);
     },
     writeCachedText: (text: string): void => {
       calls.push(`write:${text}`);
@@ -299,12 +291,48 @@ test("asks the model to correct an invalid calendar expression", (): void => {
   });
 
   assert.equal(changed, true);
-  assert.deepEqual(calls, [
-    "ask:none",
-    "validate:bad expression",
-    "ask:Invalid argument",
-    "validate:corrected expression",
-    "install:corrected expression",
-    "write:business hours",
-  ]);
+  assert.equal(validationErrors[0], null);
+  assert.match(validationErrors[1] ?? "", /HH:MM/);
+  assert.deepEqual(calls, [`install:${JSON.stringify(WEEKDAY_BUSINESS_HOURS)}`, "write:business hours"]);
+});
+
+test("converts previously cached poll frequency when schedule.json is absent", (): void => {
+  const calls: string[] = [];
+
+  const changed = syncPollFrequency("every 15 minutes", {
+    readCachedText: (): string => "every 15 minutes",
+    scheduleExists: (): boolean => false,
+    requestSchedule: (): string => {
+      calls.push("convert");
+      return JSON.stringify(EVERY_FIFTEEN_MINUTES);
+    },
+    installSchedule: (): void => {
+      calls.push("install");
+    },
+    writeCachedText: (): void => {
+      calls.push("cache");
+    },
+  });
+
+  assert.equal(changed, true);
+  assert.deepEqual(calls, ["convert", "install", "cache"]);
+});
+
+test("does not save a schedule or cache text when the corrected schedule is still invalid", (): void => {
+  let saved = false;
+
+  assert.throws((): void => {
+    syncPollFrequency("every hour", {
+      readCachedText: (): null => null,
+      scheduleExists: (): boolean => false,
+      requestSchedule: (): string => '{"jobs":[{"kind":"hourly"}]}',
+      installSchedule: (): void => {
+        saved = true;
+      },
+      writeCachedText: (): void => {
+        saved = true;
+      },
+    });
+  }, /corrected schedule is invalid/);
+  assert.equal(saved, false);
 });
