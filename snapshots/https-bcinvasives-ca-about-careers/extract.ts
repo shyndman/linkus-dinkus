@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import * as cheerio from "cheerio";
 
-const BASE_URL = "https://bcinvasives.ca";
+const WATCHED_PAGE_URL = "https://bcinvasives.ca/about/careers/";
+// The BambooHR embed renders every opening as a link inside a job item. The
+// "Powered by BambooHR" footer link lives outside the board, so no hostname
+// filter is needed. Job links point at <tenant>.bamboohr.com.
+const JOB_ITEM_SELECTOR = ".BambooHR-ATS-Jobs-List > .BambooHR-ATS-Jobs-Item";
+const JOB_LINK_SELECTOR = "> a[href]";
 const EMPTY_RESULT_MARKDOWN = "# Job Openings\n\nWe currently have no open positions.\n";
 
 interface Job {
@@ -9,8 +14,24 @@ interface Job {
   link: string | null;
 }
 
-function clean(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+function toDirectLink(href: string | undefined): string | null {
+  if (!href) return null;
+  const trimmed = href.trim();
+  if (!trimmed || trimmed === "#" || trimmed.startsWith("#") || trimmed.startsWith("javascript:")) {
+    return null;
+  }
+  try {
+    const url = new URL(trimmed, WATCHED_PAGE_URL);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return null;
+    }
+    if (url.toString() === WATCHED_PAGE_URL) {
+      return null;
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 function main(): void {
@@ -34,17 +55,16 @@ function main(): void {
     process.exit(1);
   }
 
-  // Direct job links in the BambooHR board. Exclude the "Powered by BambooHR"
-  // footer link and any blank-state markup (which contains no anchors).
+  // Direct job links in the BambooHR board. Each opening is a link inside a
+  // job item, so the board markup excludes the footer link by structure.
   const jobs: Job[] = [];
-  board.find("a[href]").each((_index, element) => {
-    const title = clean($(element).text());
-    const href = $(element).attr("href") ?? "";
+  board.find(JOB_ITEM_SELECTOR).each((_index, element) => {
+    const anchor = $(element).find(JOB_LINK_SELECTOR).first();
+    const rawTitle = anchor.length > 0 ? anchor.text() : $(element).text();
+    const title = rawTitle.replace(/\s+/g, " ").trim();
     if (!title) throw new Error("The job listing has no title.");
-    if (!/bamboohr\.com/i.test(href) && !/bamboohr\.com/i.test(title)) {
-      const link = href ? new URL(href, BASE_URL).toString() : null;
-      jobs.push({ title, link });
-    }
+    const href = anchor.attr("href");
+    jobs.push({ title, link: toDirectLink(href) });
   });
 
   // A loaded board without job links is a valid zero result; the blank-state
