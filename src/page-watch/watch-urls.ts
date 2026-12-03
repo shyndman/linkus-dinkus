@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { errorDetail, logger, type LogFields } from "../logger.ts";
-import type { ChangedComparison, SnapshotComparison } from "../snapshots/compare.ts";
+import type { SnapshotComparison } from "../snapshots/compare.ts";
 import {
   CanonicalSnapshotPathSchema,
   NotificationTriggerSchema,
@@ -13,7 +13,7 @@ import {
 } from "./domain.ts";
 import { organizationNamePath } from "./organization-name.ts";
 import type { JudgmentResult } from "./judgment.ts";
-import type { PageWatchDependencies } from "./ports.ts";
+import type { ChangeJudgeTask, PageWatchDependencies } from "./ports.ts";
 import { deliverJobUpdates, readJobUpdate, type JobUpdate } from "./job-updates.ts";
 import type { UrlStateResult } from "./url-state.ts";
 import {
@@ -143,29 +143,29 @@ async function getOrganizationName(
   }
   return { name: capturedName, agentRan: true };
 }
-type ChangedPage = Readonly<{
+type JobCountInspectionPage = Readonly<{
   url: WatchedUrl;
-  notificationTrigger: NotificationTrigger;
   snapshotDirectory: UrlStateResult["snapshotDirectory"];
   currentSnapshot: HtmlSnapshotPath;
   organizationName: OrganizationName;
-  comparison: ChangedComparison;
+  comparison: SnapshotComparison;
 }>;
 
 async function judgeChangedPage(
-  page: ChangedPage,
+  task: ChangeJudgeTask,
   dependencies: PageWatchDependencies,
 ): Promise<JudgmentResult> {
   logger.info("canonical Markdown changed. The change judge is required.", {
-    differenceBytes: Buffer.byteLength(page.comparison.diff),
+    differenceBytes: Buffer.byteLength(task.comparison.diff),
   });
-  const judgment = await dependencies.changeJudge.run(page);
+
+  const judgment = await dependencies.changeJudge.run(task);
   if (judgment.state === "failure") throw new Error(judgment.text);
   return judgment;
 }
 
 async function inspectJobCount(
-  page: Omit<ChangedPage, "notificationTrigger" | "comparison"> & Readonly<{ comparison: SnapshotComparison }>,
+  page: JobCountInspectionPage,
   dependencies: PageWatchDependencies,
 ): Promise<JudgmentResult | null> {
   const currentJobCount = await dependencies.snapshots.jobCount(
@@ -237,8 +237,6 @@ async function watchConfiguredUrl(
     ? zeroJobJudgment ?? await judgeChangedPage({
       url,
       notificationTrigger,
-      snapshotDirectory: urlState.snapshotDirectory,
-      currentSnapshot,
       organizationName: organization.name,
       comparison,
     }, dependencies)

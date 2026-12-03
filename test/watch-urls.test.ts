@@ -20,7 +20,7 @@ import {
 } from "../src/page-watch/judgment.ts";
 import { readOrganizationName as readSavedOrganizationName } from "../src/page-watch/organization-name.ts";
 import type {
-  JudgeAgentTask,
+  ChangeJudgeTask,
   PageWatchDependencies,
   ScriptAgentTask,
   ZeroJobInspectionTask,
@@ -58,7 +58,7 @@ type DependencyOverrides = Readonly<{
   recordExtractorAudit: (snapshotDirectory: string) => Promise<void>;
   readOrganizationName: (snapshotDirectory: string) => Promise<string | null>;
   runScriptAgent: (task: ScriptAgentTask) => Promise<void>;
-  runJudgeAgent: (task: JudgeAgentTask) => Promise<JudgmentResult>;
+  runJudgeAgent: (task: ChangeJudgeTask) => Promise<JudgmentResult>;
   readJobCount: (snapshot: string) => Promise<number>;
   inspectZeroJobs: (task: ZeroJobInspectionTask) => Promise<JudgmentResult>;
   readJobs: (snapshot: string) => Promise<readonly ExtractedJob[]>;

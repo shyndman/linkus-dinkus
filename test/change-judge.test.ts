@@ -11,19 +11,16 @@ import {
 } from "../src/integrations/change-judge.ts";
 import {
   CanonicalSnapshotPathSchema,
-  HtmlSnapshotPathSchema,
   NotificationTriggerSchema,
   OrganizationNameSchema,
-  SnapshotDirectorySchema,
   WatchedUrlSchema,
 } from "../src/page-watch/domain.ts";
-import type { JudgeAgentTask } from "../src/page-watch/ports.ts";
+import type { ChangeJudgeTask } from "../src/page-watch/ports.ts";
+import { withEnv } from "./env.ts";
 
-const SAMPLE_TASK: JudgeAgentTask = {
+const SAMPLE_TASK: ChangeJudgeTask = {
   url: WatchedUrlSchema.parse("https://mosaicbc.org/careers/#openings"),
   notificationTrigger: NotificationTriggerSchema.parse("Notify when >=1 job listings are added."),
-  snapshotDirectory: SnapshotDirectorySchema.parse("snapshots/mosaic"),
-  currentSnapshot: HtmlSnapshotPathSchema.parse("snapshots/mosaic/snapshot-20261203T102947Z.html"),
   organizationName: OrganizationNameSchema.parse("MOSAIC"),
   comparison: {
     state: "changed",
@@ -93,29 +90,22 @@ test("runChangeJudge sends canonical_markdown_diff state and maps probabilities 
   assert.ok(failed.text.includes("failure p=0.94"));
 });
 
-test("readDecisionModelConfig requires all three DECISION_MODEL_* variables", (): void => {
-  const previous = {
-    DECISION_MODEL_URL: process.env.DECISION_MODEL_URL,
-    DECISION_MODEL_API_TOKEN: process.env.DECISION_MODEL_API_TOKEN,
-    DECISION_MODEL_ID: process.env.DECISION_MODEL_ID,
-  };
+test("readDecisionModelConfig requires all three DECISION_MODEL_* variables", async (): Promise<void> => {
+  await withEnv(
+    {
+      DECISION_MODEL_URL: "https://llama.don.haus/",
+      DECISION_MODEL_API_TOKEN: "token-123",
+      DECISION_MODEL_ID: "elephant_1",
+    },
+    (): void => {
+      assert.deepEqual(readDecisionModelConfig(), {
+        baseURL: "https://llama.don.haus/",
+        apiKey: "token-123",
+        modelId: "elephant_1",
+      });
 
-  try {
-    process.env.DECISION_MODEL_URL = "https://llama.don.haus/";
-    process.env.DECISION_MODEL_API_TOKEN = "token-123";
-    process.env.DECISION_MODEL_ID = "elephant_1";
-    assert.deepEqual(readDecisionModelConfig(), {
-      baseURL: "https://llama.don.haus/",
-      apiKey: "token-123",
-      modelId: "elephant_1",
-    });
-
-    delete process.env.DECISION_MODEL_ID;
-    assert.throws(() => readDecisionModelConfig(), /DECISION_MODEL_ID/);
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
+      delete process.env.DECISION_MODEL_ID;
+      assert.throws(() => readDecisionModelConfig(), /DECISION_MODEL_ID/);
+    },
+  );
 });

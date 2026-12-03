@@ -46,13 +46,6 @@ async function sendJobCards(
   dependencies: PageWatchDependencies,
   state: DeliveryState,
 ): Promise<void> {
-  await dependencies.bookmarks.observe({
-    pageUrl: result.url,
-    organizationName: result.organizationName,
-    jobs: result.jobUpdate.jobs,
-    extractionId: result.jobUpdate.extractionId,
-  });
-
   if (result.judgment?.state !== "matched") return;
 
   for (const job of result.jobUpdate.addedJobs) {
@@ -94,6 +87,13 @@ export async function deliverJobUpdates(
 
   for (const result of results) {
     try {
+      await dependencies.bookmarks.observe({
+        pageUrl: result.url,
+        organizationName: result.organizationName,
+        jobs: result.jobUpdate.jobs,
+        extractionId: result.jobUpdate.extractionId,
+      });
+
       await sendJobCards(result, dependencies, state);
     } catch (error: unknown) {
       const detail = errorDetail(error);

@@ -1,7 +1,7 @@
 import { experimental_decide, type Experimental_DecisionModel } from "ai";
 import { logger } from "../logger.ts";
 import type { JudgmentResult } from "../page-watch/judgment.ts";
-import type { JudgeAgentTask } from "../page-watch/ports.ts";
+import type { ChangeJudgeTask } from "../page-watch/ports.ts";
 import { createDecisionModel } from "./ai.ts";
 
 export const EXTRACTION_FAILURE_THRESHOLD = 0.7;
@@ -35,7 +35,7 @@ export type ChangeJudgeState = Readonly<{
   canonical_markdown_diff: string;
 }>;
 
-export function buildChangeJudgeState(task: JudgeAgentTask): ChangeJudgeState {
+export function buildChangeJudgeState(task: ChangeJudgeTask): ChangeJudgeState {
   return {
     organization: task.organizationName,
     url: task.url,
@@ -63,7 +63,7 @@ export function classifyChangeJudgment(
 }
 
 export async function runChangeJudge(
-  task: JudgeAgentTask,
+  task: ChangeJudgeTask,
   model: Experimental_DecisionModel = createDecisionModel(),
 ): Promise<JudgmentResult> {
   const startedAt = Date.now();

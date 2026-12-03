@@ -46,11 +46,9 @@ export type ScriptAgentTask = Readonly<{
   }>
 );
 
-export type JudgeAgentTask = Readonly<{
+export type ChangeJudgeTask = Readonly<{
   url: WatchedUrl;
   notificationTrigger: NotificationTrigger;
-  snapshotDirectory: SnapshotDirectory;
-  currentSnapshot: HtmlSnapshotPath;
   organizationName: OrganizationName;
   comparison: Extract<SnapshotComparison, Readonly<{ state: "changed" }>>;
 }>;
@@ -89,7 +87,7 @@ export type ExtractorAgent = Readonly<{
 }>;
 
 export type ChangeJudge = Readonly<{
-  run: (task: JudgeAgentTask) => Promise<JudgmentResult>;
+  run: (task: ChangeJudgeTask) => Promise<JudgmentResult>;
 }>;
 
 export type InvalidUrlsNotifier = Readonly<{
