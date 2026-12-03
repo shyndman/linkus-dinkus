@@ -8,3 +8,8 @@ tasks:
     cmds:
       - bin/run-page-watch
     silent: true
+  dry-run:
+    desc: Run all page checks once in dry-run mode
+    cmds:
+      - bin/run-page-watch --dry-run
+    silent: true
