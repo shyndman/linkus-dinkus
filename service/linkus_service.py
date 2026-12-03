@@ -5,9 +5,11 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import signal
 import sys
 import time
+import uuid
 from collections.abc import Callable
 from io import BufferedWriter
 from pathlib import Path
@@ -19,9 +21,14 @@ from scheduler.asyncio import Scheduler
 from scheduler.trigger import Friday, Monday, Saturday, Sunday, Thursday, Tuesday, Wednesday
 from scheduler.trigger.core import Weekday
 
+from history_store import RUN_HISTORY_FILENAME, HistoryStore, RunStatus
+from metrics import LinkusMetrics
+from web_server import DEFAULT_WEB_HOST, DEFAULT_WEB_PORT, WebServer
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SCHEDULE_PATH = PROJECT_ROOT / "snapshots" / "schedule.json"
 PAGE_WATCH_LOG_PATH = PROJECT_ROOT / "snapshots" / "page-watch.log"
+RUN_HISTORY_PATH = PROJECT_ROOT / "snapshots" / RUN_HISTORY_FILENAME
 PAGE_WATCH_COMMAND = PROJECT_ROOT / "bin" / "run-page-watch"
 FAILURE_NOTIFICATION_COMMAND = PROJECT_ROOT / "bin" / "notify-page-watch-failure"
 BOOKMARK_BOT_COMMAND = PROJECT_ROOT / "bin" / "run-bookmark-bot"
@@ -31,7 +38,11 @@ MISSING_SCHEDULE_RETRY_DELAY = dt.timedelta(seconds=30)
 BOOKMARK_BOT_RESTART_DELAY = dt.timedelta(seconds=10)
 CHILD_STOP_TIMEOUT = dt.timedelta(seconds=90)
 OUTPUT_CHUNK_BYTES = 64 * 1024
+PROCESS_LOG_TAIL_LIMIT_BYTES = 32 * 1024
 PAGE_WATCH_JOB_TAG = "page-watch"
+WEB_HOST_ENVIRONMENT_VARIABLE = "WEB_HOST"
+WEB_PORT_ENVIRONMENT_VARIABLE = "WEB_PORT"
+ANSI_ESCAPE_PATTERN = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 WEEKDAY_TRIGGERS: dict[str, Callable[[dt.time], Weekday]] = {
     "monday": Monday,
@@ -81,10 +92,26 @@ async def copy_output(reader: asyncio.StreamReader, log_file: BufferedWriter) ->
         log_file.flush()
 
 
+def read_process_log_tail(log_path: Path) -> str | None:
+    if not log_path.exists():
+        return None
+
+    raw = log_path.read_bytes()[-PROCESS_LOG_TAIL_LIMIT_BYTES:]
+    return ANSI_ESCAPE_PATTERN.sub("", raw.decode("utf-8", errors="replace"))
+
+
 class Service:
-    def __init__(self, timezone: ZoneInfo, scheduler: Scheduler) -> None:
+    def __init__(
+        self,
+        timezone: ZoneInfo,
+        scheduler: Scheduler,
+        history_store: HistoryStore,
+        metrics: LinkusMetrics,
+    ) -> None:
         self.timezone: ZoneInfo = timezone
         self.scheduler: Scheduler = scheduler
+        self.history_store: HistoryStore = history_store
+        self.metrics: LinkusMetrics = metrics
         self.page_watch_lock: asyncio.Lock = asyncio.Lock()
         self.children: set[asyncio.subprocess.Process] = set()
         self.installed_schedule_text: str | None = None
@@ -100,11 +127,18 @@ class Service:
                 await self.notify_failure(exit_status)
 
             self.apply_schedule()
+            self.update_next_run_metric()
 
     async def run_logged_page_watch(self) -> int:
-        log.info("starting a page watch", log_path=str(PAGE_WATCH_LOG_PATH))
+        run_id = str(uuid.uuid4())
+        started_at_iso = dt.datetime.now(dt.UTC).isoformat()
         started_at = time.monotonic()
 
+        self.history_store.start_run(run_id, started_at_iso)
+        self.metrics.record_run_started(run_id, started_at_iso)
+        log.info("starting a page watch", run_id=run_id, log_path=str(PAGE_WATCH_LOG_PATH))
+
+        timed_out = False
         with PAGE_WATCH_LOG_PATH.open("wb") as log_file:
             # The service owns this pipe. A process left behind by the run may hold its write end,
             # and an asyncio-owned pipe would then delay Process.wait() until that process exits.
@@ -112,7 +146,11 @@ class Service:
             process = await asyncio.create_subprocess_exec(
                 PAGE_WATCH_COMMAND,
                 cwd=PROJECT_ROOT,
-                env={**os.environ, "PAGE_WATCH_LOG_FILE": str(PAGE_WATCH_LOG_PATH)},
+                env={
+                    **os.environ,
+                    "PAGE_WATCH_LOG_FILE": str(PAGE_WATCH_LOG_PATH),
+                    "PAGE_WATCH_RUN_ID": run_id,
+                },
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=write_descriptor,
                 stderr=write_descriptor,
@@ -131,7 +169,8 @@ class Service:
             try:
                 _ = await asyncio.wait_for(process.wait(), PAGE_WATCH_TIMEOUT.total_seconds())
             except TimeoutError:
-                log.error("the page watch timed out; killing it", timeout_seconds=PAGE_WATCH_TIMEOUT.total_seconds())
+                timed_out = True
+                log.error("the page watch timed out; killing it", run_id=run_id, timeout_seconds=PAGE_WATCH_TIMEOUT.total_seconds())
                 os.killpg(process.pid, signal.SIGKILL)
                 _ = await process.wait()
             self.children.discard(process)
@@ -142,12 +181,32 @@ class Service:
 
         exit_status = process.returncode
         assert exit_status is not None
-        log.info(
-            "the page watch finished",
-            exit_status=exit_status,
-            duration_seconds=round(time.monotonic() - started_at, 1),
-        )
+
+        duration_ms = round((time.monotonic() - started_at) * 1_000)
+        finished_at_iso = dt.datetime.now(dt.UTC).isoformat()
+        status: RunStatus = "timed_out" if timed_out else ("succeeded" if exit_status == 0 else "failed")
+        log_tail = read_process_log_tail(PAGE_WATCH_LOG_PATH) if status != "succeeded" else None
+
+        self.history_store.finish_run(run_id, finished_at_iso, duration_ms, status, exit_status, log_tail)
+        _ = self.history_store.prune_old_runs()
+
+        run_record, page_checks, llm_calls = self.history_store.get_run(run_id)
+        if run_record is not None:
+            log_fields = self.metrics.record_run_finished(
+                run_record,
+                page_checks,
+                llm_calls,
+                self.history_store.list_page_summaries(),
+            )
+            log.info("the page watch finished", **log_fields.as_dict())
+        else:
+            log.info("the page watch finished", run_id=run_id, exit_status=exit_status, duration_seconds=round(duration_ms / 1_000, 1))
         return exit_status
+
+    def update_next_run_metric(self) -> None:
+        jobs = [job for job in self.scheduler.jobs if PAGE_WATCH_JOB_TAG in job.tags]
+        next_times = [job.datetime for job in jobs]
+        self.metrics.set_next_run(min(next_times) if next_times else None)
 
     def kill_leftover_processes(self, process: asyncio.subprocess.Process) -> None:
         """Ends the finished run's remaining processes, as a oneshot unit's cgroup cleanup did."""
@@ -294,11 +353,29 @@ async def run(timezone: ZoneInfo) -> None:
     for stop_signal in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(stop_signal, stopping.set)
 
-    service = Service(timezone, Scheduler(tzinfo=timezone, logger=logging.getLogger("scheduler")))
+    history_store = HistoryStore(RUN_HISTORY_PATH)
+    _ = history_store.mark_interrupted_runs_failed()
+    _ = history_store.prune_old_runs()
+
+    metrics = LinkusMetrics()
+    metrics.hydrate_from_store(history_store)
+
+    web_host = os.environ.get(WEB_HOST_ENVIRONMENT_VARIABLE, DEFAULT_WEB_HOST)
+    web_port = int(os.environ.get(WEB_PORT_ENVIRONMENT_VARIABLE, str(DEFAULT_WEB_PORT)))
+    web_server = WebServer(history_store, metrics, host=web_host, port=web_port)
+    await web_server.start()
+
+    service = Service(
+        timezone,
+        Scheduler(tzinfo=timezone, logger=logging.getLogger("scheduler")),
+        history_store,
+        metrics,
+    )
     log.info("Linkus Dinkus is starting", timezone=str(timezone), project_root=str(PROJECT_ROOT))
 
     if SCHEDULE_PATH.exists():
         service.apply_schedule()
+        service.update_next_run_metric()
 
     bookmark_bot = asyncio.create_task(service.supervise_bookmark_bot())
     _ = service.scheduler.once(dt.timedelta(), service.run_page_watch, alias="startup page watch")
@@ -310,6 +387,7 @@ async def run(timezone: ZoneInfo) -> None:
     _ = service.scheduler.delete_jobs()
     _ = bookmark_bot.cancel()
     await service.stop_children()
+    await web_server.stop()
     log.info("Linkus Dinkus stopped")
 
 

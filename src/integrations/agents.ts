@@ -13,6 +13,7 @@ import {
   readJobDescriptionExtractionResult,
   type JobDescriptionExtractionResult,
 } from "../job-descriptions/schema.ts";
+import { recordLlmCallBestEffort, type LlmCallPurpose } from "../page-watch/run-history.ts";
 import { errorDetail, logger } from "../logger.ts";
 import type { JobListingsExtractorTask, ZeroJobInspectionTask } from "../page-watch/context.ts";
 import {
@@ -167,7 +168,16 @@ export async function runJobListingsExtractor(task: JobListingsExtractorTask): P
       metadata: { reason: task.reason, url: task.url },
     },
   );
-  logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
+  const durationMs = Math.round(performance.now() - startedAt);
+  recordLlmCallBestEffort({
+    pageSlug: null,
+    purpose: "extractor",
+    model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
+    inputTokens: 0,
+    outputTokens: 0,
+    durationMs,
+  });
+  logger.info(messages.finish, { durationMs });
 }
 
 export function buildJobListingsExtractorPrompt(task: JobListingsExtractorTask): string {
@@ -205,10 +215,10 @@ Do not change the canonical Markdown.`;
 
 export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise<JudgmentResult> {
   logger.info("starting the zero-job inspector.", { snapshot: basename(task.currentSnapshot) });
-
   const startedAt = performance.now();
 
   return runAgentWithResultFile({
+    purpose: "zero-job-inspection",
     tempPrefix: ZERO_JOB_INSPECTION_TEMP_PREFIX,
     resultEnvironmentVariable: JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE,
     maxTimeSeconds: APPLICATION_CONFIG.agents.judgeMaxTimeSeconds,
@@ -272,6 +282,7 @@ export async function runJobDescriptionExtractor(
 
   try {
     return await runAgentWithResultFile({
+      purpose: "extractor",
       tempPrefix: JOB_DESCRIPTION_TEMP_PREFIX,
       resultEnvironmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
       maxTimeSeconds: APPLICATION_CONFIG.jobDescriptions.maxTimeSeconds,
@@ -325,6 +336,7 @@ Task: ${JSON.stringify(task)}`;
 // ---------------------------------------------------------------------------
 
 type AgentResultRunOptions<T> = Readonly<{
+  purpose: LlmCallPurpose;
   tempPrefix: string;
   resultEnvironmentVariable: string;
   maxTimeSeconds: string;
@@ -341,6 +353,7 @@ type AgentResultRunOptions<T> = Readonly<{
 async function runAgentWithResultFile<T>(options: AgentResultRunOptions<T>): Promise<T> {
   const resultDirectory = await mkdtemp(join(tmpdir(), options.tempPrefix));
   const resultPath = join(resultDirectory, AGENT_RESULT_FILENAME);
+  const startedAt = performance.now();
 
   try {
     const { rootSpanId } = await runOmpAgent(
@@ -350,6 +363,15 @@ async function runAgentWithResultFile<T>(options: AgentResultRunOptions<T>): Pro
       options.telemetry,
       { [options.resultEnvironmentVariable]: resultPath },
     );
+
+    recordLlmCallBestEffort({
+      pageSlug: null,
+      purpose: options.purpose,
+      model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
+      inputTokens: 0,
+      outputTokens: 0,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
 
     return await options.readResult(resultPath, rootSpanId);
   } finally {
