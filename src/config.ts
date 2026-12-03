@@ -1,6 +1,6 @@
 export type ApplicationConfig = Readonly<{
   agents: Readonly<{
-    extractorMaxTimeSeconds: string;
+    jobListingsExtractorMaxTimeSeconds: string;
     judgeMaxTimeSeconds: string;
     scheduleMaxTimeSeconds: string;
   }>;
@@ -13,7 +13,7 @@ export type ApplicationConfig = Readonly<{
   }>;
   pageChecks: Readonly<{
     concurrency: number;
-    extractorAuditIntervalDays: number;
+    jobListingsExtractorAuditIntervalDays: number;
     attemptCount: number;
     retryDelayMs: number;
   }>;
@@ -26,7 +26,7 @@ export type ApplicationConfig = Readonly<{
 
 export const APPLICATION_CONFIG = {
   agents: {
-    extractorMaxTimeSeconds: "900",
+    jobListingsExtractorMaxTimeSeconds: "900",
     judgeMaxTimeSeconds: "180",
     scheduleMaxTimeSeconds: "60",
   },
@@ -39,7 +39,7 @@ export const APPLICATION_CONFIG = {
   },
   pageChecks: {
     concurrency: 5,
-    extractorAuditIntervalDays: 7,
+    jobListingsExtractorAuditIntervalDays: 7,
     attemptCount: 3,
     retryDelayMs: 10_000,
   },

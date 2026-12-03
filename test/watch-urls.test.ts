@@ -7,7 +7,10 @@ import { APPLICATION_CONFIG } from "../src/config.ts";
 import { compareSnapshots, type SnapshotComparison } from "../src/snapshots/compare.ts";
 import { extractSnapshot, readSnapshotJobCount, recordSnapshotInspection } from "../src/snapshots/extract.ts";
 import { discardSnapshotAttempt } from "../src/snapshots/discard-attempt.ts";
-import { extractorAuditDue, recordExtractorAudit } from "../src/snapshots/extractor-audit.ts";
+import {
+  jobListingsExtractorAuditDue,
+  recordJobListingsExtractorAudit,
+} from "../src/snapshots/job-listings-extractor-audit.ts";
 import {
   CanonicalSnapshotPathSchema,
   HtmlSnapshotPathSchema,
@@ -21,8 +24,8 @@ import {
 import { readOrganizationName as readSavedOrganizationName } from "../src/page-watch/organization-name.ts";
 import type {
   ChangeJudgeTask,
+  JobListingsExtractorTask,
   PageWatchDependencies,
-  ScriptAgentTask,
   ZeroJobInspectionTask,
 } from "../src/page-watch/ports.ts";
 import { watchUrl, watchUrls } from "../src/page-watch/watch-urls.ts";
@@ -54,10 +57,10 @@ type DependencyOverrides = Readonly<{
   capturePage: (url: string, renderSettleMs: number) => Promise<string>;
   extractSnapshot: (snapshot: string) => Promise<string>;
   compareSnapshots: (snapshotDirectory: string) => Promise<SnapshotComparison>;
-  extractorAuditDue: (snapshotDirectory: string) => Promise<boolean>;
-  recordExtractorAudit: (snapshotDirectory: string) => Promise<void>;
+  jobListingsExtractorAuditDue: (snapshotDirectory: string) => Promise<boolean>;
+  recordJobListingsExtractorAudit: (snapshotDirectory: string) => Promise<void>;
   readOrganizationName: (snapshotDirectory: string) => Promise<string | null>;
-  runScriptAgent: (task: ScriptAgentTask) => Promise<void>;
+  runJobListingsExtractor: (task: JobListingsExtractorTask) => Promise<void>;
   runJudgeAgent: (task: ChangeJudgeTask) => Promise<JudgmentResult>;
   readJobCount: (snapshot: string) => Promise<number>;
   inspectZeroJobs: (task: ZeroJobInspectionTask) => Promise<JudgmentResult>;
@@ -89,13 +92,13 @@ function makeDependencies(
     calls.push("compare-markdown");
     return UNCHANGED_COMPARISON;
   });
-  const auditDue = overrides.extractorAuditDue ?? (async () => false);
-  const recordAudit = overrides.recordExtractorAudit ?? (async () => {
+  const auditDue = overrides.jobListingsExtractorAuditDue ?? (async () => false);
+  const recordAudit = overrides.recordJobListingsExtractorAudit ?? (async () => {
     calls.push("record-audit");
   });
   const readName = overrides.readOrganizationName ?? (async () => "Example Company");
-  const runScriptAgent = overrides.runScriptAgent ?? (async () => {
-    calls.push("script-agent");
+  const runJobListingsExtractor = overrides.runJobListingsExtractor ?? (async () => {
+    calls.push("job-listings-extractor");
   });
   const runJudgeAgent = overrides.runJudgeAgent ?? (async () => {
     calls.push("judge-agent");
@@ -137,14 +140,14 @@ function makeDependencies(
       collectExpired,
       discardAttempt,
     },
-    extractorAudits: { isDue: auditDue, recordSuccess: recordAudit },
+    jobListingsExtractorAudits: { isDue: auditDue, recordSuccess: recordAudit },
     organizations: {
       read: async (snapshotDirectory) => {
         const name = await readName(snapshotDirectory);
         return name === null ? null : OrganizationNameSchema.parse(name);
       },
     },
-    extractorAgent: { run: runScriptAgent },
+    jobListingsExtractor: { run: runJobListingsExtractor },
     changeJudge: { run: runJudgeAgent },
     zeroJobInspector: {
       run: overrides.inspectZeroJobs ?? (async () => { throw new Error("Unexpected zero-job inspection"); }),
@@ -185,12 +188,12 @@ test("persists the audit schedule and makes an audit due at the seven-day bounda
   const completedAt = Date.parse("2026-09-10T12:00:00.000Z");
   const nextAuditAt = Date.parse("2026-09-17T12:00:00.000Z");
   try {
-    assert.equal(await extractorAuditDue(directory, completedAt), true);
-    await recordExtractorAudit(directory, completedAt);
-    assert.equal(await extractorAuditDue(directory, nextAuditAt - 1), false);
-    assert.equal(await extractorAuditDue(directory, nextAuditAt), true);
-    await recordExtractorAudit(directory, nextAuditAt);
-    assert.equal(await extractorAuditDue(directory, nextAuditAt), false);
+    assert.equal(await jobListingsExtractorAuditDue(directory, completedAt), true);
+    await recordJobListingsExtractorAudit(directory, completedAt);
+    assert.equal(await jobListingsExtractorAuditDue(directory, nextAuditAt - 1), false);
+    assert.equal(await jobListingsExtractorAuditDue(directory, nextAuditAt), true);
+    await recordJobListingsExtractorAudit(directory, nextAuditAt);
+    assert.equal(await jobListingsExtractorAuditDue(directory, nextAuditAt), false);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -200,9 +203,9 @@ test("runs no agent when Markdown is unchanged and no audit is due", async (): P
   const calls: string[] = [];
   const result = await watchUrl(URL, "notify for new jobs", makeDependencies(calls));
   assert.equal(result.state, "unchanged");
-  assert.equal(result.scriptAgentRan, false);
+  assert.equal(result.jobListingsExtractorRan, false);
   assert.equal(result.judgment, null);
-  assert.ok(!calls.includes("script-agent"));
+  assert.ok(!calls.includes("job-listings-extractor"));
   assert.ok(!calls.includes("judge-agent"));
 });
 
@@ -211,16 +214,16 @@ test("audits unchanged pages only when the saved schedule expires", async (): Pr
   const calls: string[] = [];
   let now = Date.parse("2026-09-10T12:00:00.000Z");
   const operations = makeDependencies(calls, {
-    extractorAuditDue: async () => extractorAuditDue(directory, now),
-    recordExtractorAudit: async () => recordExtractorAudit(directory, now),
+    jobListingsExtractorAuditDue: async () => jobListingsExtractorAuditDue(directory, now),
+    recordJobListingsExtractorAudit: async () => recordJobListingsExtractorAudit(directory, now),
   });
   try {
-    await recordExtractorAudit(directory, now);
-    assert.equal((await watchUrl(URL, "new jobs", operations)).scriptAgentRan, false);
+    await recordJobListingsExtractorAudit(directory, now);
+    assert.equal((await watchUrl(URL, "new jobs", operations)).jobListingsExtractorRan, false);
     now = Date.parse("2026-09-17T12:00:00.000Z");
-    assert.equal((await watchUrl(URL, "new jobs", operations)).scriptAgentRan, true);
-    assert.equal((await watchUrl(URL, "new jobs", operations)).scriptAgentRan, false);
-    assert.equal(calls.filter(call => call === "script-agent").length, 1);
+    assert.equal((await watchUrl(URL, "new jobs", operations)).jobListingsExtractorRan, true);
+    assert.equal((await watchUrl(URL, "new jobs", operations)).jobListingsExtractorRan, false);
+    assert.equal(calls.filter(call => call === "job-listings-extractor").length, 1);
     assert.ok(!calls.includes("judge-agent"));
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -232,18 +235,18 @@ test("keeps an audit due after failure and schedules it only after a successful 
   const calls: string[] = [];
   let failAudit = true;
   const operations = makeDependencies(calls, {
-    extractorAuditDue: async () => extractorAuditDue(directory),
-    recordExtractorAudit: async () => recordExtractorAudit(directory),
-    runScriptAgent: async () => {
+    jobListingsExtractorAuditDue: async () => jobListingsExtractorAuditDue(directory),
+    recordJobListingsExtractorAudit: async () => recordJobListingsExtractorAudit(directory),
+    runJobListingsExtractor: async () => {
       if (failAudit) throw new Error("The captured job board is incomplete.");
     },
   });
   try {
     await assert.rejects(watchUrl(URL, "new jobs", operations), /job board is incomplete/);
-    assert.equal(await extractorAuditDue(directory), true);
+    assert.equal(await jobListingsExtractorAuditDue(directory), true);
     failAudit = false;
-    assert.equal((await watchUrl(URL, "new jobs", operations)).scriptAgentRan, true);
-    assert.equal(await extractorAuditDue(directory), false);
+    assert.equal((await watchUrl(URL, "new jobs", operations)).jobListingsExtractorRan, true);
+    assert.equal(await jobListingsExtractorAuditDue(directory), false);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -252,11 +255,11 @@ test("keeps an audit due after failure and schedules it only after a successful 
 test("judges changed Markdown after a scheduled audit", async (): Promise<void> => {
   const calls: string[] = [];
   const operations = makeDependencies(calls, {
-    extractorAuditDue: async () => true,
+    jobListingsExtractorAuditDue: async () => true,
     compareSnapshots: async () => CHANGED_COMPARISON,
   });
   const result = await watchUrl(URL, "notify for new jobs", operations);
-  assert.equal(result.scriptAgentRan, true);
+  assert.equal(result.jobListingsExtractorRan, true);
   assert.deepEqual(result.judgment, { state: "not-matched" });
   assert.equal(calls.filter(call => call === "judge-agent").length, 1);
 });
@@ -267,7 +270,7 @@ test("runs only the judge when Markdown changes before the next audit", async ()
     compareSnapshots: async () => CHANGED_COMPARISON,
   });
   const result = await watchUrl(URL, "notify for new jobs", operations);
-  assert.equal(result.scriptAgentRan, false);
+  assert.equal(result.jobListingsExtractorRan, false);
   assert.deepEqual(result.judgment, { state: "not-matched" });
 });
 
@@ -287,7 +290,7 @@ test("returns matched judgment text without sending it", async (): Promise<void>
 
 test("keeps failed judgments out of accepted results and records the reason", async (): Promise<void> => {
   const calls: string[] = [];
-  const text = "The extractor omitted the job links.";
+  const text = "The job listings extractor omitted the job links.";
   let recordedDetail: string | null = null;
   const operations = makeDependencies(calls, {
     compareSnapshots: async (): Promise<SnapshotComparison> => CHANGED_COMPARISON,
@@ -379,7 +382,7 @@ test("sends matched judgments when another page check fails", async (): Promise<
   assert.equal(calls.at(-1), "collect-expired-snapshots");
 });
 
-test("backfills an organization name without extractor setup", async (): Promise<void> => {
+test("backfills an organization name without job listings extractor setup", async (): Promise<void> => {
   const calls: string[] = [];
   let nameReadCount = 0;
   const operations = makeDependencies(calls, {
@@ -387,17 +390,17 @@ test("backfills an organization name without extractor setup", async (): Promise
       nameReadCount += 1;
       return nameReadCount === 1 ? null : "Backfilled Organization";
     },
-    runScriptAgent: async (task): Promise<void> => {
-      calls.push(`script-agent:${task.reason}`);
+    runJobListingsExtractor: async (task): Promise<void> => {
+      calls.push(`job-listings-extractor:${task.reason}`);
     },
   });
 
   const result = await watchUrl(URL, "notify for new jobs", operations);
 
   assert.equal(result.organizationName, "Backfilled Organization");
-  assert.equal(result.scriptAgentRan, true);
-  assert.ok(calls.includes("script-agent:organization-name"));
-  assert.ok(!calls.includes("script-agent:setup"));
+  assert.equal(result.jobListingsExtractorRan, true);
+  assert.ok(calls.includes("job-listings-extractor:organization-name"));
+  assert.ok(!calls.includes("job-listings-extractor:setup"));
 });
 
 test("reads a saved one-line organization name", async (): Promise<void> => {
@@ -422,7 +425,7 @@ test("rejects an invalid saved judgment", async (): Promise<void> => {
 });
 
 
-test("uses the script agent to set up a new URL", async (): Promise<void> => {
+test("uses the job listings extractor to set up a new URL", async (): Promise<void> => {
   const calls: string[] = [];
   let classification = 0;
   const operations = makeDependencies(calls, {
@@ -442,7 +445,7 @@ test("uses the script agent to set up a new URL", async (): Promise<void> => {
   const result = await watchUrl(URL, "notify for new jobs", operations);
 
   assert.equal(result.state, "set-up");
-  assert.equal(result.scriptAgentRan, true);
+  assert.equal(result.jobListingsExtractorRan, true);
   assert.ok(calls.includes("record-audit"));
 });
 
@@ -461,7 +464,7 @@ test("retries a page stream after extraction failures", async (): Promise<void> 
   const calls: string[] = [];
   let extractionAttempts = 0;
   const dependencies = makeDependencies(calls, {
-    extractorAuditDue: async (): Promise<boolean> => true,
+    jobListingsExtractorAuditDue: async (): Promise<boolean> => true,
     extractSnapshot: async (): Promise<string> => {
       calls.push("extract");
       extractionAttempts += 1;
@@ -562,7 +565,7 @@ test("limits active page checks to the configured concurrency", async (): Promis
           url: input.url,
           organizationName: OrganizationNameSchema.parse("Example Company"),
           state: "unchanged",
-          scriptAgentRan: false,
+          jobListingsExtractorRan: false,
           judgment: null,
           jobUpdate: { extractionId: CURRENT_SNAPSHOT, jobs: [], addedJobs: [] },
         },
