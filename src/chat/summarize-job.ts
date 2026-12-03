@@ -10,8 +10,9 @@ import { jobToken, type JobIdentity } from "../page-watch/jobs.ts";
 const QUIP_SYSTEM_PROMPT_URL = new URL("../resources/quip-system-prompt.md", import.meta.url);
 const JOB_SUMMARY_PROMPT_URL = new URL("../resources/job-summary-prompt.md", import.meta.url);
 
-const MAX_POSTING_CHARACTERS = 24_000;
+const MAX_JOB_DESCRIPTION_CHARACTERS = 24_000;
 const UNAVAILABLE_SENTINEL = "UNAVAILABLE";
+const UNSTATED_FIELD_TEXT = "Not stated";
 const BULLET_LINE_PATTERN = /^[-*•]\s+\*{0,2}([^:*]+?)\*{0,2}:\s*(.+)$/;
 const MISSING_JOB_DESCRIPTION_REASON = "No stored job description is available for this job listing.";
 
@@ -60,22 +61,23 @@ async function loadSummarySystemPrompt(): Promise<string> {
 
 function buildSummaryUserPrompt(job: JobIdentity, document: JobDescriptionDocument): string {
   const { frontmatter, markdown } = document;
+
   return [
     `Organization: ${job.organizationName}`,
     `Employer: ${frontmatter.employer}`,
     `Job title: ${frontmatter.title}`,
     `Listing URL: ${frontmatter.listingUrl}`,
-    `Department: ${frontmatter.department ?? "Not stated"}`,
-    `Location: ${frontmatter.location ?? "Not stated"}`,
-    `Work arrangement: ${frontmatter.workArrangement ?? "Not stated"}`,
-    `Employment type: ${frontmatter.employmentType ?? "Not stated"}`,
-    `Union status: ${frontmatter.unionStatus ?? "Not stated"}`,
-    `Compensation: ${frontmatter.compensation ?? "Not stated"}`,
-    `Posted date: ${frontmatter.postedDate ?? "Not stated"}`,
-    `Closing date: ${frontmatter.closingDate ?? "Not stated"}`,
+    `Department: ${frontmatter.department ?? UNSTATED_FIELD_TEXT}`,
+    `Location: ${frontmatter.location ?? UNSTATED_FIELD_TEXT}`,
+    `Work arrangement: ${frontmatter.workArrangement ?? UNSTATED_FIELD_TEXT}`,
+    `Employment type: ${frontmatter.employmentType ?? UNSTATED_FIELD_TEXT}`,
+    `Union status: ${frontmatter.unionStatus ?? UNSTATED_FIELD_TEXT}`,
+    `Compensation: ${frontmatter.compensation ?? UNSTATED_FIELD_TEXT}`,
+    `Posted date: ${frontmatter.postedDate ?? UNSTATED_FIELD_TEXT}`,
+    `Closing date: ${frontmatter.closingDate ?? UNSTATED_FIELD_TEXT}`,
     "",
     "Job description:",
-    markdown.slice(0, MAX_POSTING_CHARACTERS),
+    markdown.slice(0, MAX_JOB_DESCRIPTION_CHARACTERS),
   ].join("\n");
 }
 

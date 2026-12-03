@@ -19,7 +19,10 @@ import {
 import type { JobListingsExtractorTask, ZeroJobInspectionTask } from "../page-watch/ports.ts";
 
 const STYLED_OMP_RUNNER_PATH = resolve(PROJECT_ROOT, "src", "integrations", "run-omp-with-styled-output.ts");
-const JOB_DESCRIPTION_SESSION_PREFIX = "jd-";
+const AGENT_RESULT_FILENAME = "result.json";
+const DEFAULT_AGENT_THINKING = "high";
+const ZERO_JOB_INSPECTION_TEMP_PREFIX = "page-watch-judgment-";
+const JOB_DESCRIPTION_SESSION_PREFIX = "job-description-";
 const JOB_DESCRIPTION_SESSION_BYTES = 4;
 const JOB_DESCRIPTION_TEMP_PREFIX = "page-watch-job-description-";
 
@@ -147,7 +150,7 @@ Call \`submit-judgment\` exactly once.
 Do not change the canonical Markdown.`;
 
 async function runOmpAgent(
-  thinking: "high",
+  thinking: typeof DEFAULT_AGENT_THINKING,
   maxTime: string,
   prompt: string,
   environment: Readonly<Record<string, string>> = {},
@@ -214,11 +217,44 @@ export async function runJobListingsExtractor(task: JobListingsExtractorTask): P
 
   logger.info(messages.start, { snapshot: basename(task.currentSnapshot) });
   await runOmpAgent(
-    "high",
+    DEFAULT_AGENT_THINKING,
     APPLICATION_CONFIG.agents.jobListingsExtractorMaxTimeSeconds,
     buildJobListingsExtractorPrompt(task),
   );
   logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
+}
+
+type AgentResultRunOptions<T> = Readonly<{
+  tempPrefix: string;
+  resultEnvironmentVariable: string;
+  maxTimeSeconds: string;
+  prompt: string;
+  readResult: (resultPath: string) => Promise<T>;
+  onFinally?: () => Promise<void>;
+}>;
+
+async function runAgentWithResultFile<T>(options: AgentResultRunOptions<T>): Promise<T> {
+  const resultDirectory = await mkdtemp(join(tmpdir(), options.tempPrefix));
+  const resultPath = join(resultDirectory, AGENT_RESULT_FILENAME);
+
+  try {
+    await runOmpAgent(
+      DEFAULT_AGENT_THINKING,
+      options.maxTimeSeconds,
+      options.prompt,
+      { [options.resultEnvironmentVariable]: resultPath },
+    );
+
+    return await options.readResult(resultPath);
+  } finally {
+    try {
+      if (options.onFinally !== undefined) {
+        await options.onFinally();
+      }
+    } finally {
+      await rm(resultDirectory, { recursive: true, force: true });
+    }
+  }
 }
 
 export function buildZeroJobInspectionPrompt(task: ZeroJobInspectionTask): string {
@@ -230,32 +266,28 @@ export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise
   logger.info("starting the zero-job inspector.", { snapshot: basename(task.currentSnapshot) });
 
   const startedAt = performance.now();
-  const resultDirectory = await mkdtemp(join(tmpdir(), "page-watch-judgment-"));
-  const resultPath = join(resultDirectory, "result.json");
 
-  try {
-    await runOmpAgent(
-      "high",
-      APPLICATION_CONFIG.agents.judgeMaxTimeSeconds,
-      buildZeroJobInspectionPrompt(task),
-      { [JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE]: resultPath },
-    );
+  return runAgentWithResultFile({
+    tempPrefix: ZERO_JOB_INSPECTION_TEMP_PREFIX,
+    resultEnvironmentVariable: JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE,
+    maxTimeSeconds: APPLICATION_CONFIG.agents.judgeMaxTimeSeconds,
+    prompt: buildZeroJobInspectionPrompt(task),
+    readResult: async (resultPath): Promise<JudgmentResult> => {
+      try {
+        const judgment = await readJudgmentResult(resultPath);
+        logger.info("the judgment is ready.", {
+          judgment: judgment.state,
+          durationMs: Math.round(performance.now() - startedAt),
+        });
 
-    try {
-      const judgment = await readJudgmentResult(resultPath);
-      logger.info("the judgment is ready.", {
-        judgment: judgment.state,
-        durationMs: Math.round(performance.now() - startedAt),
-      });
-      return judgment;
-    } catch (error: unknown) {
-      const detail = errorDetail(error);
-      logger.error("could not read the zero-job inspection judgment.", { path: resultPath, error: detail });
-      throw new Error(`Could not read the zero-job inspection judgment: ${detail}`);
-    }
-  } finally {
-    await rm(resultDirectory, { recursive: true, force: true });
-  }
+        return judgment;
+      } catch (error: unknown) {
+        const detail = errorDetail(error);
+        logger.error("could not read the zero-job inspection judgment.", { path: resultPath, error: detail });
+        throw new Error(`Could not read the zero-job inspection judgment: ${detail}`);
+      }
+    },
+  });
 }
 
 export function buildJobDescriptionExtractorPrompt(
@@ -273,7 +305,7 @@ For direct PDF job listings, download the PDF and extract text with \`pdftotext\
 ${navigationGuidance}
 Extract the actual hiring \`employer\` (not a job board aggregator), the direct \`listingUrl\`, and the full cleaned job description in Markdown.
 When compensation is stated, explicitly record the pay period (e.g., "$80,000–$100,000 CAD/year" or "$42.09–$44.30/hour").
-Use \`null\` for any nullable metadata field (\`department\`, \`location\`, \`workArrangement\`, \`employmentType\`, \`unionStatus\`, \`compensation\`, \`postedDate\`, \`closingDate\`) not stated on the posting.
+Use \`null\` for any nullable metadata field (\`department\`, \`location\`, \`workArrangement\`, \`employmentType\`, \`unionStatus\`, \`compensation\`, \`postedDate\`, \`closingDate\`) not stated on the job listing.
 Omit disallowed metadata keys: \`organization\`, \`careersPageUrl\`, \`requisitionId\`, \`applicationInstructions\`.
 Call \`submit-job-description\` exactly once with \`status: "extracted"\` or \`status: "unavailable"\`.
 Task: ${JSON.stringify(task)}`;
@@ -284,8 +316,6 @@ export async function runJobDescriptionExtractor(
 ): Promise<JobDescriptionExtractionResult> {
   const session = `${JOB_DESCRIPTION_SESSION_PREFIX}${randomBytes(JOB_DESCRIPTION_SESSION_BYTES).toString("hex")}`;
   const startedAt = performance.now();
-  const resultDirectory = await mkdtemp(join(tmpdir(), JOB_DESCRIPTION_TEMP_PREFIX));
-  const resultPath = join(resultDirectory, "result.json");
 
   logger.info("starting the job description extractor.", {
     title: task.title,
@@ -295,33 +325,37 @@ export async function runJobDescriptionExtractor(
   });
 
   try {
-    await runOmpAgent(
-      "high",
-      APPLICATION_CONFIG.jobDescriptions.maxTimeSeconds,
-      buildJobDescriptionExtractorPrompt(task, session),
-      { [JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE]: resultPath },
-    );
+    return await runAgentWithResultFile({
+      tempPrefix: JOB_DESCRIPTION_TEMP_PREFIX,
+      resultEnvironmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
+      maxTimeSeconds: APPLICATION_CONFIG.jobDescriptions.maxTimeSeconds,
+      prompt: buildJobDescriptionExtractorPrompt(task, session),
+      readResult: async (resultPath): Promise<JobDescriptionExtractionResult> => {
+        const result = await readJobDescriptionExtractionResult(resultPath);
+        logger.info("the job description extraction is ready.", {
+          title: task.title,
+          status: result.status,
+          durationMs: Math.round(performance.now() - startedAt),
+        });
 
-    const result = await readJobDescriptionExtractionResult(resultPath);
-    logger.info("the job description extraction is ready.", {
-      title: task.title,
-      status: result.status,
-      durationMs: Math.round(performance.now() - startedAt),
+        return result;
+      },
+      onFinally: async (): Promise<void> => {
+        await runTool("bin/camou", ["--session", session, "close"]).catch((error: unknown): void => {
+          logger.warn("could not close the job description browser session.", {
+            session,
+            error: errorDetail(error),
+          });
+        });
+      },
     });
-    return result;
   } catch (error: unknown) {
     const detail = errorDetail(error);
     logger.error("could not extract the job description.", {
       title: task.title,
       url: task.url,
-      path: resultPath,
       error: detail,
     });
     throw new Error(`Could not extract the job description for "${task.title}": ${detail}`);
-  } finally {
-    await runTool("bin/camou", ["--session", session, "close"]).catch((error: unknown): void => {
-      logger.warn("could not close the job description browser session.", { session, error: errorDetail(error) });
-    });
-    await rm(resultDirectory, { recursive: true, force: true });
   }
 }

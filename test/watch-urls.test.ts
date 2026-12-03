@@ -30,6 +30,9 @@ import type {
   ZeroJobInspectionTask,
 } from "../src/page-watch/ports.ts";
 import type { JobDescriptionExtractionTask } from "../src/integrations/agents.ts";
+import type { TelegramSendMessageParams } from "../src/integrations/gramio-runtime.js";
+import { createJobFeedTelegramNotifier, type TelegramBotConstructor } from "../src/integrations/telegram.ts";
+import { BOOKMARK_BUTTON_LABEL } from "../src/integrations/telegram-format.ts";
 import {
   buildJobDescriptionDocument,
   type JobDescriptionDocument,
@@ -43,6 +46,7 @@ import {
 } from "../src/page-watch/concurrent-page-checks.ts";
 import type { UrlState } from "../src/page-watch/url-state.ts";
 import { jobToken, type ExtractedJob, type JobIdentity } from "../src/page-watch/jobs.ts";
+import { withEnv } from "./env.ts";
 
 const URL = "https://example.com/jobs";
 const SNAPSHOT_DIRECTORY = "snapshots/example";
@@ -136,6 +140,10 @@ function makeDependencies(
       calls.push(`write-job-description:${token}`);
       storedDocuments.set(token, document);
       return `/tmp/in-memory-job-descriptions/${token}.md`;
+    },
+    remove: async (token) => {
+      calls.push(`remove-job-description:${token}`);
+      storedDocuments.delete(token);
     },
   };
   const extractJobDescription = overrides.extractJobDescription ?? (async (task: JobDescriptionExtractionTask): Promise<JobDescriptionExtractionResult> => {
@@ -997,6 +1005,118 @@ test("overwrites existing stored job descriptions on re-appear and isolates extr
     );
     assert.equal(calls.filter((call) => call === "capture").length, 1);
     assert.equal(calls.includes("record-failure"), false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("removes stale stored job descriptions on failed or unavailable re-extraction and omits Summarize button", async () => {
+  const calls: string[] = [];
+  const directory = mkdtempSync(join(tmpdir(), "watch-urls-jd-stale-"));
+  const store = createJobDescriptionStore(directory);
+
+  const unavailableReappearJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Unavailable Reappearing Role",
+    link: "https://example.com/jobs/unavailable-reappear",
+    pageUrl: URL,
+  };
+  const failedReappearJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Failed Reappearing Role",
+    link: "https://example.com/jobs/failed-reappear",
+    pageUrl: URL,
+  };
+
+  try {
+    for (const job of [unavailableReappearJob, failedReappearJob]) {
+      await store.write(
+        jobToken(job),
+        buildJobDescriptionDocument(
+          {
+            title: job.title,
+            employer: "Example Company",
+            listingUrl: job.link,
+            department: null,
+            location: null,
+            workArrangement: null,
+            employmentType: null,
+            unionStatus: null,
+            compensation: null,
+            postedDate: null,
+            closingDate: null,
+          },
+          `Stale cached description for ${job.title}`,
+          new Date("2026-11-01T00:00:00.000Z"),
+        ),
+      );
+    }
+
+    const unavailableToken = jobToken(unavailableReappearJob);
+    const failedToken = jobToken(failedReappearJob);
+    assert.equal(existsSync(store.pathForToken(unavailableToken)), true);
+    assert.equal(existsSync(store.pathForToken(failedToken)), true);
+
+    const sentMessages: TelegramSendMessageParams[] = [];
+    class CapturingBot {
+      readonly api = {
+        sendMessage: async (parameters: TelegramSendMessageParams): Promise<void> => {
+          sentMessages.push(parameters);
+        },
+        sendDocument: async (): Promise<void> => {},
+      };
+    }
+
+    await withEnv(
+      {
+        TELEGRAM_BOT_TOKEN: "test-token",
+        TELEGRAM_CHAT_ID: "admin-chat",
+        TELEGRAM_PAGE_CHANGE_CHAT_ID: "job-feed-chat",
+      },
+      async (): Promise<void> => {
+        const jobFeed = createJobFeedTelegramNotifier(
+          { register: async (job) => jobToken(job) },
+          store,
+          CapturingBot as unknown as TelegramBotConstructor,
+        );
+        const deps = makeDependencies(calls, {
+          compareSnapshots: async () => CHANGED_COMPARISON,
+          runJudgeAgent: async () => ({ state: "matched", text: "Two reappearing roles" }),
+          readJobs: async (snapshot) => (snapshot === CHANGED_COMPARISON.current
+            ? [
+              { title: unavailableReappearJob.title, link: unavailableReappearJob.link },
+              { title: failedReappearJob.title, link: failedReappearJob.link },
+            ]
+            : []),
+          jobDescriptions: store,
+          extractJobDescription: async (task) => {
+            if (task.title === unavailableReappearJob.title) {
+              return { status: "unavailable", reason: "Listing closed before re-extraction." };
+            }
+
+            throw new Error("omp timed out after 180s");
+          },
+          sendJobNotification: async (job) => {
+            await jobFeed.sendJob(job);
+          },
+        });
+
+        await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, deps);
+      },
+    );
+
+    assert.equal(await store.exists(unavailableToken), false);
+    assert.equal(await store.exists(failedToken), false);
+    assert.equal(existsSync(store.pathForToken(unavailableToken)), false);
+    assert.equal(existsSync(store.pathForToken(failedToken)), false);
+
+    assert.equal(sentMessages.length, 2);
+    assert.deepEqual(sentMessages[0]?.reply_markup, {
+      inline_keyboard: [[{ text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${unavailableToken}` }]],
+    });
+    assert.deepEqual(sentMessages[1]?.reply_markup, {
+      inline_keyboard: [[{ text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${failedToken}` }]],
+    });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

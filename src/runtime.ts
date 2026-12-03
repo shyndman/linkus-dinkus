@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { access } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { access, mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import slugify, { type Options as SlugifyOptions } from "@sindresorhus/slugify";
@@ -7,6 +8,7 @@ import { config } from "dotenv";
 import { errorDetail, logger } from "./logger.ts";
 
 const MAX_TOOL_OUTPUT_BYTES = 50 * 1024 * 1024;
+const ATOMIC_WRITE_TEMP_SUFFIX_BYTES = 4;
 const URL_SLUG_OPTIONS = {
   customReplacements: [["&", " "]],
   decamelize: false,
@@ -81,12 +83,42 @@ export async function runTool(
   });
 }
 
+export function isEnoentError(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+export async function writeTextFileAtomically(filePath: string, content: string): Promise<void> {
+  await mkdir(dirname(filePath), { recursive: true });
+
+  const temporaryPath = `${filePath}.${process.pid}.${randomBytes(ATOMIC_WRITE_TEMP_SUFFIX_BYTES).toString("hex")}.tmp`;
+
+  try {
+    await writeFile(temporaryPath, content, { encoding: "utf8", flag: "wx" });
+    await rename(temporaryPath, filePath);
+  } catch (error: unknown) {
+    try {
+      await unlink(temporaryPath);
+    } catch (cleanupError: unknown) {
+      if (!isEnoentError(cleanupError)) {
+        logger.warn("could not remove the temporary file after a failed atomic write.", {
+          path: temporaryPath,
+          error: errorDetail(cleanupError),
+        });
+      }
+    }
+
+    throw error;
+  }
+}
+
 export async function pathExists(path: string): Promise<boolean> {
   try {
     await access(path);
+
     return true;
   } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+    if (isEnoentError(error)) return false;
+
     logger.error("could not examine a path.", { path, error: errorDetail(error) });
     throw error;
   }

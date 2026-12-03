@@ -7,7 +7,7 @@ export const JobUrlSchema = z.url().refine((value) => {
 }, "The job link must use HTTP or HTTPS.");
 
 export const JOB_TOKEN_LENGTH = 40;
-export const JobTokenSchema = z.string().regex(/^[a-f0-9]{40}$/);
+export const JobTokenSchema = z.string().regex(new RegExp(`^[a-f0-9]{${JOB_TOKEN_LENGTH}}$`));
 
 export const ExtractedJobSchema = z.strictObject({
   title: z.string().trim().min(1),

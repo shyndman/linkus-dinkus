@@ -43,10 +43,29 @@ export async function readJobUpdate(
   return { extractionId: comparison.current, jobs, addedJobs };
 }
 
+async function removeStaleJobDescription(
+  job: JobIdentity,
+  token: string,
+  dependencies: PageWatchDependencies,
+): Promise<void> {
+  try {
+    await dependencies.jobDescriptions.remove(token);
+  } catch (error: unknown) {
+    logger.error("could not remove the stale job description.", {
+      organization: job.organizationName,
+      title: job.title,
+      token,
+      error: errorDetail(error),
+    });
+  }
+}
+
 async function extractOneJobDescription(
   job: JobIdentity,
   dependencies: PageWatchDependencies,
 ): Promise<void> {
+  const token = jobToken(job);
+
   try {
     const result = await dependencies.jobDescriptionExtractor.run({
       url: job.link,
@@ -62,10 +81,11 @@ async function extractOneJobDescription(
         url: job.link,
         reason: result.reason,
       });
+      await removeStaleJobDescription(job, token, dependencies);
+
       return;
     }
 
-    const token = jobToken(job);
     const document = buildJobDescriptionDocument(result.metadata, result.markdown);
     await dependencies.jobDescriptions.write(token, document);
     logger.info("archived the job description.", {
@@ -80,6 +100,7 @@ async function extractOneJobDescription(
       url: job.link,
       error: errorDetail(error),
     });
+    await removeStaleJobDescription(job, token, dependencies);
   }
 }
 

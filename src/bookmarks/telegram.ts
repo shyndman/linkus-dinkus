@@ -192,7 +192,7 @@ async function handleSummarizeCallback(
   }
 
   if (job === null) {
-    await context.answer({ text: "This posting is not available to summarize.", show_alert: true });
+    await context.answer({ text: "This job listing is not available to summarize.", show_alert: true });
     await applyCardMarkup(context, token, stateMap, { summarize: "none" });
     return;
   }
