@@ -1,4 +1,11 @@
-"""Linkus Dinkus container process: runs scheduled page watches and keeps the bookmark bot running."""
+"""Linkus Dinkus container supervisor.
+
+Owns the container's single asyncio event loop and coordinates:
+1. Scheduled page-watch Runs (`bin/run-page-watch`), recording Run lifecycle
+   and metrics via a `track_run` context manager backed by SQLite.
+2. Supervision of the long-running Telegram bookmark bot (`bin/run-bookmark-bot`).
+3. The embedded read-only aiohttp web dashboard and Prometheus `/metrics` server.
+"""
 
 import asyncio
 import datetime as dt
@@ -10,7 +17,9 @@ import signal
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from io import BufferedWriter
 from pathlib import Path
 from typing import Literal, TypedDict, cast
@@ -100,7 +109,66 @@ def read_process_log_tail(log_path: Path) -> str | None:
     return ANSI_ESCAPE_PATTERN.sub("", raw.decode("utf-8", errors="replace"))
 
 
+@dataclass
+class ActiveRun:
+    """Mutable handle yielded by `track_run` so the caller can report subprocess outcome."""
+
+    run_id: str
+    exit_status: int = 1
+    timed_out: bool = False
+
+    def complete(self, exit_status: int, *, timed_out: bool = False) -> None:
+        self.exit_status = exit_status
+        self.timed_out = timed_out
+
+
+@contextmanager
+def track_run(
+    history_store: HistoryStore,
+    metrics: LinkusMetrics,
+    log_path: Path,
+) -> Generator[ActiveRun]:
+    """Records Run start, completion, retention pruning, metrics, and summary logging."""
+    run = ActiveRun(run_id=str(uuid.uuid4()))
+    started_at_iso = dt.datetime.now(dt.UTC).isoformat()
+    started_at = time.monotonic()
+
+    history_store.start_run(run.run_id, started_at_iso)
+    metrics.record_run_started(run.run_id, started_at_iso)
+    log.info("starting a page watch", run_id=run.run_id, log_path=str(log_path))
+
+    try:
+        yield run
+    finally:
+        duration_ms = round((time.monotonic() - started_at) * 1_000)
+        finished_at_iso = dt.datetime.now(dt.UTC).isoformat()
+        status: RunStatus = "timed_out" if run.timed_out else ("succeeded" if run.exit_status == 0 else "failed")
+        log_tail = read_process_log_tail(log_path) if status != "succeeded" else None
+
+        history_store.finish_run(run.run_id, finished_at_iso, duration_ms, status, run.exit_status, log_tail)
+        _ = history_store.prune_old_runs()
+
+        run_record, page_checks, llm_calls = history_store.get_run(run.run_id)
+        if run_record is not None:
+            log_fields = metrics.record_run_finished(
+                run_record,
+                page_checks,
+                llm_calls,
+                history_store.list_page_summaries(),
+            )
+            log.info("the page watch finished", **log_fields.as_dict())
+        else:
+            log.info(
+                "the page watch finished",
+                run_id=run.run_id,
+                exit_status=run.exit_status,
+                duration_seconds=round(duration_ms / 1_000, 1),
+            )
+
+
 class Service:
+    """Supervises scheduled page-watch Runs and the Telegram bookmark bot."""
+
     def __init__(
         self,
         timezone: ZoneInfo,
@@ -130,78 +198,56 @@ class Service:
             self.update_next_run_metric()
 
     async def run_logged_page_watch(self) -> int:
-        run_id = str(uuid.uuid4())
-        started_at_iso = dt.datetime.now(dt.UTC).isoformat()
-        started_at = time.monotonic()
+        with track_run(self.history_store, self.metrics, PAGE_WATCH_LOG_PATH) as active_run:
+            timed_out = False
+            with PAGE_WATCH_LOG_PATH.open("wb") as log_file:
+                # The service owns this pipe. A process left behind by the run may hold its write end,
+                # and an asyncio-owned pipe would then delay Process.wait() until that process exits.
+                read_descriptor, write_descriptor = os.pipe()
+                process = await asyncio.create_subprocess_exec(
+                    PAGE_WATCH_COMMAND,
+                    cwd=PROJECT_ROOT,
+                    env={
+                        **os.environ,
+                        "PAGE_WATCH_LOG_FILE": str(PAGE_WATCH_LOG_PATH),
+                        "PAGE_WATCH_RUN_ID": active_run.run_id,
+                    },
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=write_descriptor,
+                    stderr=write_descriptor,
+                    start_new_session=True,
+                )
+                os.close(write_descriptor)
+                self.children.add(process)
 
-        self.history_store.start_run(run_id, started_at_iso)
-        self.metrics.record_run_started(run_id, started_at_iso)
-        log.info("starting a page watch", run_id=run_id, log_path=str(PAGE_WATCH_LOG_PATH))
+                reader = asyncio.StreamReader()
+                transport, _ = await asyncio.get_running_loop().connect_read_pipe(
+                    lambda: asyncio.StreamReaderProtocol(reader),
+                    os.fdopen(read_descriptor, "rb", buffering=0),
+                )
+                output = asyncio.create_task(copy_output(reader, log_file))
 
-        timed_out = False
-        with PAGE_WATCH_LOG_PATH.open("wb") as log_file:
-            # The service owns this pipe. A process left behind by the run may hold its write end,
-            # and an asyncio-owned pipe would then delay Process.wait() until that process exits.
-            read_descriptor, write_descriptor = os.pipe()
-            process = await asyncio.create_subprocess_exec(
-                PAGE_WATCH_COMMAND,
-                cwd=PROJECT_ROOT,
-                env={
-                    **os.environ,
-                    "PAGE_WATCH_LOG_FILE": str(PAGE_WATCH_LOG_PATH),
-                    "PAGE_WATCH_RUN_ID": run_id,
-                },
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=write_descriptor,
-                stderr=write_descriptor,
-                start_new_session=True,
-            )
-            os.close(write_descriptor)
-            self.children.add(process)
+                try:
+                    _ = await asyncio.wait_for(process.wait(), PAGE_WATCH_TIMEOUT.total_seconds())
+                except TimeoutError:
+                    timed_out = True
+                    log.error(
+                        "the page watch timed out; killing it",
+                        run_id=active_run.run_id,
+                        timeout_seconds=PAGE_WATCH_TIMEOUT.total_seconds(),
+                    )
+                    os.killpg(process.pid, signal.SIGKILL)
+                    _ = await process.wait()
+                self.children.discard(process)
 
-            reader = asyncio.StreamReader()
-            transport, _ = await asyncio.get_running_loop().connect_read_pipe(
-                lambda: asyncio.StreamReaderProtocol(reader),
-                os.fdopen(read_descriptor, "rb", buffering=0),
-            )
-            output = asyncio.create_task(copy_output(reader, log_file))
+                self.kill_leftover_processes(process)
+                await output
+                transport.close()
 
-            try:
-                _ = await asyncio.wait_for(process.wait(), PAGE_WATCH_TIMEOUT.total_seconds())
-            except TimeoutError:
-                timed_out = True
-                log.error("the page watch timed out; killing it", run_id=run_id, timeout_seconds=PAGE_WATCH_TIMEOUT.total_seconds())
-                os.killpg(process.pid, signal.SIGKILL)
-                _ = await process.wait()
-            self.children.discard(process)
-
-            self.kill_leftover_processes(process)
-            await output
-            transport.close()
-
-        exit_status = process.returncode
-        assert exit_status is not None
-
-        duration_ms = round((time.monotonic() - started_at) * 1_000)
-        finished_at_iso = dt.datetime.now(dt.UTC).isoformat()
-        status: RunStatus = "timed_out" if timed_out else ("succeeded" if exit_status == 0 else "failed")
-        log_tail = read_process_log_tail(PAGE_WATCH_LOG_PATH) if status != "succeeded" else None
-
-        self.history_store.finish_run(run_id, finished_at_iso, duration_ms, status, exit_status, log_tail)
-        _ = self.history_store.prune_old_runs()
-
-        run_record, page_checks, llm_calls = self.history_store.get_run(run_id)
-        if run_record is not None:
-            log_fields = self.metrics.record_run_finished(
-                run_record,
-                page_checks,
-                llm_calls,
-                self.history_store.list_page_summaries(),
-            )
-            log.info("the page watch finished", **log_fields.as_dict())
-        else:
-            log.info("the page watch finished", run_id=run_id, exit_status=exit_status, duration_seconds=round(duration_ms / 1_000, 1))
-        return exit_status
+            exit_status = process.returncode
+            assert exit_status is not None
+            active_run.complete(exit_status, timed_out=timed_out)
+            return exit_status
 
     def update_next_run_metric(self) -> None:
         jobs = [job for job in self.scheduler.jobs if PAGE_WATCH_JOB_TAG in job.tags]
