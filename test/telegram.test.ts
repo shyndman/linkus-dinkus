@@ -15,32 +15,7 @@ import type {
   TelegramSendDocumentParams,
   TelegramSendMessageParams,
 } from "../src/integrations/gramio-runtime.js";
-
-const ENVIRONMENT_NAMES = [
-  "TELEGRAM_BOT_TOKEN",
-  "TELEGRAM_CHAT_ID",
-  "TELEGRAM_PAGE_CHANGE_CHAT_ID",
-] as const;
-
-function withTelegramEnv(
-  values: Partial<Record<typeof ENVIRONMENT_NAMES[number], string>>,
-  run: () => Promise<void>,
-): Promise<void> {
-  const previous = Object.fromEntries(ENVIRONMENT_NAMES.map((name) => [name, process.env[name]]));
-  for (const name of ENVIRONMENT_NAMES) {
-    const next = values[name];
-    if (next === undefined) delete process.env[name];
-    else process.env[name] = next;
-  }
-
-  return run().finally(() => {
-    for (const name of ENVIRONMENT_NAMES) {
-      const value = previous[name];
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  });
-}
+import { withEnv } from "./env.ts";
 
 function createCapturingBot(): Readonly<{
   BotClass: TelegramBotConstructor;
@@ -65,7 +40,7 @@ function createCapturingBot(): Readonly<{
 }
 
 test("routes operational alerts only to the admin chat and attaches the full log silently", async (): Promise<void> => {
-  await withTelegramEnv(
+  await withEnv(
     {
       TELEGRAM_BOT_TOKEN: "test-token",
       TELEGRAM_CHAT_ID: "admin-chat",
@@ -118,7 +93,7 @@ test("routes operational alerts only to the admin chat and attaches the full log
 });
 
 test("routes job cards only to the job feed with UTF-16 exact entities and direct-only summarize button", async (): Promise<void> => {
-  await withTelegramEnv(
+  await withEnv(
     {
       TELEGRAM_BOT_TOKEN: "test-token",
       TELEGRAM_CHAT_ID: "admin-chat",
@@ -179,7 +154,7 @@ test("routes job cards only to the job feed with UTF-16 exact entities and direc
 });
 
 test("formats bookmark removals, wrap-ups, and Style B summaries cleanly", async (): Promise<void> => {
-  await withTelegramEnv(
+  await withEnv(
     {
       TELEGRAM_BOT_TOKEN: "test-token",
       TELEGRAM_CHAT_ID: "admin-chat",

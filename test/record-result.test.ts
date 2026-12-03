@@ -12,6 +12,7 @@ import {
   type UrlResult,
 } from "../src/page-watch/record-result.ts";
 import type { ProcessFailureContext } from "../src/page-watch/failure-context.ts";
+import { withEnv } from "./env.ts";
 
 const TEST_URL_PREFIX = "https://record-result.test/incident-";
 const STATE_FILENAME = "failure-state.json";
@@ -174,23 +175,17 @@ test("persists an unsent threshold alert and retries it on the next failed check
 
 test("does not require Telegram configuration before the threshold", async (): Promise<void> => {
   await withSnapshotDirectory(async ({ record, readState }): Promise<void> => {
-    const environmentNames = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"] as const;
-    const previous = environmentNames.map((name): string | undefined => process.env[name]);
-    try {
-      for (const name of environmentNames) delete process.env[name];
-      await record("success", null, null);
-      await record("failure", "HTTP 500", null);
-      assert.deepEqual(await readState(), {
-        consecutiveFailures: 1,
-        alertSent: false,
-        lastFailureReason: "HTTP 500",
-      });
-    } finally {
-      environmentNames.forEach((name, index): void => {
-        const value = previous[index];
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      });
-    }
+    await withEnv(
+      { TELEGRAM_BOT_TOKEN: undefined, TELEGRAM_CHAT_ID: undefined },
+      async (): Promise<void> => {
+        await record("success", null, null);
+        await record("failure", "HTTP 500", null);
+        assert.deepEqual(await readState(), {
+          consecutiveFailures: 1,
+          alertSent: false,
+          lastFailureReason: "HTTP 500",
+        });
+      },
+    );
   });
 });

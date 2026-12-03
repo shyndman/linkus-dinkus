@@ -210,28 +210,19 @@ Task: ${JSON.stringify(task)}`;
 
 export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise<JudgmentResult> {
   logger.info("starting the zero-job inspector.", { snapshot: basename(task.currentSnapshot) });
-  return runJudgmentAgent(
-    "could not read the zero-job inspection judgment.",
-    "Could not read the zero-job inspection judgment",
-    buildZeroJobInspectionPrompt(task),
-  );
-}
 
-async function runJudgmentAgent(
-  readErrorLog: string,
-  readErrorMessage: string,
-  prompt: string,
-): Promise<JudgmentResult> {
   const startedAt = performance.now();
   const resultDirectory = await mkdtemp(join(tmpdir(), "page-watch-judgment-"));
   const resultPath = join(resultDirectory, "result.json");
+
   try {
     await runOmpAgent(
       "high",
       APPLICATION_CONFIG.agents.judgeMaxTimeSeconds,
-      prompt,
+      buildZeroJobInspectionPrompt(task),
       { [JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE]: resultPath },
     );
+
     try {
       const judgment = await readJudgmentResult(resultPath);
       logger.info("the judgment is ready.", {
@@ -241,8 +232,8 @@ async function runJudgmentAgent(
       return judgment;
     } catch (error: unknown) {
       const detail = errorDetail(error);
-      logger.error(readErrorLog, { path: resultPath, error: detail });
-      throw new Error(`${readErrorMessage}: ${detail}`);
+      logger.error("could not read the zero-job inspection judgment.", { path: resultPath, error: detail });
+      throw new Error(`Could not read the zero-job inspection judgment: ${detail}`);
     }
   } finally {
     await rm(resultDirectory, { recursive: true, force: true });
