@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section>
+  <h2>Run <span class="mono">{{ run.id }}</span></h2>
+  <div class="cards">
+    <div class="card">
+      <div class="card-label">Status</div>
+      <div class="card-value">
+        {% if run.status == "succeeded" %}
+          <span class="badge badge-ok">succeeded</span>
+        {% elif run.status == "running" %}
+          <span class="badge badge-info">running</span>
+        {% else %}
+          <span class="badge badge-err">{{ run.status }}</span>
+        {% endif %}
+      </div>
+      <div class="card-sub">Exit status: {{ run.exit_status if run.exit_status is not none else "—" }}</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Duration</div>
+      <div class="card-value">{{ run.duration_ms | duration_ms }}</div>
+      <div class="card-sub mono">{{ run.started_at }}</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Page Checks</div>
+      <div class="card-value">{{ run.succeeded_count }} ok / {{ run.failed_count }} failed</div>
+      <div class="card-sub">{{ run.changed_count }} changed of {{ run.page_count }}</div>
+    </div>
+    <div class="card">
+      <div class="card-label">LLM Usage</div>
+      <div class="card-value">{{ run.llm_call_count }} calls</div>
+      <div class="card-sub">{{ run.llm_input_tokens }} in / {{ run.llm_output_tokens }} out</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Page Checks</h2>
+  {% if page_checks %}
+  <table>
+    <thead>
+      <tr>
+        <th>Page</th>
+        <th>Outcome</th>
+        <th>Attempts</th>
+        <th>Duration</th>
+        <th>Error / Details</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for check in page_checks %}
+      <tr>
+        <td>
+          <a href="/pages/{{ check.slug }}"><strong>{{ check.organization_name or check.slug }}</strong></a>
+          <div class="muted mono">{{ check.url }}</div>
+        </td>
+        <td>
+          {% if check.outcome == "failed" %}
+            <span class="badge badge-err">failed</span>
+          {% elif check.outcome == "changed" %}
+            <span class="badge badge-info">changed</span>
+          {% else %}
+            <span class="badge badge-ok">{{ check.outcome }}</span>
+          {% endif %}
+        </td>
+        <td>{{ check.attempts }}</td>
+        <td>{{ check.duration_ms | duration_ms }}</td>
+        <td>
+          {% if check.error_message %}
+            <div class="mono">{{ check.error_message }}</div>
+          {% else %}
+            <span class="muted">—</span>
+          {% endif %}
+          {% if check.error_stack %}
+            <details>
+              <summary>Stack trace</summary>
+              <pre>{{ check.error_stack }}</pre>
+            </details>
+          {% endif %}
+          {% if check.log_excerpt %}
+            <details>
+              <summary>Page log excerpt</summary>
+              <pre>{{ check.log_excerpt }}</pre>
+            </details>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="empty">No Page checks recorded for this Run.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>LLM Usage</h2>
+  {% if llm_summary %}
+  <table>
+    <thead>
+      <tr>
+        <th>Purpose</th>
+        <th>Model</th>
+        <th>Calls</th>
+        <th>Input Tokens</th>
+        <th>Output Tokens</th>
+        <th>Total Duration</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in llm_summary %}
+      <tr>
+        <td class="mono">{{ row.purpose }}</td>
+        <td class="mono">{{ row.model }}</td>
+        <td>{{ row.call_count }}</td>
+        <td>{{ row.input_tokens }}</td>
+        <td>{{ row.output_tokens }}</td>
+        <td>{{ row.total_duration_ms | duration_ms }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="empty">No LLM calls recorded for this Run.</p>
+  {% endif %}
+</section>
+
+{% if run.log_tail %}
+<section>
+  <h2>Process Log Tail</h2>
+  <pre>{{ run.log_tail }}</pre>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --fg: #0f172a;
+      --muted: #64748b;
+      --accent: #2563eb;
+      --ok-bg: #dcfce7;
+      --ok-fg: #166534;
+      --warn-bg: #fef9c3;
+      --warn-fg: #854d0e;
+      --err-bg: #fee2e2;
+      --err-fg: #991b1b;
+      --info-bg: #dbeafe;
+      --info-fg: #1e40af;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --surface: #1e293b;
+        --border: #334155;
+        --fg: #f1f5f9;
+        --muted: #94a3b8;
+        --accent: #60a5fa;
+        --ok-bg: #14532d;
+        --ok-fg: #bbf7d0;
+        --warn-bg: #713f12;
+        --warn-fg: #fef08a;
+        --err-bg: #7f1d1d;
+        --err-fg: #fecaca;
+        --info-bg: #1e3a8a;
+        --info-fg: #bfdbfe;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.5;
+    }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0.9rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    header h1 { margin: 0; font-size: 1.15rem; }
+    header a { color: var(--fg); text-decoration: none; }
+    header nav { display: flex; gap: 1rem; font-size: 0.9rem; }
+    header nav a { color: var(--accent); }
+    main { max-width: 1200px; margin: 1.5rem auto; padding: 0 1.5rem 3rem; }
+    section { margin-bottom: 2rem; }
+    h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 0.75rem;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.9rem 1rem;
+    }
+    .card-label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .card-value { font-size: 1.3rem; font-weight: 600; margin-top: 0.2rem; }
+    .card-sub { font-size: 0.82rem; color: var(--muted); margin-top: 0.2rem; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 0.9rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.6rem 0.8rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    tr:last-child td { border-bottom: none; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .badge-ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-fg); }
+    .badge-err { background: var(--err-bg); color: var(--err-fg); }
+    .badge-info { background: var(--info-bg); color: var(--info-fg); }
+    .muted { color: var(--muted); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }
+    .alert-box {
+      background: var(--err-bg);
+      color: var(--err-fg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.9rem 1rem;
+      margin-bottom: 1.25rem;
+    }
+    details { margin-top: 0.45rem; }
+    summary { cursor: pointer; font-size: 0.85rem; color: var(--accent); user-select: none; }
+    pre {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.75rem;
+      overflow-x: auto;
+      font-size: 0.8rem;
+      line-height: 1.45;
+      margin: 0.45rem 0 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .empty { color: var(--muted); font-style: italic; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1><a href="/">Linkus Dinkus</a></h1>
+    <nav>
+      <a href="/">Overview</a>
+      <a href="/metrics">Prometheus /metrics</a>
+      <a href="/healthz">Health</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

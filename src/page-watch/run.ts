@@ -35,6 +35,7 @@ import { createAdminTelegramNotifier } from "../integrations/telegram.ts";
 import type { InvalidUrlsAlert } from "../integrations/telegram-format.ts";
 import { createInvalidUrlCellStyler, type InvalidUrlCellOffset } from "../integrations/style-invalid-urls.ts";
 import type { ConfigurationSource, InvalidUrlsNotifier, PageWatchConfiguration } from "./context.ts";
+import { recordLlmCallBestEffort } from "./run-history.ts";
 import { watchUrls, type WatchSummary } from "./watch-urls.ts";
 
 const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
@@ -381,6 +382,7 @@ export function buildSchedulePrompt(
 }
 
 async function requestSchedule(pollFrequency: string, validationError: string | null): Promise<string> {
+  const startedAt = performance.now();
   const timeZone = resolveSchedulerTimeZone();
   logger.info(
     validationError === null
@@ -394,6 +396,15 @@ async function requestSchedule(pollFrequency: string, validationError: string | 
     prompt: buildSchedulePrompt(pollFrequency, validationError, timeZone),
     timeout: Number(APPLICATION_CONFIG.agents.scheduleMaxTimeSeconds) * MILLISECONDS_PER_SECOND,
     telemetry: { functionId: PARSE_POLL_SCHEDULE_FUNCTION_ID },
+  });
+
+  recordLlmCallBestEffort({
+    pageSlug: null,
+    purpose: "schedule",
+    model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
+    inputTokens: result.usage.inputTokens ?? 0,
+    outputTokens: result.usage.outputTokens ?? 0,
+    durationMs: Math.round(performance.now() - startedAt),
   });
 
   const output = result.text.trim();

@@ -43,6 +43,12 @@ _Avoid_: Job posting, posting
 The per-site extractor (and the agent that authors and audits it) that parses a watched careers page into its current job listings.
 _Avoid_: Extractor agent, scraper
 
+**Page check**:
+Checking one employer's career page during a **Poll**, including any retries.
+
+**Page incident**:
+A failure streak on a single page that has crossed the alert threshold and notified **Admin chat**, lasting until the next successful **Page check**.
+
 **Poll**:
 A scheduled or manual run that checks all watched careers pages for changes, notifies the job feed, and tracks bookmark status.
 _Avoid_: Scrape, crawl, check cycle
