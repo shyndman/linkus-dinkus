@@ -1,4 +1,13 @@
-"""Embedded aiohttp web server for the Linkus Dinkus dashboard, /metrics, and /healthz."""
+"""Embedded aiohttp web server for the Linkus Dinkus dashboard, `/metrics`, and `/healthz`.
+
+Serves read-only, server-rendered Jinja2 HTML views (with zero frontend build
+tooling) alongside the Prometheus scrape endpoint and container health check:
+- `GET /`: supervisor status, active Page incidents, watched pages, recent Runs.
+- `GET /runs/{run_id}`: per-Page-check breakdown, LLM usage, and failure log tail.
+- `GET /pages/{slug}`: Page check history and failure details (stack traces behind `<details>`).
+- `GET /metrics`: Prometheus text exposition format from `LinkusMetrics`.
+- `GET /healthz`: lightweight JSON liveness response.
+"""
 
 from pathlib import Path
 from typing import TypedDict
@@ -21,6 +30,8 @@ RUN_ID_DISPLAY_LENGTH = 8
 
 
 class OverviewContext(TypedDict):
+    """Template context for `overview.html` (`GET /`)."""
+
     title: str
     snapshot: MetricsSnapshot
     incidents: list[PageSummary]
@@ -29,6 +40,8 @@ class OverviewContext(TypedDict):
 
 
 class RunDetailContext(TypedDict):
+    """Template context for `run_detail.html` (`GET /runs/{run_id}`)."""
+
     title: str
     run: RunRecord
     page_checks: list[PageCheckRecord]
@@ -36,6 +49,8 @@ class RunDetailContext(TypedDict):
 
 
 class PageDetailContext(TypedDict):
+    """Template context for `page_detail.html` (`GET /pages/{slug}`)."""
+
     title: str
     page: PageSummary
     checks: list[PageCheckRecord]

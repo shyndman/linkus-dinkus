@@ -161,57 +161,59 @@ async function runOmpAgent(
   logger.debug("starting an agent.", {
     timeLimitSeconds: Number(maxTime),
   });
-  await new Promise<void>((resolveAgent, rejectAgent): void => {
-    const child = spawn(process.execPath, [
-      "--import",
-      "tsx",
-      STYLED_OMP_RUNNER_PATH,
-      `--thinking=${thinking}`,
-      `--max-time=${maxTime}`,
-      "--print",
-      "--mode=text",
-      "--no-session",
-      "--config",
-      "./omp.yml",
-      prompt,
-    ], {
-      cwd: PROJECT_ROOT,
-      env: { ...process.env, ...environment },
-      stdio: ["ignore", "inherit", "inherit"],
+  try {
+    await new Promise<void>((resolveAgent, rejectAgent): void => {
+      const child = spawn(process.execPath, [
+        "--import",
+        "tsx",
+        STYLED_OMP_RUNNER_PATH,
+        `--thinking=${thinking}`,
+        `--max-time=${maxTime}`,
+        "--print",
+        "--mode=text",
+        "--no-session",
+        "--config",
+        "./omp.yml",
+        prompt,
+      ], {
+        cwd: PROJECT_ROOT,
+        env: { ...process.env, ...environment },
+        stdio: ["ignore", "inherit", "inherit"],
+      });
+      let startFailed = false;
+      child.once("error", (error: Error): void => {
+        startFailed = true;
+        logger.error("agent could not start.", { error: error.message });
+        rejectAgent(new Error(`omp failed to start: ${error.message}`));
+      });
+      child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
+        if (startFailed) return;
+        if (status !== 0) {
+          logger.error("agent failed.", {
+            durationMs: Math.round(performance.now() - startedAt),
+            status,
+            signal,
+          });
+          rejectAgent(new Error(signal === null ? `omp failed with exit status ${status}` : `omp stopped with signal ${signal}`));
+          return;
+        }
+        resolveAgent();
+      });
     });
-    let startFailed = false;
-    child.once("error", (error: Error): void => {
-      startFailed = true;
-      logger.error("agent could not start.", { error: error.message });
-      rejectAgent(new Error(`omp failed to start: ${error.message}`));
+  } finally {
+    const durationMs = Math.round(performance.now() - startedAt);
+    recordLlmCallBestEffort({
+      pageSlug: null,
+      purpose,
+      model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
+      inputTokens: 0,
+      outputTokens: 0,
+      durationMs,
     });
-    child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
-      if (startFailed) return;
-      if (status !== 0) {
-        logger.error("agent failed.", {
-          durationMs: Math.round(performance.now() - startedAt),
-          status,
-          signal,
-        });
-        rejectAgent(new Error(signal === null ? `omp failed with exit status ${status}` : `omp stopped with signal ${signal}`));
-        return;
-      }
-      resolveAgent();
-    });
-  });
-
-  const durationMs = Math.round(performance.now() - startedAt);
-  recordLlmCallBestEffort({
-    pageSlug: null,
-    purpose,
-    model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
-    inputTokens: 0,
-    outputTokens: 0,
-    durationMs,
-  });
+  }
 
   logger.debug("agent finished.", {
-    durationMs,
+    durationMs: Math.round(performance.now() - startedAt),
   });
 }
 
