@@ -26,7 +26,7 @@ PAGE_WATCH_COMMAND = PROJECT_ROOT / "bin" / "run-page-watch"
 FAILURE_NOTIFICATION_COMMAND = PROJECT_ROOT / "bin" / "notify-page-watch-failure"
 BOOKMARK_BOT_COMMAND = PROJECT_ROOT / "bin" / "run-bookmark-bot"
 
-PAGE_WATCH_TIMEOUT = dt.timedelta(minutes=30)
+PAGE_WATCH_TIMEOUT = dt.timedelta(hours=1)
 MISSING_SCHEDULE_RETRY_DELAY = dt.timedelta(seconds=30)
 BOOKMARK_BOT_RESTART_DELAY = dt.timedelta(seconds=10)
 CHILD_STOP_TIMEOUT = dt.timedelta(seconds=90)
