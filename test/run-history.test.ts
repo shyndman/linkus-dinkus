@@ -1,15 +1,33 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { extractPageLogExcerpt, RunHistoryStore } from "../src/page-watch/run-history.ts";
+
+const MIGRATE_BIN = resolve(import.meta.dirname, "..", "bin", "migrate-db");
+
+test("RunHistoryStore fails fatally on missing or unmigrated database", () => {
+  const dir = mkdtempSync(join(tmpdir(), "linkus-run-history-unmigrated-"));
+  try {
+    const dbPath = join(dir, "page-watch.sqlite");
+    assert.throws(() => new RunHistoryStore(dbPath), /does not exist/);
+
+    const emptyDb = new DatabaseSync(dbPath);
+    emptyDb.close();
+    assert.throws(() => new RunHistoryStore(dbPath), /schema version mismatch/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("RunHistoryStore persists runs, page checks, and LLM calls", () => {
   const dir = mkdtempSync(join(tmpdir(), "linkus-run-history-"));
   try {
     const dbPath = join(dir, "page-watch.sqlite");
+    execFileSync(MIGRATE_BIN, [dbPath]);
     const store = new RunHistoryStore(dbPath);
 
     store.ensureRun("run-1", "2026-12-03T10:00:00.000Z");

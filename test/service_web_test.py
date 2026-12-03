@@ -16,6 +16,7 @@ if str(SERVICE_DIR) not in sys.path:
 
 from history_store import HistoryStore
 from metrics import LinkusMetrics
+from migrate_db import migrate_database
 from web_server import WebServer
 
 
@@ -80,9 +81,21 @@ def _seed_sample_data(store: HistoryStore) -> None:
 
 
 class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
+    def test_unmigrated_database_fails_fatally(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "page-watch.sqlite"
+            with self.assertRaisesRegex(RuntimeError, "does not exist"):
+                _ = HistoryStore(db_path)
+
+            sqlite3.connect(db_path).close()
+            with self.assertRaisesRegex(RuntimeError, "schema version mismatch"):
+                _ = HistoryStore(db_path)
+
     async def test_dashboard_metrics_and_healthz(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            store = HistoryStore(Path(tmpdir) / "page-watch.sqlite")
+            db_path = Path(tmpdir) / "page-watch.sqlite"
+            _ = migrate_database(db_path)
+            store = HistoryStore(db_path)
             _seed_sample_data(store)
 
             metrics = LinkusMetrics()
@@ -140,7 +153,9 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
 
     def test_prune_old_runs(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            store = HistoryStore(Path(tmpdir) / "page-watch.sqlite")
+            db_path = Path(tmpdir) / "page-watch.sqlite"
+            _ = migrate_database(db_path)
+            store = HistoryStore(db_path)
             old_ts = (dt.datetime.now(dt.UTC) - dt.timedelta(days=45)).isoformat()
             recent_ts = dt.datetime.now(dt.UTC).isoformat()
 

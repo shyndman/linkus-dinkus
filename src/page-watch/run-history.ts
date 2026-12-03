@@ -1,19 +1,34 @@
-import { mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+/**
+ * TypeScript writer for the shared Linkus Dinkus SQLite run-history database
+ * (`snapshots/page-watch.sqlite`).
+ *
+ * The Python supervisor (`service/linkus_service.py`) creates the parent `runs`
+ * row and passes its UUID via `PAGE_WATCH_RUN_ID`. During the run, this module
+ * appends `page_checks` and `llm_calls` rows and updates the run's aggregate
+ * page counts. Schema evolution is driven by numbered `.sql` files in
+ * `migrations/` tracked via SQLite's `PRAGMA user_version`.
+ */
+
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorDetail, logger } from "../logger.ts";
-import { DEFAULT_SNAPSHOTS_ROOT } from "../runtime.ts";
+import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT } from "../runtime.ts";
 
 export const RUN_HISTORY_FILENAME = "page-watch.sqlite";
 export const RUN_ID_ENVIRONMENT_VARIABLE = "PAGE_WATCH_RUN_ID";
 export const DEFAULT_RUN_HISTORY_PATH = join(DEFAULT_SNAPSHOTS_ROOT, RUN_HISTORY_FILENAME);
+export const MIGRATIONS_DIRECTORY = join(PROJECT_ROOT, "migrations");
 
 const SQLITE_BUSY_TIMEOUT_MS = 5_000;
 const PAGE_LOG_EXCERPT_LIMIT_BYTES = 8 * 1024;
 const ANSI_ESCAPE_PATTERN = /\u001B\[[0-9;]*[A-Za-z]/g;
+const MIGRATION_FILENAME_PATTERN = /^(\d+)_.*\.sql$/;
 
+/** Outcome of checking one employer's career page during a Run. */
 export type PageCheckOutcome = "unchanged" | "changed" | "initial" | "failed";
 
+/** Logical purpose of an LLM invocation recorded for metrics and dashboard breakdowns. */
 export type LlmCallPurpose =
   | "schedule"
   | "extractor"
@@ -21,6 +36,7 @@ export type LlmCallPurpose =
   | "zero-job-inspection"
   | "wrap-up";
 
+/** Persisted record of a single Page check within a Run. */
 export type PageCheckHistoryEntry = Readonly<{
   runId: string;
   url: string;
@@ -39,6 +55,7 @@ export type PageCheckHistoryEntry = Readonly<{
   logExcerpt: string | null;
 }>;
 
+/** Persisted record of a single LLM call made during a Run. */
 export type LlmCallHistoryEntry = Readonly<{
   runId: string;
   pageSlug: string | null;
@@ -50,6 +67,7 @@ export type LlmCallHistoryEntry = Readonly<{
   createdAt: string;
 }>;
 
+/** Aggregate page counts written to the parent `runs` row when page checks finish. */
 export type RunSummaryUpdate = Readonly<{
   runId: string;
   pageCount: number;
@@ -58,57 +76,36 @@ export type RunSummaryUpdate = Readonly<{
   changedCount: number;
 }>;
 
-const SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS runs (
-  id TEXT PRIMARY KEY,
-  started_at TEXT NOT NULL,
-  finished_at TEXT,
-  duration_ms INTEGER,
-  status TEXT NOT NULL,
-  exit_status INTEGER,
-  page_count INTEGER NOT NULL DEFAULT 0,
-  succeeded_count INTEGER NOT NULL DEFAULT 0,
-  failed_count INTEGER NOT NULL DEFAULT 0,
-  changed_count INTEGER NOT NULL DEFAULT 0,
-  log_tail TEXT
-);
+function latestSchemaVersion(migrationsDir: string): number {
+  let latest = 0;
+  for (const filename of readdirSync(migrationsDir)) {
+    const match = MIGRATION_FILENAME_PATTERN.exec(filename);
+    if (!match) {
+      continue;
+    }
 
-CREATE TABLE IF NOT EXISTS page_checks (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-  url TEXT NOT NULL,
-  slug TEXT NOT NULL,
-  organization_name TEXT,
-  started_at TEXT NOT NULL,
-  finished_at TEXT NOT NULL,
-  duration_ms INTEGER NOT NULL,
-  attempts INTEGER NOT NULL,
-  outcome TEXT NOT NULL,
-  judgment_state TEXT,
-  consecutive_failures INTEGER NOT NULL DEFAULT 0,
-  incident_active INTEGER NOT NULL DEFAULT 0,
-  error_message TEXT,
-  error_stack TEXT,
-  log_excerpt TEXT
-);
+    const version = Number.parseInt(match[1], 10);
+    if (version > latest) {
+      latest = version;
+    }
+  }
 
-CREATE TABLE IF NOT EXISTS llm_calls (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-  page_slug TEXT,
-  purpose TEXT NOT NULL,
-  model TEXT NOT NULL,
-  input_tokens INTEGER NOT NULL DEFAULT 0,
-  output_tokens INTEGER NOT NULL DEFAULT 0,
-  duration_ms INTEGER NOT NULL,
-  created_at TEXT NOT NULL
-);
+  if (latest === 0) {
+    throw new Error(`No SQL migration files found in ${migrationsDir}`);
+  }
+  return latest;
+}
 
-CREATE INDEX IF NOT EXISTS idx_runs_started_at ON runs(started_at DESC);
-CREATE INDEX IF NOT EXISTS idx_page_checks_run_id ON page_checks(run_id);
-CREATE INDEX IF NOT EXISTS idx_page_checks_slug_finished ON page_checks(slug, finished_at DESC);
-CREATE INDEX IF NOT EXISTS idx_llm_calls_run_id ON llm_calls(run_id);
-`;
+function verifySchemaVersion(database: DatabaseSync, databasePath: string, expectedVersion: number): void {
+  const versionRow = database.prepare("PRAGMA user_version").get() as { user_version: number };
+  const currentVersion = versionRow.user_version;
+
+  if (currentVersion !== expectedVersion) {
+    throw new Error(
+      `Run-history database schema version mismatch at ${databasePath}: found ${currentVersion}, expected ${expectedVersion}. Run bin/migrate-db.`,
+    );
+  }
+}
 
 export function extractPageLogExcerpt(
   logFilePath: string | undefined,
@@ -146,14 +143,20 @@ export function extractPageLogExcerpt(
 export class RunHistoryStore {
   private readonly database: DatabaseSync;
 
-  constructor(databasePath: string = DEFAULT_RUN_HISTORY_PATH) {
-    mkdirSync(dirname(databasePath), { recursive: true });
+  constructor(
+    databasePath: string = DEFAULT_RUN_HISTORY_PATH,
+    migrationsDir: string = MIGRATIONS_DIRECTORY,
+  ) {
+    if (!existsSync(databasePath)) {
+      throw new Error(`Run-history database does not exist at ${databasePath}. Run bin/migrate-db first.`);
+    }
 
+    const expectedVersion = latestSchemaVersion(migrationsDir);
     this.database = new DatabaseSync(databasePath);
     this.database.exec(`PRAGMA journal_mode = WAL;`);
     this.database.exec(`PRAGMA foreign_keys = ON;`);
     this.database.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`);
-    this.database.exec(SCHEMA_SQL);
+    verifySchemaVersion(this.database, databasePath, expectedVersion);
   }
 
   ensureRun(runId: string, startedAt: string = new Date().toISOString()): void {

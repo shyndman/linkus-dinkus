@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+set -eu
+exec "$(dirname "$0")/../service/.venv/bin/python" "$(dirname "$0")/../service/migrate_db.py" "$@"

@@ -1,4 +1,15 @@
-"""Unified metrics object backing Prometheus /metrics, the web dashboard, and structured logs."""
+"""Unified metrics object backing Prometheus `/metrics`, the web dashboard, and structured logs.
+
+`LinkusMetrics` owns a dedicated `prometheus_client.CollectorRegistry` so every
+operational and LLM metric has one source of truth:
+- Current-state gauges (active Page incidents, per-page consecutive failures,
+  last Run status/timestamp) are hydrated from SQLite on startup and updated
+  when each Run completes, removing stale `(slug, organization)` label sets.
+- Counters and histograms (Runs, Page checks, durations, LLM calls/tokens/latency)
+  are incremented on Run completion using standard Prometheus reset semantics.
+- `snapshot()` feeds the dashboard overview cards; `record_run_finished()` returns
+  `RunCompletionLogFields` for structured supervisor logs.
+"""
 
 import datetime as dt
 from dataclasses import dataclass
@@ -20,6 +31,8 @@ LLM_DURATION_BUCKETS = (0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0)
 
 @dataclass(frozen=True)
 class MetricsSnapshot:
+    """Point-in-time supervisor and LLM summary rendered on the dashboard overview."""
+
     run_in_progress: bool
     active_run_id: str | None
     active_run_started_at: str | None
@@ -36,6 +49,8 @@ class MetricsSnapshot:
 
 @dataclass(frozen=True)
 class RunCompletionLogFields:
+    """Structured fields emitted to structlog when a page-watch Run finishes."""
+
     run_id: str
     status: RunStatus
     exit_status: int | None

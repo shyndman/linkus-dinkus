@@ -3,6 +3,11 @@
 version: '3'
 
 tasks:
+  migrate:
+    desc: Apply pending SQLite run-history migrations
+    cmds:
+      - bin/migrate-db
+    silent: true
   run:
     desc: Run all page checks once
     cmds:
