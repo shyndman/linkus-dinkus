@@ -26,7 +26,7 @@ export type ConfigurationSource = Readonly<{
   readAndRecordCheck: () => Promise<PageWatchConfiguration>;
 }>;
 
-export type ScriptAgentTask = Readonly<{
+export type JobListingsExtractorTask = Readonly<{
   url: WatchedUrl;
   snapshotDirectory: SnapshotDirectory;
   currentSnapshot: HtmlSnapshotPath;
@@ -82,8 +82,8 @@ export type OrganizationStore = Readonly<{
   read: (snapshotDirectory: SnapshotDirectory) => Promise<OrganizationName | null>;
 }>;
 
-export type ExtractorAgent = Readonly<{
-  run: (task: ScriptAgentTask) => Promise<void>;
+export type JobListingsExtractor = Readonly<{
+  run: (task: JobListingsExtractorTask) => Promise<void>;
 }>;
 
 export type ChangeJudge = Readonly<{
@@ -101,12 +101,12 @@ export type RetryClock = Readonly<{
 export type PageWatchDependencies = Readonly<{
   pageState: PageStateStore;
   snapshots: SnapshotStore;
-  extractorAudits: Readonly<{
+  jobListingsExtractorAudits: Readonly<{
     isDue: (snapshotDirectory: SnapshotDirectory) => Promise<boolean>;
     recordSuccess: (snapshotDirectory: SnapshotDirectory) => Promise<void>;
   }>;
   organizations: OrganizationStore;
-  extractorAgent: ExtractorAgent;
+  jobListingsExtractor: JobListingsExtractor;
   changeJudge: ChangeJudge;
   zeroJobInspector: Readonly<{
     run: (task: ZeroJobInspectionTask) => Promise<JudgmentResult>;

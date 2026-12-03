@@ -22,7 +22,7 @@ const CHANGE_JUDGE_QUESTIONS = {
     instructions:
       "Does `canonical_markdown_diff` look like a broken capture or extraction problem rather than a normal page update?",
     criteria: {
-      true: "The diff shows signs of a bot block, error page, garbled or truncated output, or a broken extractor that prevents a valid judgment.",
+      true: "The diff shows signs of a bot block, error page, garbled or truncated output, or a broken job listings extractor that prevents a valid judgment.",
       false: "The diff looks like clean, valid canonical Markdown from a normal page capture.",
     },
   },
