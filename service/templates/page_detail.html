@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section>
+  <h2>{{ page.organization_name or page.slug }}</h2>
+  <p class="muted mono">{{ page.url }}</p>
+  <div class="cards">
+    <div class="card">
+      <div class="card-label">Current Status</div>
+      <div class="card-value">
+        {% if page.incident_active %}
+          <span class="badge badge-err">Page incident</span>
+        {% elif page.latest_outcome == "failed" %}
+          <span class="badge badge-warn">failed</span>
+        {% elif page.latest_outcome == "changed" %}
+          <span class="badge badge-info">changed</span>
+        {% else %}
+          <span class="badge badge-ok">{{ page.latest_outcome }}</span>
+        {% endif %}
+      </div>
+      <div class="card-sub">{{ page.consecutive_failures }} consecutive failures</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Last Success</div>
+      <div class="card-value mono">{{ page.last_success_at or "—" }}</div>
+      <div class="card-sub">Last checked: {{ page.last_checked_at }}</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Last Duration</div>
+      <div class="card-value">{{ page.last_duration_ms | duration_ms }}</div>
+      <div class="card-sub">Slug: {{ page.slug }}</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Recent Page Checks</h2>
+  {% if checks %}
+  <table>
+    <thead>
+      <tr>
+        <th>Finished</th>
+        <th>Run</th>
+        <th>Outcome</th>
+        <th>Attempts</th>
+        <th>Duration</th>
+        <th>Failure Details</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for check in checks %}
+      <tr>
+        <td class="mono">{{ check.finished_at }}</td>
+        <td class="mono"><a href="/runs/{{ check.run_id }}">{{ check.run_id[:8] }}</a></td>
+        <td>
+          {% if check.outcome == "failed" %}
+            <span class="badge badge-err">failed</span>
+          {% elif check.outcome == "changed" %}
+            <span class="badge badge-info">changed</span>
+          {% else %}
+            <span class="badge badge-ok">{{ check.outcome }}</span>
+          {% endif %}
+        </td>
+        <td>{{ check.attempts }}</td>
+        <td>{{ check.duration_ms | duration_ms }}</td>
+        <td>
+          {% if check.error_message %}
+            <div class="mono">{{ check.error_message }}</div>
+          {% else %}
+            <span class="muted">—</span>
+          {% endif %}
+          {% if check.error_stack %}
+            <details>
+              <summary>Stack trace</summary>
+              <pre>{{ check.error_stack }}</pre>
+            </details>
+          {% endif %}
+          {% if check.log_excerpt %}
+            <details>
+              <summary>Page log excerpt</summary>
+              <pre>{{ check.log_excerpt }}</pre>
+            </details>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="empty">No Page checks recorded yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

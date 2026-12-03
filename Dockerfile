@@ -98,7 +98,8 @@ COPY .omp/mcp.container.json .omp/mcp.json
 COPY .omp/extensions/ .omp/extensions/
 COPY bin/ bin/
 COPY src/ src/
-COPY service/linkus_service.py service/
+COPY service/*.py service/
+COPY service/templates/ service/templates/
 
 RUN ln --symbolic /var/lib/linkus-dinkus snapshots
 
@@ -106,6 +107,10 @@ ENV HOME=/var/lib/linkus-dinkus
 ENV GOOGLE_SERVICE_ACCOUNT_FILE=/etc/linkus-dinkus/secrets/google-service-account.json
 ENV LOG_FORMAT=json
 ENV NODE_PATH=/opt/linkus-dinkus/node_modules
+ENV WEB_HOST=0.0.0.0
+ENV WEB_PORT=8080
+
+EXPOSE 8080
 
 USER linkus-dinkus
 CMD ["/opt/linkus-dinkus/service/.venv/bin/python", "/opt/linkus-dinkus/service/linkus_service.py"]

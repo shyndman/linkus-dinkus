@@ -1,7 +1,16 @@
-import { basename } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { errorDetail, logger, type LogFields } from "../logger.ts";
+import { getUrlSnapshotDirectory } from "../runtime.ts";
 import type { ChangedComparison, SnapshotComparison } from "../snapshots/compare.ts";
+import {
+  extractPageLogExcerpt,
+  getSharedRunHistoryStore,
+  RUN_ID_ENVIRONMENT_VARIABLE,
+  type PageCheckHistoryEntry,
+  type PageCheckOutcome,
+} from "./run-history.ts";
 import {
   CanonicalSnapshotPathSchema,
   NotificationTriggerSchema,
@@ -18,6 +27,7 @@ import { deliverJobUpdates, readJobUpdate, type JobUpdate } from "./job-updates.
 import type { UrlStateResult } from "./url-state.ts";
 import {
   runConcurrentPageChecks,
+  urlLogTag,
   type UrlCheckInput,
   type UrlCheckResult,
 } from "./concurrent-page-checks.ts";
@@ -330,11 +340,64 @@ export async function watchUrl(
   );
 }
 
+const FAILURE_INCIDENT_THRESHOLD = 6;
+
+function toPageCheckOutcome(state: UrlWatchResult["state"]): PageCheckOutcome {
+  if (state === "changed") return "changed";
+  if (state === "unchanged") return "unchanged";
+  return "initial";
+}
+
+function recordPageCheckHistoryBestEffort(entry: Omit<PageCheckHistoryEntry, "runId">): void {
+  const runId = process.env[RUN_ID_ENVIRONMENT_VARIABLE]?.trim();
+  if (!runId) {
+    return;
+  }
+
+  try {
+    getSharedRunHistoryStore().recordPageCheck({ ...entry, runId });
+  } catch (error: unknown) {
+    logger.warn("could not record page check in run history.", {
+      url: entry.url,
+      error: errorDetail(error),
+    });
+  }
+}
+
+function updateRunSummaryBestEffort(
+  pageCount: number,
+  succeededCount: number,
+  failedCount: number,
+  changedCount: number,
+): void {
+  const runId = process.env[RUN_ID_ENVIRONMENT_VARIABLE]?.trim();
+  if (!runId) {
+    return;
+  }
+
+  try {
+    getSharedRunHistoryStore().updateRunSummary({
+      runId,
+      pageCount,
+      succeededCount,
+      failedCount,
+      changedCount,
+    });
+  } catch (error: unknown) {
+    logger.warn("could not update run summary in run history.", {
+      error: errorDetail(error),
+    });
+  }
+}
+
 async function runUrlCheck(
   input: UrlCheckInput,
   dependencies: PageWatchDependencies,
 ): Promise<UrlCheckResult> {
   const startedAt = performance.now();
+  const startedAtIso = new Date().toISOString();
+  const snapshotDirectory = await getUrlSnapshotDirectory(input.url);
+  const slug = basename(snapshotDirectory);
   const progress: PageCheckProgress = { attempts: 0 };
   logger.info("starting a page check.", {
     url: input.url,
@@ -346,7 +409,8 @@ async function runUrlCheck(
     result = await watchTypedUrl(input.url, input.notificationTrigger, dependencies, progress);
   } catch (error: unknown) {
     const detail = errorDetail(error);
-    return recordFailedPageCheck(input, dependencies, detail, progress.attempts, startedAt);
+    const stack = error instanceof Error ? (error.stack ?? null) : null;
+    return recordFailedPageCheck(input, dependencies, detail, stack, snapshotDirectory, slug, progress.attempts, startedAt, startedAtIso);
   }
   try {
     await dependencies.pageState.recordResult(input.url, "success", null);
@@ -358,6 +422,23 @@ async function runUrlCheck(
     });
     return { state: "failure", error: detail, recordError: null };
   }
+  const durationMs = Math.round(performance.now() - startedAt);
+  recordPageCheckHistoryBestEffort({
+    url: input.url,
+    slug,
+    organizationName: result.organizationName,
+    startedAt: startedAtIso,
+    finishedAt: new Date().toISOString(),
+    durationMs,
+    attempts: progress.attempts,
+    outcome: toPageCheckOutcome(result.state),
+    judgmentState: result.judgment?.state ?? null,
+    consecutiveFailures: 0,
+    incidentActive: false,
+    errorMessage: null,
+    errorStack: null,
+    logExcerpt: null,
+  });
   logger.info(PAGE_SUMMARY_MESSAGE, {
     pageNumber: input.pageNumber,
     result: result.state,
@@ -365,29 +446,80 @@ async function runUrlCheck(
     judgment: result.judgment?.state ?? "not-needed",
     extractorAgentRan: result.scriptAgentRan,
     attempts: progress.attempts,
-    durationMs: Math.round(performance.now() - startedAt),
+    durationMs,
   });
   return { state: "success", result };
+}
+
+function readConsecutiveFailures(snapshotDirectory: string): number {
+  try {
+    const raw = JSON.parse(readFileSync(join(snapshotDirectory, "failure-state.json"), "utf8")) as {
+      consecutiveFailures?: number;
+    };
+    return typeof raw.consecutiveFailures === "number" ? raw.consecutiveFailures : 1;
+  } catch {
+    return 1;
+  }
 }
 
 async function recordFailedPageCheck(
   input: UrlCheckInput,
   dependencies: PageWatchDependencies,
   detail: string,
+  stack: string | null,
+  snapshotDirectory: string,
+  slug: string,
   attempts: number,
   startedAt: number,
+  startedAtIso: string,
 ): Promise<UrlCheckResult> {
+  const durationMs = Math.round(performance.now() - startedAt);
+  const logExcerpt = extractPageLogExcerpt(process.env.PAGE_WATCH_LOG_FILE, urlLogTag(input.url));
   try {
     await dependencies.pageState.recordResult(input.url, "failure", detail);
+    const consecutiveFailures = readConsecutiveFailures(snapshotDirectory);
+    recordPageCheckHistoryBestEffort({
+      url: input.url,
+      slug,
+      organizationName: null,
+      startedAt: startedAtIso,
+      finishedAt: new Date().toISOString(),
+      durationMs,
+      attempts,
+      outcome: "failed",
+      judgmentState: null,
+      consecutiveFailures,
+      incidentActive: consecutiveFailures >= FAILURE_INCIDENT_THRESHOLD,
+      errorMessage: detail,
+      errorStack: stack,
+      logExcerpt,
+    });
     logger.warn(PAGE_SUMMARY_MESSAGE, {
-      attempts, durationMs: Math.round(performance.now() - startedAt),
+      attempts, durationMs,
       pageNumber: input.pageNumber, outcome: "unresolved", error: detail,
     });
     return { state: "unresolved", error: detail };
   } catch (error: unknown) {
     const recordDetail = errorDetail(error);
+    const consecutiveFailures = readConsecutiveFailures(snapshotDirectory);
+    recordPageCheckHistoryBestEffort({
+      url: input.url,
+      slug,
+      organizationName: null,
+      startedAt: startedAtIso,
+      finishedAt: new Date().toISOString(),
+      durationMs,
+      attempts,
+      outcome: "failed",
+      judgmentState: null,
+      consecutiveFailures,
+      incidentActive: consecutiveFailures >= FAILURE_INCIDENT_THRESHOLD,
+      errorMessage: `${detail} (recordResult: ${recordDetail})`,
+      errorStack: stack,
+      logExcerpt,
+    });
     logger.error(PAGE_SUMMARY_MESSAGE, {
-      attempts, durationMs: Math.round(performance.now() - startedAt),
+      attempts, durationMs,
       pageNumber: input.pageNumber, outcome: "failure",
       error: detail, recordError: recordDetail,
     });
@@ -434,6 +566,13 @@ export async function watchUrls(
     logger.error("snapshot garbage collection failed.", { error: detail });
     failures.push(`snapshot garbage collection: ${detail}`);
   }
+  const changedPageCount = results.reduce((count, result) => count + Number(result.state === "changed"), 0);
+  updateRunSummaryBestEffort(
+    input.urls.length,
+    results.length,
+    pageChecksCompleted ? unresolvedPageCount + failedPageCount : failures.length,
+    changedPageCount,
+  );
   const summary: LogFields = {
     pageCount: input.urls.length,
     acceptedPageCount: results.length,

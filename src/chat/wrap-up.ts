@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { generateText } from "ai";
 import { createLanguageModel } from "../integrations/ai.ts";
+import { recordLlmCallBestEffort } from "../page-watch/run-history.ts";
 import type { PageUpdateNotice } from "../integrations/telegram-format.ts";
 import { errorDetail, logger } from "../logger.ts";
 import type { JobIdentity } from "../page-watch/jobs.ts";
@@ -97,12 +98,23 @@ export function buildWrapUpQuipPrompt(summary: PollUpdateSummary, summaryLine: s
 }
 
 async function defaultGenerateQuip(prompt: string): Promise<string> {
+  const startedAt = performance.now();
   const system = await readFile(QUIP_SYSTEM_PROMPT_URL, "utf8");
   const result = await generateText({
     model: createLanguageModel(),
     system,
     prompt,
   });
+
+  recordLlmCallBestEffort({
+    pageSlug: null,
+    purpose: "wrap-up",
+    model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
+    inputTokens: result.usage.inputTokens ?? 0,
+    outputTokens: result.usage.outputTokens ?? 0,
+    durationMs: Math.round(performance.now() - startedAt),
+  });
+
   return result.text.trim();
 }
 
