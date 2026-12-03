@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { BookmarkStore, JobObservation } from "../bookmarks/store.ts";
 import { formatFactualSummary } from "../chat/wrap-up.ts";
-import { runExtractorAgent, runZeroJobInspection } from "../integrations/agents.ts";
+import { runJobListingsExtractor, runZeroJobInspection } from "../integrations/agents.ts";
 import { runChangeJudge } from "../integrations/change-judge.ts";
 import type { PageIncidentAlert, PageRecoveryAlert } from "../integrations/telegram-format.ts";
 import { logger } from "../logger.ts";
@@ -22,7 +22,10 @@ import {
   readSnapshotJobs,
   recordSnapshotInspection,
 } from "../snapshots/extract.ts";
-import { extractorAuditDue, recordExtractorAudit } from "../snapshots/extractor-audit.ts";
+import {
+  jobListingsExtractorAuditDue,
+  recordJobListingsExtractorAudit,
+} from "../snapshots/job-listings-extractor-audit.ts";
 import {
   CanonicalSnapshotPathSchema,
   HtmlSnapshotPathSchema,
@@ -199,9 +202,12 @@ export function createDryRunPageWatchDependencies(snapshotRoot: string): PageWat
       },
     },
     snapshots: createDryRunSnapshotStore(snapshotRoot),
-    extractorAudits: { isDue: extractorAuditDue, recordSuccess: recordExtractorAudit },
+    jobListingsExtractorAudits: {
+      isDue: jobListingsExtractorAuditDue,
+      recordSuccess: recordJobListingsExtractorAudit,
+    },
     organizations: createOrganizationReader(),
-    extractorAgent: { run: runExtractorAgent },
+    jobListingsExtractor: { run: runJobListingsExtractor },
     changeJudge: { run: runChangeJudge },
     zeroJobInspector: { run: runZeroJobInspection },
     jobFeed: createDryRunJobFeedNotifier(),

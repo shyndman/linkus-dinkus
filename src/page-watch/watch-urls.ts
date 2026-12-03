@@ -26,7 +26,7 @@ export type UrlWatchResult = Readonly<{
   url: WatchedUrl;
   organizationName: OrganizationName;
   state: "set-up" | "baseline" | "unchanged" | "changed";
-  scriptAgentRan: boolean;
+  jobListingsExtractorRan: boolean;
   judgment: JudgmentResult | null;
   jobUpdate: JobUpdate;
 }>;
@@ -52,7 +52,7 @@ async function setUpUrl(
     initialState: initialState.state,
     snapshotDirectory: initialState.snapshotDirectory,
   });
-  await dependencies.extractorAgent.run({
+  await dependencies.jobListingsExtractor.run({
     reason: "setup",
     url,
     notificationTrigger,
@@ -61,15 +61,15 @@ async function setUpUrl(
     organizationNamePath: organizationNamePath(initialState.snapshotDirectory),
   });
   const configured = await dependencies.pageState.classify(url);
-  logger.debug("extractor setup finished.", { state: configured.state });
-  if (configured.state !== "configured") throw new Error(`The extractor agent did not configure ${url}`);
+  logger.debug("job listings extractor setup finished.", { state: configured.state });
+  if (configured.state !== "configured") throw new Error(`The job listings extractor did not configure ${url}`);
   const organizationName = await dependencies.organizations.read(configured.snapshotDirectory);
   if (organizationName === null) {
-    logger.error("extractor setup did not save the organization name.");
-    throw new Error(`The extractor agent did not save an organization name for ${url}`);
+    logger.error("job listings extractor setup did not save the organization name.");
+    throw new Error(`The job listings extractor did not save an organization name for ${url}`);
   }
   const canonicalSnapshot = await dependencies.snapshots.extract(currentSnapshot);
-  logger.debug("created canonical Markdown with the new extractor.", {
+  logger.debug("created canonical Markdown with the new job listings extractor.", {
     snapshot: basename(canonicalSnapshot),
   });
   const comparison = await dependencies.snapshots.compare(configured.snapshotDirectory);
@@ -84,31 +84,31 @@ async function setUpUrl(
     organizationName,
     comparison,
   }, dependencies);
-  await dependencies.extractorAudits.recordSuccess(configured.snapshotDirectory);
+  await dependencies.jobListingsExtractorAudits.recordSuccess(configured.snapshotDirectory);
   return {
     url,
     organizationName,
     state: "set-up",
-    scriptAgentRan: true,
+    jobListingsExtractorRan: true,
     judgment,
     jobUpdate: await readJobUpdate(url, organizationName, comparison, dependencies),
   };
 }
 
 
-async function auditExtractorIfDue(
+async function auditJobListingsExtractorIfDue(
   url: WatchedUrl,
   notificationTrigger: NotificationTrigger,
   urlState: UrlStateResult,
   currentSnapshot: HtmlSnapshotPath,
   dependencies: PageWatchDependencies,
 ): Promise<boolean> {
-  const auditDue = await dependencies.extractorAudits.isDue(urlState.snapshotDirectory);
+  const auditDue = await dependencies.jobListingsExtractorAudits.isDue(urlState.snapshotDirectory);
   if (!auditDue) return false;
-  logger.info("the scheduled extractor audit is due.", {
-    auditIntervalDays: APPLICATION_CONFIG.pageChecks.extractorAuditIntervalDays,
+  logger.info("the scheduled job listings extractor audit is due.", {
+    auditIntervalDays: APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditIntervalDays,
   });
-  await dependencies.extractorAgent.run({
+  await dependencies.jobListingsExtractor.run({
     reason: "scheduled-audit",
     url,
     notificationTrigger,
@@ -118,7 +118,7 @@ async function auditExtractorIfDue(
   return true;
 }
 
-type OrganizationNameResult = Readonly<{ name: OrganizationName; agentRan: boolean }>;
+type OrganizationNameResult = Readonly<{ name: OrganizationName; extractorRan: boolean }>;
 
 async function getOrganizationName(
   url: WatchedUrl,
@@ -127,9 +127,9 @@ async function getOrganizationName(
   dependencies: PageWatchDependencies,
 ): Promise<OrganizationNameResult> {
   const savedName = await dependencies.organizations.read(urlState.snapshotDirectory);
-  if (savedName !== null) return { name: savedName, agentRan: false };
+  if (savedName !== null) return { name: savedName, extractorRan: false };
 
-  await dependencies.extractorAgent.run({
+  await dependencies.jobListingsExtractor.run({
     reason: "organization-name",
     url,
     snapshotDirectory: urlState.snapshotDirectory,
@@ -138,10 +138,10 @@ async function getOrganizationName(
   });
   const capturedName = await dependencies.organizations.read(urlState.snapshotDirectory);
   if (capturedName === null) {
-    logger.error("the organization-name agent did not save a name.");
-    throw new Error(`The organization-name agent did not save a name for ${url}`);
+    logger.error("the job listings extractor did not save an organization name.");
+    throw new Error(`The job listings extractor did not save an organization name for ${url}`);
   }
-  return { name: capturedName, agentRan: true };
+  return { name: capturedName, extractorRan: true };
 }
 type JobCountInspectionPage = Readonly<{
   url: WatchedUrl;
@@ -214,7 +214,7 @@ async function watchConfiguredUrl(
 ): Promise<UrlWatchResult> {
   logger.debug("checking a configured page.", { snapshotDirectory: urlState.snapshotDirectory });
   const organization = await getOrganizationName(url, urlState, currentSnapshot, dependencies);
-  const extractorAuditRan = await auditExtractorIfDue(
+  const jobListingsExtractorAuditRan = await auditJobListingsExtractorIfDue(
     url,
     notificationTrigger,
     urlState,
@@ -241,14 +241,14 @@ async function watchConfiguredUrl(
       comparison,
     }, dependencies)
     : null;
-  if (extractorAuditRan) {
-    await dependencies.extractorAudits.recordSuccess(urlState.snapshotDirectory);
+  if (jobListingsExtractorAuditRan) {
+    await dependencies.jobListingsExtractorAudits.recordSuccess(urlState.snapshotDirectory);
   }
   return {
     url,
     organizationName: organization.name,
     state: comparison.state,
-    scriptAgentRan: organization.agentRan || extractorAuditRan,
+    jobListingsExtractorRan: organization.extractorRan || jobListingsExtractorAuditRan,
     judgment,
     jobUpdate: await readJobUpdate(url, organization.name, comparison, dependencies),
   };
@@ -298,7 +298,7 @@ async function watchTypedUrl(
       logger.debug(
         state.state === "configured"
           ? "captured an HTML snapshot."
-          : "captured an HTML snapshot for extractor setup.",
+          : "captured an HTML snapshot for job listings extractor setup.",
         { snapshot: basename(currentSnapshot) },
       );
       return await (
@@ -364,7 +364,7 @@ async function runUrlCheck(
     result: result.state,
     organization: result.organizationName,
     judgment: result.judgment?.state ?? "not-needed",
-    extractorAgentRan: result.scriptAgentRan,
+    jobListingsExtractorRan: result.jobListingsExtractorRan,
     attempts: progress.attempts,
     durationMs: Math.round(performance.now() - startedAt),
   });
