@@ -7,22 +7,22 @@
     "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "3.0.80",
-    "@modelcontextprotocol/client": "2.0.0",
-    "@sindresorhus/slugify": "3.0.1",
-    "ai": "7.0.155",
-    "cheerio": "1.2.0",
-    "defuddle": "0.19.3",
-    "dotenv": "17.4.2",
-    "gramio": "0.14.0",
-    "linkify-it": "6.1.0",
-    "tsx": "4.23.12",
-    "winston": "3.19.0",
-    "zod": "^4.5.4"
+    "@ai-sdk/openai-compatible": "^3.0.98",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@sindresorhus/slugify": "^4.0.1",
+    "ai": "^7.0.187",
+    "cheerio": "^1.2.0",
+    "defuddle": "^0.19.13",
+    "dotenv": "^18.0.10",
+    "gramio": "^0.15.3",
+    "linkify-it": "^6.1.0",
+    "tsx": "^4.23.15",
+    "winston": "^3.19.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/json-schema": "7.0.15",
-    "@types/node": "24.13.3",
-    "typescript": "5.9.3"
+    "@types/json-schema": "^7.0.15",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }
