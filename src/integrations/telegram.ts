@@ -1,4 +1,5 @@
 import type { BookmarkStore } from "../bookmarks/store.ts";
+import { createJobDescriptionStore, type JobDescriptionStore } from "../job-descriptions/store.ts";
 import type { JobIdentity } from "../page-watch/jobs.ts";
 import { errorDetail, logger } from "../logger.ts";
 import {
@@ -153,6 +154,7 @@ export function createAdminTelegramNotifier(
 
 export function createJobFeedTelegramNotifier(
   store: Pick<BookmarkStore, "register">,
+  jobDescriptions: Pick<JobDescriptionStore, "exists"> = createJobDescriptionStore(),
   BotClass: TelegramBotConstructor = Bot,
 ): JobFeedTelegramNotifier {
   const bot = new BotClass(requireTelegramEnvironment("TELEGRAM_BOT_TOKEN"));
@@ -162,10 +164,10 @@ export function createJobFeedTelegramNotifier(
   return {
     sendJob: async (job, options = {}): Promise<void> => {
       const token = await store.register(job);
-      const hasDirectLink = job.link !== job.pageUrl;
+      const hasJobDescription = await jobDescriptions.exists(token);
       const replyMarkup = buildJobCardMarkup(token, {
         bookmark: "unsaved",
-        summarize: hasDirectLink ? "idle" : "none",
+        summarize: hasJobDescription ? "idle" : "none",
       });
 
       await sendTelegramMessage(bot, chatId, "job-feed", formatJobCardMessage(job), {
@@ -175,7 +177,7 @@ export function createJobFeedTelegramNotifier(
       logger.info("sent the new job card to the job feed.", {
         organization: job.organizationName,
         title: job.title,
-        directLink: hasDirectLink,
+        hasJobDescription,
       });
     },
     sendBookmarkRemoval: async (job, options = {}): Promise<void> => {
