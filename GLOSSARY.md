@@ -1,6 +1,6 @@
 # Linkus Dinkus
 
-Monitors employer careers pages for job changes, notifies the user over Telegram, and tracks bookmarked postings in a spreadsheet.
+Monitors employer careers pages for job changes, notifies the user over Telegram, and tracks bookmarked job listings in a spreadsheet.
 
 ## Language
 
@@ -9,13 +9,36 @@ The Telegram chat for operational health alerts, failure reports, and recovery n
 _Avoid_: Ops chat, alert chat
 
 **Bookmark**:
-A job posting the user has chosen to save for ongoing tracking until it disappears from the employer's page.
+A job listing the user has chosen to save for ongoing tracking until it disappears from the employer's page.
 _Avoid_: Saved job
 
 **Change judge**:
 The step that evaluates whether a change between two canonical snapshots of a watched page satisfies the notification trigger or indicates an extraction failure.
 _Avoid_: Diff agent, LLM judge
 
+**Cheerio**:
+An offline Node.js HTML parsing library (jQuery-style CSS selectors) used by job listings extractors to read saved HTML snapshots without launching a browser.
+
+**Job description**:
+The full role document for a job listing (responsibilities, qualifications, compensation, application details).
+_Avoid_: JD, posting content, saved posting
+
+**Job description extractor**:
+The browser-equipped agent that navigates to a newly discovered job listing and extracts its job description.
+_Avoid_: Extraction agent, detail agent
+
 **Job feed**:
-The Telegram chat for new job postings, bookmark removals, and poll wrap-ups.
+The Telegram chat for new job listings, bookmark removals, and poll wrap-ups.
 _Avoid_: Page-change chat, notification chat
+
+**Job listing**:
+A role advertised on a watched employer's careers page, identified by its organization, title, and link.
+_Avoid_: Job posting, posting
+
+**Job listings extractor**:
+The per-site extractor (and the agent that authors and audits it) that parses a watched careers page into its current job listings.
+_Avoid_: Extractor agent, scraper
+
+**Poll**:
+A scheduled or manual run that checks all watched careers pages for changes, notifies the job feed, and tracks bookmark status.
+_Avoid_: Scrape, crawl, check cycle
