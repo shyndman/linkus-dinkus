@@ -119,6 +119,10 @@ test("lazily clears retired bookmark buttons and rejects unauthorized chats", as
       { text: SUMMARIZE_BUTTON_LABEL, callback_data: `summarize:${TOKEN}` },
     ]],
   });
+
+  await handler(makeContext(100, `summarize:${TOKEN}`, edits[0]!, answers, edits));
+  assert.deepEqual(answers[2], { text: "This job listing is not available to summarize.", show_alert: true });
+  assert.deepEqual(edits[1], { inline_keyboard: [] });
 });
 
 test("runs summarize lifecycle, preserves concurrent bookmark toggles, and handles errors with retry", async (): Promise<void> => {
