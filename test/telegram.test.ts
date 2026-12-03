@@ -178,7 +178,7 @@ test("routes job cards only to the job feed with UTF-16 exact entities and direc
   );
 });
 
-test("formats page updates, bookmark removals, wrap-ups, and Style B summaries cleanly", async (): Promise<void> => {
+test("formats bookmark removals, wrap-ups, and Style B summaries cleanly", async (): Promise<void> => {
   await withTelegramEnv(
     {
       TELEGRAM_BOT_TOKEN: "test-token",
@@ -189,26 +189,19 @@ test("formats page updates, bookmark removals, wrap-ups, and Style B summaries c
       const { BotClass, messages } = createCapturingBot();
       const feed = createJobFeedTelegramNotifier({ register: async () => "b".repeat(40) }, BotClass);
 
-      await feed.sendPageUpdate({
-        organizationName: "Veritree",
-        pageUrl: "https://apply.workable.com/veritree/",
-        text: "No jobs remain. The previous accepted count was 3.",
-      });
       await feed.sendBookmarkRemoval({
         organizationName: "Veritree",
         title: "Biologist",
         link: "https://apply.workable.com/veritree/j/123/",
         pageUrl: "https://apply.workable.com/veritree/",
       }, { silent: true });
-      await feed.sendWrapUp("1 page update, 1 bookmark removed.", null, { silent: true });
+      await feed.sendWrapUp("1 bookmark removed.", null, { silent: true });
       await feed.sendWrapUp("1 new posting.", "Keep the porch light off.", { silent: true });
 
-      assert.ok(messages[0]?.text.includes("Page update"));
-      assert.ok(messages[0]?.text.includes("Careers page"));
-      assert.ok(messages[1]?.text.includes("Bookmark removed"));
-      assert.ok(!messages[1]?.text.includes("six consecutive"));
-      assert.equal(messages[2]?.text, "1 page update, 1 bookmark removed.\n\n— Linkus Dinkus");
-      assert.equal(messages[3]?.text, "1 new posting.\n\nKeep the porch light off.\n\n— Linkus Dinkus");
+      assert.ok(messages[0]?.text.includes("Bookmark removed"));
+      assert.ok(!messages[0]?.text.includes("six consecutive"));
+      assert.equal(messages[1]?.text, "1 bookmark removed.\n\n— Linkus Dinkus");
+      assert.equal(messages[2]?.text, "1 new posting.\n\nKeep the porch light off.\n\n— Linkus Dinkus");
     },
   );
 

@@ -15,13 +15,11 @@ import {
   formatJobCardMessage,
   formatPageIncidentMessage,
   formatPageRecoveryMessage,
-  formatPageUpdateMessage,
   formatProcessFailureMessage,
   formatWrapUpMessage,
   type InvalidUrlsAlert,
   type PageIncidentAlert,
   type PageRecoveryAlert,
-  type PageUpdateNotice,
   type ProcessFailureAlert,
   type TelegramMessage,
 } from "./telegram-format.ts";
@@ -58,7 +56,6 @@ export type AdminTelegramNotifier = Readonly<{
 
 export type JobFeedTelegramNotifier = Readonly<{
   sendJob: (job: JobIdentity, options?: DeliveryOptions) => Promise<void>;
-  sendPageUpdate: (update: PageUpdateNotice, options?: DeliveryOptions) => Promise<void>;
   sendBookmarkRemoval: (job: JobIdentity, options?: DeliveryOptions) => Promise<void>;
   sendWrapUp: (summaryLine: string, quip: string | null, options?: DeliveryOptions) => Promise<void>;
 }>;
@@ -180,9 +177,6 @@ export function createJobFeedTelegramNotifier(
         title: job.title,
         directLink: hasDirectLink,
       });
-    },
-    sendPageUpdate: async (update, options = {}): Promise<void> => {
-      await sendTelegramMessage(bot, chatId, "job-feed", formatPageUpdateMessage(update), options);
     },
     sendBookmarkRemoval: async (job, options = {}): Promise<void> => {
       await sendTelegramMessage(bot, chatId, "job-feed", formatBookmarkRemovalMessage(job), options);

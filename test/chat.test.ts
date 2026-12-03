@@ -16,7 +16,6 @@ const SAMPLE_SUMMARY: PollUpdateSummary = {
     { organizationName: "Veritree", title: "Restoration Lead" },
     { organizationName: "BC Invasives", title: "Field Coordinator" },
   ],
-  pageUpdates: [],
   removedBookmarks: [{ organizationName: "Veritree", title: "Old Role" }],
 };
 

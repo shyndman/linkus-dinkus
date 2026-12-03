@@ -10,7 +10,7 @@ import {
   readJudgmentResult,
   type JudgmentResult,
 } from "../page-watch/judgment.ts";
-import type { JudgeAgentTask, ScriptAgentTask, ZeroJobInspectionTask } from "../page-watch/ports.ts";
+import type { ScriptAgentTask, ZeroJobInspectionTask } from "../page-watch/ports.ts";
 
 const STYLED_OMP_RUNNER_PATH = resolve(PROJECT_ROOT, "src", "integrations", "run-omp-with-styled-output.ts");
 
@@ -110,25 +110,6 @@ The poll cycle then deletes each HTML object without a timestamped link.
 \`bin/extract-snapshot <snapshot.html>\` runs the saved extractor and creates canonical Markdown.
 \`bin/compare-snapshots <snapshot-directory>\` compares the two newest canonical Markdown files.`;
 
-const CHANGE_JUDGE_INSTRUCTIONS = `You are the change judge. Do only this role.
-Run all commands from the project root.
-The task supplies one URL and snapshot directory.
-The task supplies the current HTML snapshot and notification trigger.
-The task supplies the saved organization name.
-The task supplies previous and current canonical Markdown paths and their difference.
-Do not edit the extractor or a snapshot.
-1. Evaluate only the supplied Markdown difference against the notification trigger.
-2. If the difference does not match, submit a \`not-matched\` judgment.
-3. If the difference matches, submit a \`matched\` judgment with a short description of the change.
-4. If a system problem prevents a valid judgment, submit a \`failure\` judgment with the problem.
-The application identifies added jobs from structured extractor output and sends each job separately.
-Do not recover job links or decide whether to remove bookmarks. Procedural code manages saved jobs.
-Call \`submit-judgment\` exactly once.
-The workflow sends one incident alert for a failed judgment and retains the previous accepted snapshot.
-For changes without added jobs, the workflow places matched text under the saved organization-name heading.
-Do not repeat the organization name in the matched text.
-Do not change the canonical Markdown.`;
-
 const ZERO_JOB_INSPECTION_INSTRUCTIONS = `You are the zero-job inspector. Do only this role.
 Run all commands from the project root.
 The task supplies the URL, snapshot directory, current HTML, previous canonical Markdown, previous job count, and organization name.
@@ -220,20 +201,6 @@ export async function runExtractorAgent(task: ScriptAgentTask): Promise<void> {
     buildExtractorAgentPrompt(task),
   );
   logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
-}
-
-export function buildChangeJudgePrompt(task: JudgeAgentTask): string {
-  return `${CHANGE_JUDGE_INSTRUCTIONS}
-Task: ${JSON.stringify(task)}`;
-}
-
-export async function runChangeJudge(task: JudgeAgentTask): Promise<JudgmentResult> {
-  logger.info("starting the change judge.", { snapshot: basename(task.currentSnapshot) });
-  return runJudgmentAgent(
-    "could not read the change judgment.",
-    "Could not read the change judgment",
-    buildChangeJudgePrompt(task),
-  );
 }
 
 export function buildZeroJobInspectionPrompt(task: ZeroJobInspectionTask): string {

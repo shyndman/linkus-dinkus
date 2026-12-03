@@ -2,7 +2,6 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { generateText } from "ai";
 import { createLanguageModel } from "../integrations/ai.ts";
-import type { PageUpdateNotice } from "../integrations/telegram-format.ts";
 import { errorDetail, logger } from "../logger.ts";
 import type { JobIdentity } from "../page-watch/jobs.ts";
 import { DEFAULT_SNAPSHOTS_ROOT } from "../runtime.ts";
@@ -12,7 +11,6 @@ const LAST_QUIP_DATE_FILENAME = "last-quip-date.txt";
 
 export type PollUpdateSummary = Readonly<{
   addedJobs: readonly Pick<JobIdentity, "organizationName" | "title">[];
-  pageUpdates: readonly Pick<PageUpdateNotice, "organizationName" | "text">[];
   removedBookmarks: readonly Pick<JobIdentity, "organizationName" | "title">[];
 }>;
 
@@ -54,10 +52,6 @@ export function formatFactualSummary(summary: PollUpdateSummary): string {
     parts.push(`${jobPart}${orgSuffix}`);
   }
 
-  if (summary.pageUpdates.length > 0) {
-    parts.push(pluralize(summary.pageUpdates.length, "page update", "page updates"));
-  }
-
   if (summary.removedBookmarks.length > 0) {
     parts.push(pluralize(summary.removedBookmarks.length, "bookmark removed", "bookmarks removed"));
   }
@@ -75,13 +69,6 @@ export function buildWrapUpQuipPrompt(summary: PollUpdateSummary, summaryLine: s
     lines.push("New postings:");
     for (const job of summary.addedJobs) {
       lines.push(`- ${job.organizationName}: ${job.title}`);
-    }
-  }
-
-  if (summary.pageUpdates.length > 0) {
-    lines.push("Page updates:");
-    for (const update of summary.pageUpdates) {
-      lines.push(`- ${update.organizationName}: ${update.text}`);
     }
   }
 

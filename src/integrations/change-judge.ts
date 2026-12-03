@@ -1,0 +1,98 @@
+import { experimental_decide, type Experimental_DecisionModel } from "ai";
+import { logger } from "../logger.ts";
+import type { JudgmentResult } from "../page-watch/judgment.ts";
+import type { JudgeAgentTask } from "../page-watch/ports.ts";
+import { createDecisionModel } from "./ai.ts";
+
+export const EXTRACTION_FAILURE_THRESHOLD = 0.7;
+export const TRIGGER_MATCH_THRESHOLD = 0.5;
+
+const CHANGE_JUDGE_QUESTIONS = {
+  matches_trigger: {
+    type: "boolean",
+    instructions:
+      "Does the change shown in `canonical_markdown_diff` satisfy the condition in `notification_trigger`? Note that in a unified diff, if the exact same job listing appears on both a `-` line and a `+` line, it was only reordered/moved and is NOT a newly added listing. However, a change to an existing job's location (such as changing city or remote/hybrid status) DOES count as a match.",
+    criteria: {
+      true: "The diff introduces at least one genuinely new job listing (a `+` line for a job that was not already present on a `-` line), OR changes the location of an existing job listing.",
+      false: "No genuinely new job listing was added and no job location changed — for example, only removals, a listing moved/reordered (same job on both `-` and `+`), pagination shifts when total open jobs decreased, formatting/URL tracking tweaks, non-location edits, or unrelated prose changes.",
+    },
+  },
+  looks_like_extraction_failure: {
+    type: "boolean",
+    instructions:
+      "Does `canonical_markdown_diff` look like a broken capture or extraction problem rather than a normal page update?",
+    criteria: {
+      true: "The diff shows signs of a bot block, error page, garbled or truncated output, or a broken extractor that prevents a valid judgment.",
+      false: "The diff looks like clean, valid canonical Markdown from a normal page capture.",
+    },
+  },
+} as const;
+
+export type ChangeJudgeState = Readonly<{
+  organization: string;
+  url: string;
+  notification_trigger: string;
+  canonical_markdown_diff: string;
+}>;
+
+export function buildChangeJudgeState(task: JudgeAgentTask): ChangeJudgeState {
+  return {
+    organization: task.organizationName,
+    url: task.url,
+    notification_trigger: task.notificationTrigger,
+    canonical_markdown_diff: task.comparison.diff,
+  };
+}
+
+export function classifyChangeJudgment(
+  matchProbability: number,
+  failureProbability: number,
+): JudgmentResult {
+  if (failureProbability >= EXTRACTION_FAILURE_THRESHOLD) {
+    return {
+      state: "failure",
+      text: `The change judge flagged a likely extraction failure (failure p=${failureProbability.toFixed(2)}, match p=${matchProbability.toFixed(2)}).`,
+    };
+  }
+
+  if (matchProbability >= TRIGGER_MATCH_THRESHOLD) {
+    return { state: "matched" };
+  }
+
+  return { state: "not-matched" };
+}
+
+export async function runChangeJudge(
+  task: JudgeAgentTask,
+  model: Experimental_DecisionModel = createDecisionModel(),
+): Promise<JudgmentResult> {
+  const startedAt = Date.now();
+  const state = buildChangeJudgeState(task);
+
+  logger.info("running the change judge decision model.", {
+    url: task.url,
+    organization: task.organizationName,
+    differenceBytes: Buffer.byteLength(task.comparison.diff),
+  });
+
+  const decision = await experimental_decide({
+    model,
+    state,
+    questions: CHANGE_JUDGE_QUESTIONS,
+  });
+
+  const matchProbability = decision.answers.matches_trigger.probability;
+  const failureProbability = decision.answers.looks_like_extraction_failure.probability;
+  const judgment = classifyChangeJudgment(matchProbability, failureProbability);
+
+  logger.info("the judgment is ready.", {
+    judgment: judgment.state,
+    matchProbability: Number(matchProbability.toFixed(4)),
+    failureProbability: Number(failureProbability.toFixed(4)),
+    inputTokens: decision.usage.inputTokens ?? null,
+    outputTokens: decision.usage.outputTokens ?? null,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return judgment;
+}

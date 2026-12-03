@@ -12,6 +12,10 @@ _Avoid_: Ops chat, alert chat
 A job posting the user has chosen to save for ongoing tracking until it disappears from the employer's page.
 _Avoid_: Saved job
 
+**Change judge**:
+The step that evaluates whether a change between two canonical snapshots of a watched page satisfies the notification trigger or indicates an extraction failure.
+_Avoid_: Diff agent, LLM judge
+
 **Job feed**:
-The Telegram chat for new job postings, matched page updates, bookmark removals, and poll wrap-ups.
+The Telegram chat for new job postings, bookmark removals, and poll wrap-ups.
 _Avoid_: Page-change chat, notification chat

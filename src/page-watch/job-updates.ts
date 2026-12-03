@@ -1,4 +1,3 @@
-import type { PageUpdateNotice } from "../integrations/telegram-format.ts";
 import type { SnapshotComparison } from "../snapshots/compare.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { CanonicalSnapshotPathSchema } from "./domain.ts";
@@ -15,7 +14,6 @@ export type JobUpdate = Readonly<{
 type DeliveryState = {
   sentCount: number;
   addedJobs: JobIdentity[];
-  pageUpdates: PageUpdateNotice[];
   removedBookmarks: JobIdentity[];
 };
 
@@ -43,7 +41,7 @@ export async function readJobUpdate(
   return { extractionId: comparison.current, jobs, addedJobs };
 }
 
-async function sendPageUpdate(
+async function sendJobCards(
   result: UrlWatchResult,
   dependencies: PageWatchDependencies,
   state: DeliveryState,
@@ -56,18 +54,6 @@ async function sendPageUpdate(
   });
 
   if (result.judgment?.state !== "matched") return;
-
-  if (result.jobUpdate.addedJobs.length === 0) {
-    const update: PageUpdateNotice = {
-      organizationName: result.organizationName,
-      pageUrl: result.url,
-      text: result.judgment.text,
-    };
-    await dependencies.jobFeed.sendPageUpdate(update, { silent: state.sentCount > 0 });
-    state.sentCount += 1;
-    state.pageUpdates.push(update);
-    return;
-  }
 
   for (const job of result.jobUpdate.addedJobs) {
     await dependencies.jobFeed.sendJob(job, { silent: state.sentCount > 0 });
@@ -103,13 +89,12 @@ export async function deliverJobUpdates(
   const state: DeliveryState = {
     sentCount: 0,
     addedJobs: [],
-    pageUpdates: [],
     removedBookmarks: [],
   };
 
   for (const result of results) {
     try {
-      await sendPageUpdate(result, dependencies, state);
+      await sendJobCards(result, dependencies, state);
     } catch (error: unknown) {
       const detail = errorDetail(error);
       logger.error("could not process the accepted job update.", { url: result.url, error: detail });
@@ -123,7 +108,6 @@ export async function deliverJobUpdates(
     try {
       const wrapUp = await dependencies.wrapUp.build({
         addedJobs: state.addedJobs,
-        pageUpdates: state.pageUpdates,
         removedBookmarks: state.removedBookmarks,
       });
       await dependencies.jobFeed.sendWrapUp(wrapUp.summaryLine, wrapUp.quip, { silent: true });
