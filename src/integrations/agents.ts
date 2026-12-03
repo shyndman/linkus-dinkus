@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { APPLICATION_CONFIG } from "../config.ts";
+import { recordLlmCallBestEffort, type LlmCallPurpose } from "../page-watch/run-history.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { PROJECT_ROOT } from "../runtime.ts";
 import {
@@ -153,6 +154,7 @@ async function runOmpAgent(
   thinking: "high",
   maxTime: string,
   prompt: string,
+  purpose: LlmCallPurpose,
   environment: Readonly<Record<string, string>> = {},
 ): Promise<void> {
   const startedAt = performance.now();
@@ -197,8 +199,19 @@ async function runOmpAgent(
       resolveAgent();
     });
   });
+
+  const durationMs = Math.round(performance.now() - startedAt);
+  recordLlmCallBestEffort({
+    pageSlug: null,
+    purpose,
+    model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
+    inputTokens: 0,
+    outputTokens: 0,
+    durationMs,
+  });
+
   logger.debug("agent finished.", {
-    durationMs: Math.round(performance.now() - startedAt),
+    durationMs,
   });
 }
 
@@ -218,6 +231,7 @@ export async function runExtractorAgent(task: ScriptAgentTask): Promise<void> {
     "high",
     APPLICATION_CONFIG.agents.extractorMaxTimeSeconds,
     buildExtractorAgentPrompt(task),
+    "extractor",
   );
   logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
 }
@@ -233,6 +247,7 @@ export async function runChangeJudge(task: JudgeAgentTask): Promise<JudgmentResu
     "could not read the change judgment.",
     "Could not read the change judgment",
     buildChangeJudgePrompt(task),
+    "judge",
   );
 }
 
@@ -247,6 +262,7 @@ export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise
     "could not read the zero-job inspection judgment.",
     "Could not read the zero-job inspection judgment",
     buildZeroJobInspectionPrompt(task),
+    "zero-job-inspection",
   );
 }
 
@@ -254,6 +270,7 @@ async function runJudgmentAgent(
   readErrorLog: string,
   readErrorMessage: string,
   prompt: string,
+  purpose: LlmCallPurpose,
 ): Promise<JudgmentResult> {
   const startedAt = performance.now();
   const resultDirectory = await mkdtemp(join(tmpdir(), "page-watch-judgment-"));
@@ -263,6 +280,7 @@ async function runJudgmentAgent(
       "high",
       APPLICATION_CONFIG.agents.judgeMaxTimeSeconds,
       prompt,
+      purpose,
       { [JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE]: resultPath },
     );
     try {

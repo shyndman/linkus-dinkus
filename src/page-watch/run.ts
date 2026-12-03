@@ -24,6 +24,7 @@ import type { InvalidUrlsAlert } from "../integrations/telegram-format.ts";
 import { createInvalidUrlCellStyler, type InvalidUrlCellOffset } from "../integrations/style-invalid-urls.ts";
 import type { ConfigurationSource, InvalidUrlsNotifier, PageWatchConfiguration } from "./ports.ts";
 import { watchUrls } from "./watch-urls.ts";
+import { recordLlmCallBestEffort } from "./run-history.ts";
 
 const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
 const POLL_FREQUENCY_INPUT_FILENAME = "poll-frequency-input.txt";
@@ -310,7 +311,17 @@ function runOmp(arguments_: readonly string[]): string {
     });
     throw new Error(`omp failed: ${detail}`);
   }
-  logger.debug("schedule model finished.", { durationMs: Math.round(performance.now() - startedAt) });
+  const durationMs = Math.round(performance.now() - startedAt);
+  recordLlmCallBestEffort({
+    pageSlug: null,
+    purpose: "schedule",
+    model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
+    inputTokens: 0,
+    outputTokens: 0,
+    durationMs,
+  });
+
+  logger.debug("schedule model finished.", { durationMs });
   return result.stdout;
 }
 export function parseScheduleResponse(output: string): ScheduleParseResult {

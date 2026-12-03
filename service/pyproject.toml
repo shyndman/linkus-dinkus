@@ -4,6 +4,9 @@ version = "0.1.0"
 description = "Runs scheduled page watches and keeps the bookmark bot running."
 requires-python = ">=3.14"
 dependencies = [
+    "aiohttp>=3.14.5",
+    "jinja2>=3.1.6",
+    "prometheus-client>=0.26.0",
     "scheduler==0.8.11",
     "structlog==26.1.0",
 ]
