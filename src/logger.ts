@@ -63,6 +63,8 @@ const MILLISECONDS_PER_MINUTE = MILLISECONDS_PER_SECOND * SECONDS_PER_MINUTE;
 const URL_TOKEN_PATTERN = /\bhttps?:\/\/[^\s]+/gu;
 const URL_TRAILING_PUNCTUATION_PATTERN = /[),.;:\]}]+$/u;
 const QUERY_ELLIPSIS = "…";
+export const LOG_FORMAT_ENVIRONMENT_VARIABLE = "LOG_FORMAT";
+const JSON_LOG_FORMAT = "json";
 export const SITE_LOG_TAG_ENVIRONMENT_VARIABLE = "PAGE_WATCH_SITE_TAG";
 const siteLogTagStorage = new AsyncLocalStorage<string>();
 
@@ -135,10 +137,41 @@ function formatMessage(level: LogLevel, message: unknown, fields: Readonly<Recor
   return [...prefix, text.replace(/\.+$/, ""), ...details].join(" ");
 }
 
+function formatJsonMessage(
+  level: LogLevel,
+  message: unknown,
+  fields: Readonly<Record<string, unknown>>,
+): string {
+  const text = typeof message === "string" ? elideUrlQueries(message) : String(message);
+  const record: Record<string, unknown> = {
+    timestamp: new Date().toISOString(),
+    level,
+    message: text.replace(/\.+$/, ""),
+  };
+
+  if (fields.site !== undefined) {
+    record.site = fields.site;
+  }
+
+  for (const [name, value] of Object.entries(fields)) {
+    if (MESSAGE_FIELDS[name] !== true) {
+      record[name] = typeof value === "string" ? elideUrlQueries(value) : value;
+    }
+  }
+
+  return JSON.stringify(record);
+}
+
+const isJsonFormat = env[LOG_FORMAT_ENVIRONMENT_VARIABLE] === JSON_LOG_FORMAT;
+
 const winstonLogger: Logger = createLogger({
   levels: LOG_LEVEL_PRIORITY,
   level: env.LOG_LEVEL ?? "info",
-  format: format.printf((fields): string => formatMessage(fields.level as LogLevel, fields.message, fields)),
+  format: format.printf((fields): string =>
+    isJsonFormat
+      ? formatJsonMessage(fields.level as LogLevel, fields.message, fields)
+      : formatMessage(fields.level as LogLevel, fields.message, fields),
+  ),
   transports: [
     new transports.Console({
       consoleWarnLevels: [],

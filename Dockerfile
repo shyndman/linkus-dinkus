@@ -104,6 +104,7 @@ RUN ln --symbolic /var/lib/linkus-dinkus snapshots
 
 ENV HOME=/var/lib/linkus-dinkus
 ENV GOOGLE_SERVICE_ACCOUNT_FILE=/etc/linkus-dinkus/secrets/google-service-account.json
+ENV LOG_FORMAT=json
 ENV NODE_PATH=/opt/linkus-dinkus/node_modules
 
 USER linkus-dinkus
