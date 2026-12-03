@@ -38,7 +38,7 @@ export const APPLICATION_CONFIG = {
     lastCheckDateTimeRange: "lastCheckDateTime",
   },
   pageChecks: {
-    concurrency: 2,
+    concurrency: 5,
     extractorAuditIntervalDays: 7,
     attemptCount: 3,
     retryDelayMs: 10_000,
