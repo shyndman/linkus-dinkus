@@ -23,19 +23,8 @@ export const JobDescriptionMetadataSchema = z.strictObject({
 });
 export type JobDescriptionMetadata = Readonly<z.infer<typeof JobDescriptionMetadataSchema>>;
 
-export const JobDescriptionFrontmatterSchema = z.strictObject({
-  title: NonEmptyStringSchema,
-  employer: NonEmptyStringSchema,
-  listingUrl: JobUrlSchema,
+export const JobDescriptionFrontmatterSchema = JobDescriptionMetadataSchema.safeExtend({
   capturedAt: z.iso.datetime(),
-  department: NullableStringSchema,
-  location: NullableStringSchema,
-  workArrangement: NullableStringSchema,
-  employmentType: NullableStringSchema,
-  unionStatus: UnionStatusSchema,
-  compensation: NullableStringSchema,
-  postedDate: NullableStringSchema,
-  closingDate: NullableStringSchema,
 });
 export type JobDescriptionFrontmatter = Readonly<z.infer<typeof JobDescriptionFrontmatterSchema>>;
 

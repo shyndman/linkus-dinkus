@@ -195,6 +195,14 @@ test("stores, reads, checks existence, and overwrites job descriptions atomicall
     await store.write(token, updated);
 
     assert.deepEqual(await store.read(token), updated);
+
+    await store.remove(token);
+    assert.equal(await store.exists(token), false);
+    assert.equal(await store.read(token), null);
+
+    // Removing an already-absent valid token ignores ENOENT.
+    await store.remove(token);
+    await assert.rejects(store.remove("not-a-valid-token"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -362,9 +370,9 @@ test("builds focused job description extractor prompts with session and careers-
       organizationName: "Example",
       startsOnCareersPage: false,
     },
-    "jd-1234abcd",
+    "job-description-1234abcd",
   );
-  assert.ok(directPrompt.includes("bin/camou --session jd-1234abcd"));
+  assert.ok(directPrompt.includes("bin/camou --session job-description-1234abcd"));
   assert.ok(directPrompt.includes("pdftotext"));
   assert.ok(directPrompt.includes("submit-job-description"));
   assert.ok(directPrompt.includes("Open the starting URL"));
@@ -376,8 +384,8 @@ test("builds focused job description extractor prompts with session and careers-
       organizationName: "Shift",
       startsOnCareersPage: true,
     },
-    "jd-abcd1234",
+    "job-description-abcd1234",
   );
-  assert.ok(careersPrompt.includes("bin/camou --session jd-abcd1234"));
+  assert.ok(careersPrompt.includes("bin/camou --session job-description-abcd1234"));
   assert.ok(careersPrompt.includes("careers page"));
 });
