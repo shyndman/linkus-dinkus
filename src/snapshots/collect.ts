@@ -6,6 +6,7 @@ import {
 } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { APPLICATION_CONFIG } from "../config.ts";
+import { JOB_DESCRIPTIONS_DIRECTORY_NAME } from "../job-descriptions/store.ts";
 import { logger } from "../logger.ts";
 import { pathExists, PROJECT_ROOT } from "../runtime.ts";
 
@@ -100,7 +101,7 @@ export async function collectExpiredSnapshots(
   let deletedSnapshots = 0;
   let deletedObjects = 0;
   for (const entry of await readdir(snapshotRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() || entry.name === JOB_DESCRIPTIONS_DIRECTORY_NAME) continue;
     const result = await collectPageSnapshots(join(snapshotRoot, entry.name), cutoffMs);
     deletedSnapshots += result.deletedSnapshots;
     deletedObjects += result.deletedObjects;

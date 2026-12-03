@@ -162,7 +162,7 @@ test("runs summarize lifecycle, preserves concurrent bookmark toggles, and handl
   const summaryPromise = handler(makeContext(200, `summarize:${TOKEN}`, initial, answers, edits));
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  assert.deepEqual(answers[0], { text: "Fetching job details…", show_alert: false });
+  assert.deepEqual(answers[0], { text: "Summarizing job description…", show_alert: false });
   assert.deepEqual(edits[0], {
     inline_keyboard: [[
       { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${TOKEN}` },
@@ -172,7 +172,7 @@ test("runs summarize lifecycle, preserves concurrent bookmark toggles, and handl
 
   // Duplicate tap while in flight is ignored.
   await handler(makeContext(200, `summarizing:${TOKEN}`, edits[0]!, answers, edits));
-  assert.equal(answers[1]?.text, "Already fetching job details…");
+  assert.equal(answers[1]?.text, "Already summarizing job description…");
 
   // User bookmarks the card while the summary is still running.
   await handler(makeContext(200, `save:${TOKEN}`, edits[0]!, answers, edits));
@@ -209,6 +209,65 @@ test("runs summarize lifecycle, preserves concurrent bookmark toggles, and handl
     inline_keyboard: [[
       { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${TOKEN}` },
       { text: RETRY_SUMMARY_BUTTON_LABEL, callback_data: `summarize:${TOKEN}` },
+    ]],
+  });
+});
+
+test("summarizes careers-page fallback listings and removes button when stored description is unavailable", async (): Promise<void> => {
+  const answers: Array<Readonly<{ text: string; show_alert: boolean }>> = [];
+  const edits: TelegramInlineKeyboardMarkup[] = [];
+  const replies: TelegramSendMessageParams[] = [];
+
+  const fallbackJob: JobIdentity = {
+    organizationName: "Shift",
+    title: "Project Manager",
+    link: "https://shift.ca/careers",
+    pageUrl: "https://shift.ca/careers",
+  };
+
+  let mode: "ok" | "unavailable" = "ok";
+  const handler = createBookmarkCallbackHandler({
+    store: {
+      save: async () => "saved",
+      remove: async () => "removed",
+      lookup: async () => fallbackJob,
+    },
+    allowedChatIds: ["100", "200"],
+    summarizer: {
+      summarize: async () => (
+        mode === "ok"
+          ? { state: "ok", bullets: [{ label: "Location", value: "Remote" }] }
+          : { state: "unavailable", reason: "No stored job description is available for this job listing." }
+      ),
+    },
+    sendReply: async (parameters) => {
+      replies.push(parameters);
+    },
+  });
+
+  const initial: TelegramInlineKeyboardMarkup = {
+    inline_keyboard: [[
+      { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${TOKEN}` },
+      { text: SUMMARIZE_BUTTON_LABEL, callback_data: `summarize:${TOKEN}` },
+    ]],
+  };
+
+  await handler(makeContext(200, `summarize:${TOKEN}`, initial, answers, edits, 101));
+  assert.equal(replies.length, 1);
+  assert.ok(replies[0]?.text.includes("Shift — Project Manager"));
+  assert.deepEqual(edits.at(-1), {
+    inline_keyboard: [[
+      { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${TOKEN}` },
+    ]],
+  });
+
+  mode = "unavailable";
+  await handler(makeContext(200, `summarize:${TOKEN}`, initial, answers, edits, 102));
+  assert.equal(replies.length, 2);
+  assert.ok(replies[1]?.text.includes("No stored job description is available"));
+  assert.deepEqual(edits.at(-1), {
+    inline_keyboard: [[
+      { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${TOKEN}` },
     ]],
   });
 });

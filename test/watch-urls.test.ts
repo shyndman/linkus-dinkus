@@ -24,17 +24,25 @@ import {
 import { readOrganizationName as readSavedOrganizationName } from "../src/page-watch/organization-name.ts";
 import type {
   ChangeJudgeTask,
+  JobDescriptionExtractor,
   JobListingsExtractorTask,
   PageWatchDependencies,
   ZeroJobInspectionTask,
 } from "../src/page-watch/ports.ts";
+import type { JobDescriptionExtractionTask } from "../src/integrations/agents.ts";
+import {
+  buildJobDescriptionDocument,
+  type JobDescriptionDocument,
+  type JobDescriptionExtractionResult,
+} from "../src/job-descriptions/schema.ts";
+import { createJobDescriptionStore, type JobDescriptionStore } from "../src/job-descriptions/store.ts";
 import { watchUrl, watchUrls } from "../src/page-watch/watch-urls.ts";
 import {
   runConcurrentPageChecks,
   urlLogTag,
 } from "../src/page-watch/concurrent-page-checks.ts";
 import type { UrlState } from "../src/page-watch/url-state.ts";
-import type { ExtractedJob, JobIdentity } from "../src/page-watch/jobs.ts";
+import { jobToken, type ExtractedJob, type JobIdentity } from "../src/page-watch/jobs.ts";
 
 const URL = "https://example.com/jobs";
 const SNAPSHOT_DIRECTORY = "snapshots/example";
@@ -65,6 +73,8 @@ type DependencyOverrides = Readonly<{
   readJobCount: (snapshot: string) => Promise<number>;
   inspectZeroJobs: (task: ZeroJobInspectionTask) => Promise<JudgmentResult>;
   readJobs: (snapshot: string) => Promise<readonly ExtractedJob[]>;
+  extractJobDescription: JobDescriptionExtractor["run"];
+  jobDescriptions: JobDescriptionStore;
   sendJobNotification: (job: JobIdentity) => Promise<void>;
   recordResult: (url: string, result: "success" | "failure", detail: string | null) => Promise<void>;
   collectExpiredSnapshots: () => Promise<void>;
@@ -116,6 +126,38 @@ function makeDependencies(
   const waitForRetry = overrides.waitForRetry ?? (async (milliseconds: number) => {
     calls.push(`wait-for-retry:${milliseconds}`);
   });
+  const storedDocuments = new Map<string, JobDescriptionDocument>();
+  const jobDescriptions: JobDescriptionStore = overrides.jobDescriptions ?? {
+    directory: "/tmp/in-memory-job-descriptions",
+    pathForToken: (token) => `/tmp/in-memory-job-descriptions/${token}.md`,
+    exists: async (token) => storedDocuments.has(token),
+    read: async (token) => storedDocuments.get(token) ?? null,
+    write: async (token, document) => {
+      calls.push(`write-job-description:${token}`);
+      storedDocuments.set(token, document);
+      return `/tmp/in-memory-job-descriptions/${token}.md`;
+    },
+  };
+  const extractJobDescription = overrides.extractJobDescription ?? (async (task: JobDescriptionExtractionTask): Promise<JobDescriptionExtractionResult> => {
+    calls.push(`extract-job-description:${task.title}`);
+    return {
+      status: "extracted",
+      metadata: {
+        title: task.title,
+        employer: task.organizationName ?? "Example Company",
+        listingUrl: task.url,
+        department: null,
+        location: null,
+        workArrangement: null,
+        employmentType: null,
+        unionStatus: null,
+        compensation: null,
+        postedDate: null,
+        closingDate: null,
+      },
+      markdown: `Description for ${task.title}`,
+    };
+  });
 
 
   return {
@@ -152,6 +194,8 @@ function makeDependencies(
     zeroJobInspector: {
       run: overrides.inspectZeroJobs ?? (async () => { throw new Error("Unexpected zero-job inspection"); }),
     },
+    jobDescriptionExtractor: { run: extractJobDescription },
+    jobDescriptions,
     jobFeed: {
       sendJob: overrides.sendJobNotification ?? (async (job, options) => {
         calls.push(`send-job:${job.organizationName}:${job.title}:${job.link}${options?.silent ? ":silent" : ""}`);
@@ -716,4 +760,244 @@ test("silences messages after the first in a burst and sends a trailing wrap-up 
       "send-wrap-up:2 jobs/0 removals:flat:silent",
     ],
   );
+});
+
+test("extracts job descriptions before sending cards, skips baselines, and passes careers-page flag", async () => {
+  const calls: string[] = [];
+  const tasks: JobDescriptionExtractionTask[] = [];
+  const directory = mkdtempSync(join(tmpdir(), "watch-urls-jd-order-"));
+  const store = createJobDescriptionStore(directory);
+
+  try {
+    // Baseline page must skip job description extraction.
+    const baselineDeps = makeDependencies(calls, {
+      compareSnapshots: async () => ({ state: "baseline", current: CHANGED_COMPARISON.current }),
+      readJobs: async () => [{ title: "Baseline Role", link: "https://example.com/jobs/baseline" }],
+      jobDescriptions: store,
+      extractJobDescription: async (task) => {
+        tasks.push(task);
+        return { status: "unavailable", reason: "Should not run on baseline" };
+      },
+    });
+    await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, baselineDeps);
+    assert.equal(tasks.length, 0);
+
+    // Not-matched change must skip job description extraction.
+    const notMatchedDeps = makeDependencies(calls, {
+      compareSnapshots: async () => CHANGED_COMPARISON,
+      runJudgeAgent: async () => ({ state: "not-matched" }),
+      jobDescriptions: store,
+      extractJobDescription: async (task) => {
+        tasks.push(task);
+        return { status: "unavailable", reason: "Should not run on not-matched" };
+      },
+    });
+    await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, notMatchedDeps);
+    assert.equal(tasks.length, 0);
+
+    // Matched change extracts and stores before sendJob executes.
+    let sawStoredDuringSend = false;
+    const matchedDeps = makeDependencies(calls, {
+      compareSnapshots: async () => CHANGED_COMPARISON,
+      runJudgeAgent: async () => ({ state: "matched", text: "New roles" }),
+      readJobs: async (snapshot) => (snapshot === CHANGED_COMPARISON.current
+        ? [
+          { title: "Direct Role", link: "https://example.com/jobs/direct" },
+          { title: "Inline Role", link: null },
+        ]
+        : []),
+      jobDescriptions: store,
+      extractJobDescription: async (task) => {
+        tasks.push(task);
+        calls.push(`extract-jd:${task.title}`);
+        return {
+          status: "extracted",
+          metadata: {
+            title: task.title,
+            employer: "Actual Employer",
+            listingUrl: task.url,
+            department: null,
+            location: "Toronto, ON",
+            workArrangement: null,
+            employmentType: null,
+            unionStatus: null,
+            compensation: "$42.09/hour",
+            postedDate: null,
+            closingDate: null,
+          },
+          markdown: `Full description for ${task.title}`,
+        };
+      },
+      sendJobNotification: async (job) => {
+        calls.push(`send-job:${job.title}`);
+        if (job.title === "Inline Role") {
+          sawStoredDuringSend = await store.exists(jobToken(job));
+        }
+      },
+    });
+
+    await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, matchedDeps);
+
+    assert.equal(sawStoredDuringSend, true);
+    assert.deepEqual(tasks, [
+      {
+        url: "https://example.com/jobs/direct",
+        title: "Direct Role",
+        organizationName: "Example Company",
+        startsOnCareersPage: false,
+      },
+      {
+        url: URL,
+        title: "Inline Role",
+        organizationName: "Example Company",
+        startsOnCareersPage: true,
+      },
+    ]);
+    const firstSendIndex = calls.findIndex((call) => call.startsWith("send-job:"));
+    const lastExtractIndex = calls.reduce(
+      (last, call, index) => (call.startsWith("extract-jd:") ? index : last),
+      -1,
+    );
+    assert.ok(lastExtractIndex !== -1 && firstSendIndex > lastExtractIndex);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("caps concurrent job description extractions at configured concurrency", async () => {
+  const calls: string[] = [];
+  let active = 0;
+  let maxActive = 0;
+
+  const deps = makeDependencies(calls, {
+    compareSnapshots: async () => CHANGED_COMPARISON,
+    runJudgeAgent: async () => ({ state: "matched", text: "Four new roles" }),
+    readJobs: async (snapshot) => (snapshot === CHANGED_COMPARISON.current
+      ? [
+        { title: "Role 1", link: "https://example.com/jobs/1" },
+        { title: "Role 2", link: "https://example.com/jobs/2" },
+        { title: "Role 3", link: "https://example.com/jobs/3" },
+        { title: "Role 4", link: "https://example.com/jobs/4" },
+      ]
+      : []),
+    extractJobDescription: async (task) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
+      active -= 1;
+      return { status: "unavailable", reason: `Done ${task.title}` };
+    },
+  });
+
+  await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, deps);
+  assert.equal(maxActive, APPLICATION_CONFIG.jobDescriptions.concurrency);
+  assert.equal(APPLICATION_CONFIG.jobDescriptions.concurrency, 2);
+});
+
+test("overwrites existing stored job descriptions on re-appear and isolates extraction failures", async () => {
+  const calls: string[] = [];
+  const directory = mkdtempSync(join(tmpdir(), "watch-urls-jd-overwrite-"));
+  const store = createJobDescriptionStore(directory);
+
+  const reappearingJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Reappearing Role",
+    link: "https://example.com/jobs/reappear",
+    pageUrl: URL,
+  };
+  const unavailableJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Unavailable Role",
+    link: "https://example.com/jobs/unavailable",
+    pageUrl: URL,
+  };
+  const crashingJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Crashing Role",
+    link: "https://example.com/jobs/crash",
+    pageUrl: URL,
+  };
+
+  try {
+    await store.write(
+      jobToken(reappearingJob),
+      buildJobDescriptionDocument(
+        {
+          title: reappearingJob.title,
+          employer: "Example Company",
+          listingUrl: reappearingJob.link,
+          department: null,
+          location: null,
+          workArrangement: null,
+          employmentType: null,
+          unionStatus: null,
+          compensation: null,
+          postedDate: null,
+          closingDate: null,
+        },
+        "Old cached description",
+        new Date("2026-11-01T00:00:00.000Z"),
+      ),
+    );
+
+    const deps = makeDependencies(calls, {
+      compareSnapshots: async () => CHANGED_COMPARISON,
+      runJudgeAgent: async () => ({ state: "matched", text: "Three roles" }),
+      readJobs: async (snapshot) => (snapshot === CHANGED_COMPARISON.current
+        ? [
+          { title: reappearingJob.title, link: reappearingJob.link },
+          { title: unavailableJob.title, link: unavailableJob.link },
+          { title: crashingJob.title, link: crashingJob.link },
+        ]
+        : []),
+      jobDescriptions: store,
+      extractJobDescription: async (task) => {
+        if (task.title === unavailableJob.title) {
+          return { status: "unavailable", reason: "Listing closed before extraction." };
+        }
+        if (task.title === crashingJob.title) {
+          throw new Error("omp timed out after 180s");
+        }
+        return {
+          status: "extracted",
+          metadata: {
+            title: task.title,
+            employer: "Updated Employer",
+            listingUrl: task.url,
+            department: null,
+            location: "Vancouver, BC",
+            workArrangement: null,
+            employmentType: null,
+            unionStatus: null,
+            compensation: "$90,000 CAD/year",
+            postedDate: null,
+            closingDate: null,
+          },
+          markdown: "Freshly overwritten description.",
+        };
+      },
+    });
+
+    const results = await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, deps);
+    assert.equal(results.length, 1);
+
+    const overwritten = await store.read(jobToken(reappearingJob));
+    assert.equal(overwritten?.frontmatter.employer, "Updated Employer");
+    assert.equal(overwritten?.markdown, "Freshly overwritten description.");
+    assert.equal(await store.exists(jobToken(unavailableJob)), false);
+    assert.equal(await store.exists(jobToken(crashingJob)), false);
+
+    assert.deepEqual(
+      calls.filter((call) => call.startsWith("send-job:")),
+      [
+        `send-job:Example Company:${reappearingJob.title}:${reappearingJob.link}`,
+        `send-job:Example Company:${unavailableJob.title}:${unavailableJob.link}:silent`,
+        `send-job:Example Company:${crashingJob.title}:${crashingJob.link}:silent`,
+      ],
+    );
+    assert.equal(calls.filter((call) => call === "capture").length, 1);
+    assert.equal(calls.includes("record-failure"), false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

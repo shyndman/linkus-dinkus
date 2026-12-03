@@ -1,7 +1,9 @@
+import { APPLICATION_CONFIG } from "../config.ts";
+import { buildJobDescriptionDocument } from "../job-descriptions/schema.ts";
 import type { SnapshotComparison } from "../snapshots/compare.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { CanonicalSnapshotPathSchema } from "./domain.ts";
-import { identifyJob, jobIdentityKey, type ExtractedJob, type JobIdentity } from "./jobs.ts";
+import { identifyJob, jobIdentityKey, jobToken, type ExtractedJob, type JobIdentity } from "./jobs.ts";
 import type { PageWatchDependencies } from "./ports.ts";
 import type { UrlWatchResult } from "./watch-urls.ts";
 
@@ -39,6 +41,73 @@ export async function readJobUpdate(
   }
 
   return { extractionId: comparison.current, jobs, addedJobs };
+}
+
+async function extractOneJobDescription(
+  job: JobIdentity,
+  dependencies: PageWatchDependencies,
+): Promise<void> {
+  try {
+    const result = await dependencies.jobDescriptionExtractor.run({
+      url: job.link,
+      title: job.title,
+      organizationName: job.organizationName,
+      startsOnCareersPage: job.link === job.pageUrl,
+    });
+
+    if (result.status === "unavailable") {
+      logger.warn("job description extraction returned unavailable.", {
+        organization: job.organizationName,
+        title: job.title,
+        url: job.link,
+        reason: result.reason,
+      });
+      return;
+    }
+
+    const token = jobToken(job);
+    const document = buildJobDescriptionDocument(result.metadata, result.markdown);
+    await dependencies.jobDescriptions.write(token, document);
+    logger.info("archived the job description.", {
+      organization: job.organizationName,
+      title: job.title,
+      token,
+    });
+  } catch (error: unknown) {
+    logger.error("job description extraction failed.", {
+      organization: job.organizationName,
+      title: job.title,
+      url: job.link,
+      error: errorDetail(error),
+    });
+  }
+}
+
+async function extractJobDescriptionsForMatches(
+  results: readonly UrlWatchResult[],
+  dependencies: PageWatchDependencies,
+): Promise<void> {
+  const jobs = results.flatMap((result) => (
+    result.judgment?.state === "matched" ? result.jobUpdate.addedJobs : []
+  ));
+  if (jobs.length === 0) return;
+
+  const concurrency = Math.min(APPLICATION_CONFIG.jobDescriptions.concurrency, jobs.length);
+  logger.info("extracting job descriptions for newly matched listings.", {
+    jobCount: jobs.length,
+    concurrency,
+  });
+
+  let nextIndex = 0;
+  async function runWorker(): Promise<void> {
+    while (nextIndex < jobs.length) {
+      const job = jobs[nextIndex]!;
+      nextIndex += 1;
+      await extractOneJobDescription(job, dependencies);
+    }
+  }
+
+  await Promise.all(Array.from({ length: concurrency }, runWorker));
 }
 
 async function sendJobCards(
@@ -84,6 +153,8 @@ export async function deliverJobUpdates(
     addedJobs: [],
     removedBookmarks: [],
   };
+
+  await extractJobDescriptionsForMatches(results, dependencies);
 
   for (const result of results) {
     try {
