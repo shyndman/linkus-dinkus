@@ -160,6 +160,12 @@ async function deliverSummaryOutcome(
     return;
   }
 
+  if (result.state === "unavailable") {
+    await applyCardMarkup(context, token, stateMap, { summarize: "none" });
+    logger.warn("removed summarize button for unavailable job description.", { title: job.title });
+    return;
+  }
+
   await applyCardMarkup(context, token, stateMap, { summarize: "retry" });
   logger.warn("replied with a job summary error.", { title: job.title, state: result.state });
 }
@@ -172,7 +178,7 @@ async function handleSummarizeCallback(
   stateMap: Map<string, JobCardButtonState>,
 ): Promise<void> {
   if (inFlightSummaries.has(token)) {
-    await context.answer({ text: "Already fetching job details…", show_alert: false });
+    await context.answer({ text: "Already summarizing job description…", show_alert: false });
     return;
   }
 
@@ -185,14 +191,14 @@ async function handleSummarizeCallback(
     return;
   }
 
-  if (job === null || job.link === job.pageUrl) {
+  if (job === null) {
     await context.answer({ text: "This posting is not available to summarize.", show_alert: true });
     await applyCardMarkup(context, token, stateMap, { summarize: "none" });
     return;
   }
 
   inFlightSummaries.add(token);
-  await context.answer({ text: "Fetching job details…", show_alert: false });
+  await context.answer({ text: "Summarizing job description…", show_alert: false });
   await applyCardMarkup(context, token, stateMap, { summarize: "running" });
 
   try {

@@ -1,26 +1,19 @@
-import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { generateText } from "ai";
-import { APPLICATION_CONFIG } from "../config.ts";
 import { createLanguageModel } from "../integrations/ai.ts";
 import type { SummaryBullet } from "../integrations/telegram-format.ts";
+import type { JobDescriptionDocument } from "../job-descriptions/schema.ts";
+import { createJobDescriptionStore, type JobDescriptionStore } from "../job-descriptions/store.ts";
 import { errorDetail, logger } from "../logger.ts";
-import type { JobIdentity } from "../page-watch/jobs.ts";
-import { runTool } from "../runtime.ts";
+import { jobToken, type JobIdentity } from "../page-watch/jobs.ts";
 
 const QUIP_SYSTEM_PROMPT_URL = new URL("../resources/quip-system-prompt.md", import.meta.url);
 const JOB_SUMMARY_PROMPT_URL = new URL("../resources/job-summary-prompt.md", import.meta.url);
 
-const OUTER_HTML_EXPRESSION = "document.documentElement.outerHTML";
-const SUMMARY_TEMP_PREFIX = "linkus-job-summary-";
-const SESSION_PREFIX = "sum-";
-const SESSION_TOKEN_BYTES = 4;
 const MAX_POSTING_CHARACTERS = 24_000;
-const MIN_POSTING_CHARACTERS = 80;
 const UNAVAILABLE_SENTINEL = "UNAVAILABLE";
 const BULLET_LINE_PATTERN = /^[-*•]\s+\*{0,2}([^:*]+?)\*{0,2}:\s*(.+)$/;
+const MISSING_JOB_DESCRIPTION_REASON = "No stored job description is available for this job listing.";
 
 export type JobSummaryResult =
   | Readonly<{ state: "ok"; bullets: readonly SummaryBullet[] }>
@@ -32,7 +25,7 @@ export type JobSummarizer = Readonly<{
 }>;
 
 export type JobSummarizerDependencies = Readonly<{
-  fetchPostingMarkdown?: (url: string) => Promise<string>;
+  jobDescriptions?: Pick<JobDescriptionStore, "read">;
   generateSummaryText?: (system: string, prompt: string) => Promise<string>;
 }>;
 
@@ -57,40 +50,6 @@ export function parseSummaryBullets(rawText: string): readonly SummaryBullet[] |
   return bullets.length > 0 ? bullets : null;
 }
 
-export async function fetchJobPostingMarkdown(url: string): Promise<string> {
-  const session = `${SESSION_PREFIX}${randomBytes(SESSION_TOKEN_BYTES).toString("hex")}`;
-  const sessionArgs = ["--session", session] as const;
-  const tempDir = await mkdtemp(join(tmpdir(), SUMMARY_TEMP_PREFIX));
-  const htmlPath = join(tempDir, "posting.html");
-  const markdownPath = join(tempDir, "posting.md");
-
-  logger.info("fetching the job posting for summarization.", { url, session });
-  try {
-    await runTool("bin/camou", [...sessionArgs, "open", url]);
-    await runTool("bin/camou", [...sessionArgs, "wait", String(APPLICATION_CONFIG.snapshots.renderSettleMs)]);
-    const html = await runTool("bin/camou", [...sessionArgs, "eval", OUTER_HTML_EXPRESSION]);
-
-    if (!html.trimStart().startsWith("<html")) {
-      throw new Error("The browser did not return a valid HTML document.");
-    }
-
-    await writeFile(htmlPath, html, "utf8");
-    await runTool("bin/defuddle", ["parse", "--markdown", "--output", markdownPath, htmlPath]);
-    const markdown = (await readFile(markdownPath, "utf8")).trim();
-
-    logger.debug("extracted job posting Markdown for summarization.", {
-      url,
-      characters: markdown.length,
-    });
-    return markdown.slice(0, MAX_POSTING_CHARACTERS);
-  } finally {
-    await runTool("bin/camou", [...sessionArgs, "close"]).catch((error: unknown) => {
-      logger.warn("could not close the summary browser session.", { session, error: errorDetail(error) });
-    });
-    await rm(tempDir, { recursive: true, force: true });
-  }
-}
-
 async function loadSummarySystemPrompt(): Promise<string> {
   const [persona, instructions] = await Promise.all([
     readFile(QUIP_SYSTEM_PROMPT_URL, "utf8"),
@@ -99,13 +58,24 @@ async function loadSummarySystemPrompt(): Promise<string> {
   return `${persona.trim()}\n\n${instructions.trim()}`;
 }
 
-function buildSummaryUserPrompt(job: JobIdentity, markdown: string): string {
+function buildSummaryUserPrompt(job: JobIdentity, document: JobDescriptionDocument): string {
+  const { frontmatter, markdown } = document;
   return [
     `Organization: ${job.organizationName}`,
-    `Job title: ${job.title}`,
+    `Employer: ${frontmatter.employer}`,
+    `Job title: ${frontmatter.title}`,
+    `Listing URL: ${frontmatter.listingUrl}`,
+    `Department: ${frontmatter.department ?? "Not stated"}`,
+    `Location: ${frontmatter.location ?? "Not stated"}`,
+    `Work arrangement: ${frontmatter.workArrangement ?? "Not stated"}`,
+    `Employment type: ${frontmatter.employmentType ?? "Not stated"}`,
+    `Union status: ${frontmatter.unionStatus ?? "Not stated"}`,
+    `Compensation: ${frontmatter.compensation ?? "Not stated"}`,
+    `Posted date: ${frontmatter.postedDate ?? "Not stated"}`,
+    `Closing date: ${frontmatter.closingDate ?? "Not stated"}`,
     "",
-    "Posting content:",
-    markdown,
+    "Job description:",
+    markdown.slice(0, MAX_POSTING_CHARACTERS),
   ].join("\n");
 }
 
@@ -120,35 +90,41 @@ async function defaultGenerateSummaryText(system: string, prompt: string): Promi
 
 async function summarizeOneJob(
   job: JobIdentity,
-  fetchPosting: (url: string) => Promise<string>,
+  jobDescriptions: Pick<JobDescriptionStore, "read">,
   generateSummary: (system: string, prompt: string) => Promise<string>,
 ): Promise<JobSummaryResult> {
+  const token = jobToken(job);
+
   try {
-    const markdown = (await fetchPosting(job.link)).trim();
-    if (markdown.length < MIN_POSTING_CHARACTERS) {
-      logger.warn("the fetched posting had too little content to summarize.", {
+    const document = await jobDescriptions.read(token);
+    if (document === null) {
+      logger.warn("no stored job description exists for summarization.", {
+        organization: job.organizationName,
         title: job.title,
-        characters: markdown.length,
+        token,
       });
       return {
         state: "unavailable",
-        reason: "The posting page did not contain a readable job description.",
+        reason: MISSING_JOB_DESCRIPTION_REASON,
       };
     }
 
     const system = await loadSummarySystemPrompt();
-    const raw = await generateSummary(system, buildSummaryUserPrompt(job, markdown));
+    const raw = await generateSummary(system, buildSummaryUserPrompt(job, document));
     const bullets = parseSummaryBullets(raw);
 
     if (bullets === null) {
-      logger.warn("the model reported that the posting could not be summarized.", { title: job.title });
+      logger.warn("the model reported that the stored job description could not be summarized.", {
+        title: job.title,
+        token,
+      });
       return {
         state: "unavailable",
-        reason: "No readable job description was found on the posting page.",
+        reason: "No readable job description was found for this job listing.",
       };
     }
 
-    logger.info("generated the job posting summary.", {
+    logger.info("generated the job description summary.", {
       organization: job.organizationName,
       title: job.title,
       bulletCount: bullets.length,
@@ -156,16 +132,16 @@ async function summarizeOneJob(
     return { state: "ok", bullets };
   } catch (error: unknown) {
     const detail = errorDetail(error);
-    logger.error("job summarization failed.", { title: job.title, url: job.link, error: detail });
+    logger.error("job summarization failed.", { title: job.title, token, error: detail });
     return {
       state: "error",
-      reason: "Could not fetch or summarize this posting right now. Tap Retry summary to try again.",
+      reason: "Could not summarize this job description right now. Tap Retry summary to try again.",
     };
   }
 }
 
 export function createJobSummarizer(dependencies: JobSummarizerDependencies = {}): JobSummarizer {
-  const fetchPosting = dependencies.fetchPostingMarkdown ?? fetchJobPostingMarkdown;
+  const jobDescriptions = dependencies.jobDescriptions ?? createJobDescriptionStore();
   const generateSummary = dependencies.generateSummaryText ?? defaultGenerateSummaryText;
   let queue: Promise<void> = Promise.resolve();
 
@@ -175,7 +151,7 @@ export function createJobSummarizer(dependencies: JobSummarizerDependencies = {}
         organization: job.organizationName,
         title: job.title,
       });
-      const resultPromise = queue.then(() => summarizeOneJob(job, fetchPosting, generateSummary));
+      const resultPromise = queue.then(() => summarizeOneJob(job, jobDescriptions, generateSummary));
       queue = resultPromise.then(() => undefined, () => undefined);
       return resultPromise;
     },

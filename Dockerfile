@@ -20,6 +20,7 @@ RUN apt-get update \
         libasound2t64 \
         libgtk-3-0t64 \
         libx11-xcb1 \
+        poppler-utils \
         python3 \
         tzdata \
     && rm --recursive --force /var/lib/apt/lists/* \

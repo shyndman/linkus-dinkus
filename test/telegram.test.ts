@@ -92,7 +92,7 @@ test("routes operational alerts only to the admin chat and attaches the full log
   );
 });
 
-test("routes job cards only to the job feed with UTF-16 exact entities and direct-only summarize button", async (): Promise<void> => {
+test("routes job cards only to the job feed with UTF-16 exact entities and stored-description summarize gating", async (): Promise<void> => {
   await withEnv(
     {
       TELEGRAM_BOT_TOKEN: "test-token",
@@ -101,8 +101,27 @@ test("routes job cards only to the job feed with UTF-16 exact entities and direc
     },
     async (): Promise<void> => {
       const { BotClass, messages } = createCapturingBot();
-      const token = "a".repeat(40);
-      const feed = createJobFeedTelegramNotifier({ register: async () => token }, BotClass);
+      const storedTokens = new Set<string>();
+      const tokenA = "a".repeat(40);
+      const tokenB = "b".repeat(40);
+      const tokenC = "c".repeat(40);
+      const tokens = [tokenA, tokenB, tokenC];
+      let registerIndex = 0;
+
+      storedTokens.add(tokenA);
+      storedTokens.add(tokenB);
+
+      const feed = createJobFeedTelegramNotifier(
+        {
+          register: async () => {
+            const next = tokens[registerIndex]!;
+            registerIndex += 1;
+            return next;
+          },
+        },
+        { exists: async (token) => storedTokens.has(token) },
+        BotClass,
+      );
 
       const directJob = {
         organizationName: "Example \u{10400} Organization",
@@ -127,11 +146,12 @@ test("routes job cards only to the job feed with UTF-16 exact entities and direc
       assert.equal(link.url, directJob.link);
       assert.deepEqual(first.reply_markup, {
         inline_keyboard: [[
-          { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${token}` },
-          { text: SUMMARIZE_BUTTON_LABEL, callback_data: `summarize:${token}` },
+          { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${tokenA}` },
+          { text: SUMMARIZE_BUTTON_LABEL, callback_data: `summarize:${tokenA}` },
         ]],
       });
 
+      // Careers-page fallback listing (link: null) with stored description DOES get Summarize button.
       const fallbackJob = {
         organizationName: "Veritree",
         title: "Field Analyst",
@@ -146,7 +166,24 @@ test("routes job cards only to the job feed with UTF-16 exact entities and direc
       assert.equal(second.text, "Veritree\nField Analyst (careers page)");
       assert.deepEqual(second.reply_markup, {
         inline_keyboard: [[
-          { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${token}` },
+          { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${tokenB}` },
+          { text: SUMMARIZE_BUTTON_LABEL, callback_data: `summarize:${tokenB}` },
+        ]],
+      });
+
+      // Direct listing WITHOUT stored job description hides Summarize button.
+      await feed.sendJob({
+        organizationName: "Veritree",
+        title: "Missing Description Role",
+        link: "https://example.com/careers/missing",
+        pageUrl: "https://example.com/careers",
+      });
+
+      const third = messages[2];
+      assert.ok(third);
+      assert.deepEqual(third.reply_markup, {
+        inline_keyboard: [[
+          { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${tokenC}` },
         ]],
       });
     },
@@ -162,7 +199,11 @@ test("formats bookmark removals, wrap-ups, and Style B summaries cleanly", async
     },
     async (): Promise<void> => {
       const { BotClass, messages } = createCapturingBot();
-      const feed = createJobFeedTelegramNotifier({ register: async () => "b".repeat(40) }, BotClass);
+      const feed = createJobFeedTelegramNotifier(
+        { register: async () => "b".repeat(40) },
+        { exists: async () => false },
+        BotClass,
+      );
 
       await feed.sendBookmarkRemoval({
         organizationName: "Veritree",

@@ -1,7 +1,10 @@
 import type { BookmarkStore } from "../bookmarks/store.ts";
 import type { WrapUpBuilder } from "../chat/wrap-up.ts";
+import type { JobDescriptionExtractionTask } from "../integrations/agents.ts";
 import type { InvalidUrlsAlert } from "../integrations/telegram-format.ts";
 import type { JobFeedTelegramNotifier } from "../integrations/telegram.ts";
+import type { JobDescriptionExtractionResult } from "../job-descriptions/schema.ts";
+import type { JobDescriptionStore } from "../job-descriptions/store.ts";
 import type { ExtractedJob } from "./jobs.ts";
 import type { SnapshotComparison } from "../snapshots/compare.ts";
 import type {
@@ -90,6 +93,10 @@ export type ChangeJudge = Readonly<{
   run: (task: ChangeJudgeTask) => Promise<JudgmentResult>;
 }>;
 
+export type JobDescriptionExtractor = Readonly<{
+  run: (task: JobDescriptionExtractionTask) => Promise<JobDescriptionExtractionResult>;
+}>;
+
 export type InvalidUrlsNotifier = Readonly<{
   sendInvalidUrls: (alert: InvalidUrlsAlert) => Promise<void>;
 }>;
@@ -111,6 +118,8 @@ export type PageWatchDependencies = Readonly<{
   zeroJobInspector: Readonly<{
     run: (task: ZeroJobInspectionTask) => Promise<JudgmentResult>;
   }>;
+  jobDescriptionExtractor: JobDescriptionExtractor;
+  jobDescriptions: JobDescriptionStore;
   jobFeed: JobFeedTelegramNotifier;
   wrapUp: WrapUpBuilder;
   bookmarks: BookmarkStore;

@@ -10,8 +10,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
+import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
+import { JOB_DESCRIPTIONS_DIRECTORY_NAME } from "../src/job-descriptions/store.ts";
 import { collectExpiredSnapshots } from "../src/snapshots/collect.ts";
 import { HtmlSnapshotPathSchema } from "../src/page-watch/domain.ts";
 import { discardSnapshotAttempt } from "../src/snapshots/discard-attempt.ts";
@@ -131,6 +133,25 @@ test("derives and saves a legacy zero count without replacing accepted Markdown"
     rmSync(extractor);
     assert.equal(await readSnapshotJobCount(markdown), 0);
     assert.equal(readFileSync(markdown, "utf8"), "Previously accepted Markdown\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("preserves stored job descriptions across snapshot garbage collection", async () => {
+  const { root } = makeSnapshotRoot();
+  const jobDescriptionsDir = join(root, JOB_DESCRIPTIONS_DIRECTORY_NAME);
+  const oldSnapshotNamedFile = join(jobDescriptionsDir, "snapshot-20260801T000000Z.md");
+  const tokenFile = join(jobDescriptionsDir, `${"a".repeat(40)}.md`);
+  try {
+    mkdirSync(jobDescriptionsDir, { recursive: true });
+    writeFileSync(oldSnapshotNamedFile, "Retained even if snapshot-named\n", "utf8");
+    writeFileSync(tokenFile, "---\ntitle: Retained Role\n---\n\nBody\n", "utf8");
+
+    const result = await collectExpiredSnapshots(root, CURRENT_TIME);
+    assert.deepEqual(result, { deletedSnapshots: 0, deletedObjects: 0 });
+    assert.equal(existsSync(oldSnapshotNamedFile), true);
+    assert.equal(existsSync(tokenFile), true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

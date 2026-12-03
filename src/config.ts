@@ -11,6 +11,10 @@ export type ApplicationConfig = Readonly<{
     urlsRange: string;
     lastCheckDateTimeRange: string;
   }>;
+  jobDescriptions: Readonly<{
+    maxTimeSeconds: string;
+    concurrency: number;
+  }>;
   pageChecks: Readonly<{
     concurrency: number;
     jobListingsExtractorAuditIntervalDays: number;
@@ -36,6 +40,10 @@ export const APPLICATION_CONFIG = {
     pollFrequencyRange: "pollFrequency",
     urlsRange: "urls",
     lastCheckDateTimeRange: "lastCheckDateTime",
+  },
+  jobDescriptions: {
+    maxTimeSeconds: "180",
+    concurrency: 2,
   },
   pageChecks: {
     concurrency: 5,
