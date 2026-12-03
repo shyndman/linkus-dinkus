@@ -1,10 +1,16 @@
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { APPLICATION_CONFIG } from "../config.ts";
+import {
+  JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
+  readJobDescriptionExtractionResult,
+  type JobDescriptionExtractionResult,
+} from "../job-descriptions/schema.ts";
 import { errorDetail, logger } from "../logger.ts";
-import { PROJECT_ROOT } from "../runtime.ts";
+import { PROJECT_ROOT, runTool } from "../runtime.ts";
 import {
   JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE,
   readJudgmentResult,
@@ -13,6 +19,16 @@ import {
 import type { JobListingsExtractorTask, ZeroJobInspectionTask } from "../page-watch/ports.ts";
 
 const STYLED_OMP_RUNNER_PATH = resolve(PROJECT_ROOT, "src", "integrations", "run-omp-with-styled-output.ts");
+const JOB_DESCRIPTION_SESSION_PREFIX = "jd-";
+const JOB_DESCRIPTION_SESSION_BYTES = 4;
+const JOB_DESCRIPTION_TEMP_PREFIX = "page-watch-job-description-";
+
+export type JobDescriptionExtractionTask = Readonly<{
+  url: string;
+  title: string;
+  organizationName: string | null;
+  startsOnCareersPage: boolean;
+}>;
 
 type JobListingsExtractorReason = JobListingsExtractorTask["reason"];
 
@@ -238,6 +254,74 @@ export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise
       throw new Error(`Could not read the zero-job inspection judgment: ${detail}`);
     }
   } finally {
+    await rm(resultDirectory, { recursive: true, force: true });
+  }
+}
+
+export function buildJobDescriptionExtractorPrompt(
+  task: JobDescriptionExtractionTask,
+  browserSession: string,
+): string {
+  const navigationGuidance = task.startsOnCareersPage
+    ? "The starting URL is a careers page. Locate the matching job title and navigate to its full job description."
+    : "Open the starting URL to read the job description.";
+
+  return `You are the job description extractor. Do only this role.
+Run all commands from the project root.
+Use \`bin/camou --session ${browserSession}\` for browser navigation and inspection.
+For direct PDF job listings, download the PDF and extract text with \`pdftotext\`.
+${navigationGuidance}
+Extract the actual hiring \`employer\` (not a job board aggregator), the direct \`listingUrl\`, and the full cleaned job description in Markdown.
+When compensation is stated, explicitly record the pay period (e.g., "$80,000–$100,000 CAD/year" or "$42.09–$44.30/hour").
+Use \`null\` for any nullable metadata field (\`department\`, \`location\`, \`workArrangement\`, \`employmentType\`, \`unionStatus\`, \`compensation\`, \`postedDate\`, \`closingDate\`) not stated on the posting.
+Omit disallowed metadata keys: \`organization\`, \`careersPageUrl\`, \`requisitionId\`, \`applicationInstructions\`.
+Call \`submit-job-description\` exactly once with \`status: "extracted"\` or \`status: "unavailable"\`.
+Task: ${JSON.stringify(task)}`;
+}
+
+export async function runJobDescriptionExtractor(
+  task: JobDescriptionExtractionTask,
+): Promise<JobDescriptionExtractionResult> {
+  const session = `${JOB_DESCRIPTION_SESSION_PREFIX}${randomBytes(JOB_DESCRIPTION_SESSION_BYTES).toString("hex")}`;
+  const startedAt = performance.now();
+  const resultDirectory = await mkdtemp(join(tmpdir(), JOB_DESCRIPTION_TEMP_PREFIX));
+  const resultPath = join(resultDirectory, "result.json");
+
+  logger.info("starting the job description extractor.", {
+    title: task.title,
+    organization: task.organizationName,
+    url: task.url,
+    session,
+  });
+
+  try {
+    await runOmpAgent(
+      "high",
+      APPLICATION_CONFIG.jobDescriptions.maxTimeSeconds,
+      buildJobDescriptionExtractorPrompt(task, session),
+      { [JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE]: resultPath },
+    );
+
+    const result = await readJobDescriptionExtractionResult(resultPath);
+    logger.info("the job description extraction is ready.", {
+      title: task.title,
+      status: result.status,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+    return result;
+  } catch (error: unknown) {
+    const detail = errorDetail(error);
+    logger.error("could not extract the job description.", {
+      title: task.title,
+      url: task.url,
+      path: resultPath,
+      error: detail,
+    });
+    throw new Error(`Could not extract the job description for "${task.title}": ${detail}`);
+  } finally {
+    await runTool("bin/camou", ["--session", session, "close"]).catch((error: unknown): void => {
+      logger.warn("could not close the job description browser session.", { session, error: errorDetail(error) });
+    });
     await rm(resultDirectory, { recursive: true, force: true });
   }
 }

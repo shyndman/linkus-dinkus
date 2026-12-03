@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-const JobUrlSchema = z.url().refine((value) => {
+export const JobUrlSchema = z.url().refine((value) => {
   const protocol = new URL(value).protocol;
   return protocol === "https:" || protocol === "http:";
 }, "The job link must use HTTP or HTTPS.");
+
+export const JOB_TOKEN_LENGTH = 40;
+export const JobTokenSchema = z.string().regex(/^[a-f0-9]{40}$/);
 
 export const ExtractedJobSchema = z.strictObject({
   title: z.string().trim().min(1),
@@ -26,4 +29,8 @@ export function identifyJob(organizationName: string, pageUrl: string, job: Extr
 
 export function jobIdentityKey(job: JobIdentity): string {
   return createHash("sha256").update(JSON.stringify([job.organizationName, job.title, job.link])).digest("hex");
+}
+
+export function jobToken(job: JobIdentity): string {
+  return jobIdentityKey(job).slice(0, JOB_TOKEN_LENGTH);
 }

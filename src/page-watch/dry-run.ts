@@ -3,9 +3,18 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { BookmarkStore, JobObservation } from "../bookmarks/store.ts";
 import { formatFactualSummary } from "../chat/wrap-up.ts";
-import { runJobListingsExtractor, runZeroJobInspection } from "../integrations/agents.ts";
+import {
+  runJobDescriptionExtractor,
+  runJobListingsExtractor,
+  runZeroJobInspection,
+} from "../integrations/agents.ts";
 import { runChangeJudge } from "../integrations/change-judge.ts";
 import type { PageIncidentAlert, PageRecoveryAlert } from "../integrations/telegram-format.ts";
+import {
+  JOB_DESCRIPTIONS_DIRECTORY_NAME,
+  createJobDescriptionStore,
+  type JobDescriptionStore,
+} from "../job-descriptions/store.ts";
 import { logger } from "../logger.ts";
 import {
   DEFAULT_SNAPSHOTS_ROOT,
@@ -31,7 +40,7 @@ import {
   HtmlSnapshotPathSchema,
   OrganizationNameSchema,
 } from "./domain.ts";
-import type { JobIdentity } from "./jobs.ts";
+import { jobToken, type JobIdentity } from "./jobs.ts";
 import { readOrganizationName } from "./organization-name.ts";
 import type { OrganizationStore, PageWatchDependencies, SnapshotStore } from "./ports.ts";
 import { recordUrlResult, type PageHealthNotifier } from "./record-result.ts";
@@ -41,6 +50,7 @@ const DRY_RUN_TEMP_PREFIX = "linkus-dry-run-";
 const SNAPSHOTS_DIRECTORY_NAME = "snapshots";
 const EXCLUDED_SNAPSHOT_ENTRIES: ReadonlySet<string> = new Set([
   "bookmarks",
+  JOB_DESCRIPTIONS_DIRECTORY_NAME,
   "page-watch.log",
   "last-quip-date.txt",
 ]);
@@ -167,13 +177,17 @@ function createDryRunAdminNotifier(): PageHealthNotifier {
   };
 }
 
-function createDryRunJobFeedNotifier(): PageWatchDependencies["jobFeed"] {
+function createDryRunJobFeedNotifier(
+  jobDescriptions: Pick<JobDescriptionStore, "exists">,
+): PageWatchDependencies["jobFeed"] {
   return {
     sendJob: async (job: JobIdentity): Promise<void> => {
+      const hasJobDescription = await jobDescriptions.exists(jobToken(job));
       logger.info("[dry-run] would send a job card to the job feed.", {
         organization: job.organizationName,
         title: job.title,
         link: job.link,
+        hasJobDescription,
       });
     },
     sendBookmarkRemoval: async (job: JobIdentity): Promise<void> => {
@@ -193,6 +207,7 @@ export function createDryRunPageWatchDependencies(snapshotRoot: string): PageWat
     getUrlSnapshotDirectory(url, snapshotRoot)
   );
   const dryRunAdminNotifier = createDryRunAdminNotifier();
+  const jobDescriptions = createJobDescriptionStore(snapshotRoot);
 
   return {
     pageState: {
@@ -210,7 +225,9 @@ export function createDryRunPageWatchDependencies(snapshotRoot: string): PageWat
     jobListingsExtractor: { run: runJobListingsExtractor },
     changeJudge: { run: runChangeJudge },
     zeroJobInspector: { run: runZeroJobInspection },
-    jobFeed: createDryRunJobFeedNotifier(),
+    jobDescriptionExtractor: { run: runJobDescriptionExtractor },
+    jobDescriptions,
+    jobFeed: createDryRunJobFeedNotifier(jobDescriptions),
     wrapUp: {
       build: async (summary) => ({ summaryLine: formatFactualSummary(summary), quip: null }),
     },

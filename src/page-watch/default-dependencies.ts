@@ -1,8 +1,13 @@
 import { createBookmarkStore } from "../bookmarks/store.ts";
 import { createWrapUpBuilder } from "../chat/wrap-up.ts";
-import { runJobListingsExtractor, runZeroJobInspection } from "../integrations/agents.ts";
+import {
+  runJobDescriptionExtractor,
+  runJobListingsExtractor,
+  runZeroJobInspection,
+} from "../integrations/agents.ts";
 import { runChangeJudge } from "../integrations/change-judge.ts";
 import { createJobFeedTelegramNotifier } from "../integrations/telegram.ts";
+import { createJobDescriptionStore } from "../job-descriptions/store.ts";
 import { capturePage } from "../snapshots/capture.ts";
 import {
   jobListingsExtractorAuditDue,
@@ -24,6 +29,7 @@ import { getUrlState } from "./url-state.ts";
 
 export function createDefaultPageWatchDependencies(): PageWatchDependencies {
   const bookmarks = createBookmarkStore();
+  const jobDescriptions = createJobDescriptionStore();
   return {
     pageState: {
       classify: getUrlState,
@@ -56,7 +62,9 @@ export function createDefaultPageWatchDependencies(): PageWatchDependencies {
     jobListingsExtractor: { run: runJobListingsExtractor },
     changeJudge: { run: runChangeJudge },
     zeroJobInspector: { run: runZeroJobInspection },
-    jobFeed: createJobFeedTelegramNotifier(bookmarks),
+    jobDescriptionExtractor: { run: runJobDescriptionExtractor },
+    jobDescriptions,
+    jobFeed: createJobFeedTelegramNotifier(bookmarks, jobDescriptions),
     wrapUp: createWrapUpBuilder(),
     bookmarks,
     retryClock: {

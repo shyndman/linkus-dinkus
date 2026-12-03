@@ -5,7 +5,14 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { errorDetail, logger } from "../logger.ts";
-import { ExtractedJobSchema, JobIdentitySchema, jobIdentityKey, type ExtractedJob, type JobIdentity } from "../page-watch/jobs.ts";
+import {
+  ExtractedJobSchema,
+  JobIdentitySchema,
+  JobTokenSchema,
+  jobToken,
+  type ExtractedJob,
+  type JobIdentity,
+} from "../page-watch/jobs.ts";
 import { PROJECT_ROOT } from "../runtime.ts";
 
 export type JobObservation = Readonly<{
@@ -40,8 +47,6 @@ const SaveResultSchema = z.enum(["saved", "already-saved", "unavailable"]);
 const RemoveResultSchema = z.enum(["removed", "not-saved", "unavailable"]);
 const LookupResultSchema = JobIdentitySchema.nullable();
 const RemovalsSchema = z.array(z.strictObject({ id: z.string().min(1), job: JobIdentitySchema }));
-const TokenSchema = z.string().regex(/^[a-f0-9]{40}$/);
-const TOKEN_LENGTH = 40;
 const executeFile = promisify(execFile);
 const HELPER_PATH = resolve(PROJECT_ROOT, "src/bookmarks/store.py");
 const STATE_DIRECTORY = resolve(PROJECT_ROOT, "snapshots/bookmarks");
@@ -75,13 +80,13 @@ export function createBookmarkStore(): BookmarkStore {
     initialize: async () => { await call({ action: "initialize" }); },
     register: async (input) => {
       const job = JobIdentitySchema.parse(input);
-      const token = jobIdentityKey(job).slice(0, TOKEN_LENGTH);
+      const token = jobToken(job);
       await call({ action: "register", token, job });
       return token;
     },
-    save: async (token) => SaveResultSchema.parse(await call({ action: "save", token: TokenSchema.parse(token) })),
-    remove: async (token) => RemoveResultSchema.parse(await call({ action: "remove", token: TokenSchema.parse(token) })),
-    lookup: async (token) => LookupResultSchema.parse(await call({ action: "lookup", token: TokenSchema.parse(token) })),
+    save: async (token) => SaveResultSchema.parse(await call({ action: "save", token: JobTokenSchema.parse(token) })),
+    remove: async (token) => RemoveResultSchema.parse(await call({ action: "remove", token: JobTokenSchema.parse(token) })),
+    lookup: async (token) => LookupResultSchema.parse(await call({ action: "lookup", token: JobTokenSchema.parse(token) })),
     observe: async (observation) => { await call({ action: "observe", observation: ObservationSchema.parse(observation) }); },
     pendingRemovals: async () => RemovalsSchema.parse(await call({ action: "pending-removals" })),
     acknowledgeRemoval: async (id) => { await call({ action: "acknowledge-removal", id }); },

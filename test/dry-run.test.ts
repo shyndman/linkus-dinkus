@@ -4,11 +4,15 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import test from "node:test";
 import { parsePageWatchArguments } from "../src/page-watch/main.ts";
+import { runJobDescriptionExtractor } from "../src/integrations/agents.ts";
+import { buildJobDescriptionDocument } from "../src/job-descriptions/schema.ts";
+import { JOB_DESCRIPTIONS_DIRECTORY_NAME } from "../src/job-descriptions/store.ts";
 import {
   createDryRunPageWatchDependencies,
   prepareDryRunWorkspace,
 } from "../src/page-watch/dry-run.ts";
 import { HtmlSnapshotPathSchema, WatchedUrlSchema } from "../src/page-watch/domain.ts";
+import { jobToken } from "../src/page-watch/jobs.ts";
 import { readConfigurationAndWriteTimestamp } from "../src/page-watch/run.ts";
 import { getUrlSnapshotDirectory, pathExists } from "../src/runtime.ts";
 import { storeHtmlSnapshot } from "../src/snapshots/capture.ts";
@@ -152,6 +156,62 @@ exec node --import tsx "$script_dir/extract.ts" "$@"
     });
     assert.deepEqual(await dependencies.bookmarks.pendingRemovals(), []);
     await dependencies.snapshots.collectExpired();
+  } finally {
+    await rm(sourceRoot, { recursive: true, force: true });
+    if (workspaceRoot !== null) await rm(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+test("excludes production job-descriptions from dry-run copy and isolates dry-run writes", async (): Promise<void> => {
+  const sourceRoot = await mkdtemp(join(tmpdir(), "linkus-dry-run-jd-source-"));
+  let workspaceRoot: string | null = null;
+  try {
+    const job = {
+      organizationName: "Example",
+      title: "Role One",
+      link: "https://jobs.example/role-1",
+      pageUrl: "https://jobs.example/openings",
+    };
+    const token = jobToken(job);
+    const sourceJdDir = join(sourceRoot, JOB_DESCRIPTIONS_DIRECTORY_NAME);
+    await mkdir(sourceJdDir, { recursive: true });
+    const sourceJdFile = join(sourceJdDir, `${token}.md`);
+    await writeFile(sourceJdFile, "Production job description\n", "utf8");
+
+    const workspace = await prepareDryRunWorkspace(sourceRoot);
+    workspaceRoot = workspace.rootDirectory;
+
+    assert.equal(await pathExists(join(workspace.snapshotRoot, JOB_DESCRIPTIONS_DIRECTORY_NAME)), false);
+
+    const dependencies = createDryRunPageWatchDependencies(workspace.snapshotRoot);
+    assert.equal(dependencies.jobDescriptionExtractor.run, runJobDescriptionExtractor);
+    assert.equal(dependencies.jobDescriptions.directory, join(workspace.snapshotRoot, JOB_DESCRIPTIONS_DIRECTORY_NAME));
+    assert.equal(await dependencies.jobDescriptions.exists(token), false);
+
+    await dependencies.jobDescriptions.write(
+      token,
+      buildJobDescriptionDocument(
+        {
+          title: job.title,
+          employer: job.organizationName,
+          listingUrl: job.link,
+          department: null,
+          location: null,
+          workArrangement: null,
+          employmentType: null,
+          unionStatus: null,
+          compensation: null,
+          postedDate: null,
+          closingDate: null,
+        },
+        "Dry-run extracted body",
+        new Date("2026-12-03T18:00:00.000Z"),
+      ),
+    );
+
+    assert.equal(await dependencies.jobDescriptions.exists(token), true);
+    assert.equal(await readFile(sourceJdFile, "utf8"), "Production job description\n");
+    await dependencies.jobFeed.sendJob(job);
   } finally {
     await rm(sourceRoot, { recursive: true, force: true });
     if (workspaceRoot !== null) await rm(workspaceRoot, { recursive: true, force: true });
