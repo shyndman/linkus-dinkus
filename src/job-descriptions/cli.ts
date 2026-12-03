@@ -13,6 +13,8 @@ import {
   type JobDescriptionExtractionResult,
 } from "./schema.ts";
 
+const EXPECTED_ARGUMENT_COUNT = 2;
+
 export type ExtractJobDescriptionArguments = Readonly<{
   url: string;
   title: string;
@@ -26,7 +28,7 @@ export type ExtractJobDescriptionDependencies = Readonly<{
 export function parseExtractJobDescriptionArguments(
   argv: readonly string[],
 ): ExtractJobDescriptionArguments {
-  if (argv.length !== 2) {
+  if (argv.length !== EXPECTED_ARGUMENT_COUNT) {
     throw new Error("Usage: bin/extract-job-description <url> <job-title>");
   }
 

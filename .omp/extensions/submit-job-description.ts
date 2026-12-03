@@ -1,9 +1,11 @@
-import { rename, rm, writeFile } from "node:fs/promises";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import {
   JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
   JobDescriptionExtractionResultSchema,
+  type JobDescriptionExtractionResult,
 } from "../../src/job-descriptions/schema.ts";
+import { errorDetail, logger } from "../../src/logger.ts";
+import { writeTextFileAtomically } from "../../src/runtime.ts";
 
 function buildToolParameters(z: ExtensionAPI["zod"]) {
   return z.object({
@@ -42,17 +44,58 @@ function buildToolParameters(z: ExtensionAPI["zod"]) {
   });
 }
 
-async function writeResultAtomically(resultPath: string, payload: unknown): Promise<void> {
-  const temporaryPath = `${resultPath}.${process.pid}.tmp`;
+async function saveSubmittedResult(resultPath: string, result: JobDescriptionExtractionResult): Promise<void> {
+  logger.debug("writing the submitted job description result.", {
+    status: result.status,
+    path: resultPath,
+  });
+
   try {
-    await writeFile(temporaryPath, `${JSON.stringify(payload)}\n`, { encoding: "utf8", flag: "wx" });
-    await rename(temporaryPath, resultPath);
+    await writeTextFileAtomically(resultPath, `${JSON.stringify(result)}\n`);
   } catch (error: unknown) {
-    await rm(temporaryPath, { force: true }).catch(() => undefined);
-    const detail = error instanceof Error ? error.message : String(error);
-    console.error("could not save the job description result.", { error: detail });
+    const detail = errorDetail(error);
+    logger.error("could not save the job description result.", {
+      path: resultPath,
+      error: detail,
+    });
     throw new Error(`Could not save the job description result: ${detail}`);
   }
+
+  logger.info("submitted the job description result.", {
+    status: result.status,
+    path: resultPath,
+  });
+}
+
+async function executeSubmitJobDescription(
+  _toolCallId: string,
+  params: unknown,
+  signal?: AbortSignal,
+): Promise<Readonly<{
+  content: readonly Readonly<{ type: "text"; text: string }>[];
+  details: Readonly<{ submitted: true; status: JobDescriptionExtractionResult["status"] }>;
+}>> {
+  if (signal?.aborted) {
+    logger.warn("job description submission was canceled.");
+    throw new Error("Job description submission was canceled.");
+  }
+
+  const result = JobDescriptionExtractionResultSchema.parse(params);
+  const resultPath = process.env[JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE];
+
+  if (resultPath === undefined) {
+    logger.error("the job description result path is missing.", {
+      environmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
+    });
+    throw new Error(`Missing required environment variable: ${JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE}`);
+  }
+
+  await saveSubmittedResult(resultPath, result);
+
+  return {
+    content: [{ type: "text", text: "Job description extraction result submitted." }],
+    details: { submitted: true, status: result.status },
+  };
 }
 
 export default function submitJobDescriptionExtension(pi: ExtensionAPI): void {
@@ -63,22 +106,6 @@ export default function submitJobDescriptionExtension(pi: ExtensionAPI): void {
     parameters: buildToolParameters(pi.zod),
     approval: "write",
     loadMode: "essential",
-    async execute(_toolCallId: string, params: unknown, signal?: AbortSignal) {
-      if (signal?.aborted) throw new Error("Job description submission was canceled.");
-
-      const result = JobDescriptionExtractionResultSchema.parse(params);
-      const resultPath = process.env[JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE];
-      if (resultPath === undefined) {
-        console.error("the job description result path is missing.");
-        throw new Error(`Missing required environment variable: ${JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE}`);
-      }
-
-      await writeResultAtomically(resultPath, result);
-
-      return {
-        content: [{ type: "text", text: "Job description extraction result submitted." }],
-        details: { submitted: true, status: result.status },
-      };
-    },
+    execute: executeSubmitJobDescription,
   });
 }
