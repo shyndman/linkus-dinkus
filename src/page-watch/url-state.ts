@@ -23,7 +23,7 @@ export async function getUrlState(
 ): Promise<UrlStateResult> {
   const snapshotDirectory = await getUrlSnapshotDirectory(url, snapshotRoot);
   const extractorPath = join(snapshotDirectory, "extract");
-  logger.debug("checking whether this page has a usable saved extractor.");
+  logger.debug("checking whether this page has a usable saved job listings extractor.");
   let state: UrlState;
 
   if (!(await pathExists(snapshotDirectory))) {

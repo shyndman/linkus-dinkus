@@ -1,10 +1,13 @@
 import { createBookmarkStore } from "../bookmarks/store.ts";
 import { createWrapUpBuilder } from "../chat/wrap-up.ts";
-import { runExtractorAgent, runZeroJobInspection } from "../integrations/agents.ts";
+import { runJobListingsExtractor, runZeroJobInspection } from "../integrations/agents.ts";
 import { runChangeJudge } from "../integrations/change-judge.ts";
 import { createJobFeedTelegramNotifier } from "../integrations/telegram.ts";
 import { capturePage } from "../snapshots/capture.ts";
-import { extractorAuditDue, recordExtractorAudit } from "../snapshots/extractor-audit.ts";
+import {
+  jobListingsExtractorAuditDue,
+  recordJobListingsExtractorAudit,
+} from "../snapshots/job-listings-extractor-audit.ts";
 import { collectExpiredSnapshots } from "../snapshots/collect.ts";
 import { compareSnapshots } from "../snapshots/compare.ts";
 import { discardSnapshotAttempt } from "../snapshots/discard-attempt.ts";
@@ -40,14 +43,17 @@ export function createDefaultPageWatchDependencies(): PageWatchDependencies {
       },
       discardAttempt: discardSnapshotAttempt,
     },
-    extractorAudits: { isDue: extractorAuditDue, recordSuccess: recordExtractorAudit },
+    jobListingsExtractorAudits: {
+      isDue: jobListingsExtractorAuditDue,
+      recordSuccess: recordJobListingsExtractorAudit,
+    },
     organizations: {
       read: async (snapshotDirectory) => {
         const name = await readOrganizationName(snapshotDirectory);
         return name === null ? null : OrganizationNameSchema.parse(name);
       },
     },
-    extractorAgent: { run: runExtractorAgent },
+    jobListingsExtractor: { run: runJobListingsExtractor },
     changeJudge: { run: runChangeJudge },
     zeroJobInspector: { run: runZeroJobInspection },
     jobFeed: createJobFeedTelegramNotifier(bookmarks),
