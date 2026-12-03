@@ -157,27 +157,29 @@ export async function runJobListingsExtractor(task: JobListingsExtractorTask): P
   const messages = JOB_LISTINGS_EXTRACTOR_RUN_MESSAGES[task.reason];
 
   logger.info(messages.start, { snapshot: basename(task.currentSnapshot) });
-  await runOmpAgent(
-    DEFAULT_AGENT_THINKING,
-    APPLICATION_CONFIG.agents.jobListingsExtractorMaxTimeSeconds,
-    buildJobListingsExtractorPrompt(task),
-    {
-      role: JOB_LISTINGS_EXTRACTOR_ROLES[task.reason],
-      traceName: POLL_TRACE_NAME,
-      input: task,
-      metadata: { reason: task.reason, url: task.url },
-    },
-  );
-  const durationMs = Math.round(performance.now() - startedAt);
-  recordLlmCallBestEffort({
-    pageSlug: null,
-    purpose: "extractor",
-    model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
-    inputTokens: 0,
-    outputTokens: 0,
-    durationMs,
-  });
-  logger.info(messages.finish, { durationMs });
+  try {
+    await runOmpAgent(
+      DEFAULT_AGENT_THINKING,
+      APPLICATION_CONFIG.agents.jobListingsExtractorMaxTimeSeconds,
+      buildJobListingsExtractorPrompt(task),
+      {
+        role: JOB_LISTINGS_EXTRACTOR_ROLES[task.reason],
+        traceName: POLL_TRACE_NAME,
+        input: task,
+        metadata: { reason: task.reason, url: task.url },
+      },
+    );
+  } finally {
+    recordLlmCallBestEffort({
+      pageSlug: null,
+      purpose: "extractor",
+      model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
+      inputTokens: 0,
+      outputTokens: 0,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+  }
+  logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
 }
 
 export function buildJobListingsExtractorPrompt(task: JobListingsExtractorTask): string {
@@ -356,22 +358,25 @@ async function runAgentWithResultFile<T>(options: AgentResultRunOptions<T>): Pro
   const startedAt = performance.now();
 
   try {
-    const { rootSpanId } = await runOmpAgent(
-      DEFAULT_AGENT_THINKING,
-      options.maxTimeSeconds,
-      options.prompt,
-      options.telemetry,
-      { [options.resultEnvironmentVariable]: resultPath },
-    );
-
-    recordLlmCallBestEffort({
-      pageSlug: null,
-      purpose: options.purpose,
-      model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
-      inputTokens: 0,
-      outputTokens: 0,
-      durationMs: Math.round(performance.now() - startedAt),
-    });
+    let rootSpanId: string | undefined;
+    try {
+      ({ rootSpanId } = await runOmpAgent(
+        DEFAULT_AGENT_THINKING,
+        options.maxTimeSeconds,
+        options.prompt,
+        options.telemetry,
+        { [options.resultEnvironmentVariable]: resultPath },
+      ));
+    } finally {
+      recordLlmCallBestEffort({
+        pageSlug: null,
+        purpose: options.purpose,
+        model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
+        inputTokens: 0,
+        outputTokens: 0,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
+    }
 
     return await options.readResult(resultPath, rootSpanId);
   } finally {

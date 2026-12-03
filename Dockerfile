@@ -98,6 +98,7 @@ COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml AGENTS.md omp.yml ts
 COPY .omp/mcp.container.json .omp/mcp.json
 COPY .omp/extensions/ .omp/extensions/
 COPY bin/ bin/
+COPY migrations/ migrations/
 COPY src/ src/
 COPY service/*.py service/
 COPY service/templates/ service/templates/
@@ -114,4 +115,4 @@ ENV WEB_PORT=8080
 EXPOSE 8080
 
 USER linkus-dinkus
-CMD ["/opt/linkus-dinkus/service/.venv/bin/python", "/opt/linkus-dinkus/service/linkus_service.py"]
+CMD ["/bin/sh", "-c", "/opt/linkus-dinkus/service/.venv/bin/python /opt/linkus-dinkus/service/migrate_db.py && exec /opt/linkus-dinkus/service/.venv/bin/python /opt/linkus-dinkus/service/linkus_service.py"]

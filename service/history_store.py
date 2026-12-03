@@ -1,14 +1,25 @@
-"""SQLite run-history store shared between the Python supervisor and TypeScript page-watch runs."""
+"""SQLite run-history store shared between the Python supervisor and TypeScript page-watch runs.
+
+The database lives at `snapshots/page-watch.sqlite` in WAL mode so the Python
+supervisor and dashboard can read concurrently while the Node/TypeScript
+page-watch child process appends `page_checks` and `llm_calls` rows.
+
+Schema evolution is managed by numbered `.sql` files in `migrations/` (for
+example `0001_initial.sql`), applied in ascending order and tracked via
+SQLite's built-in `PRAGMA user_version`.
+"""
 
 import datetime as dt
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import structlog
+
+from migrate_db import DEFAULT_MIGRATIONS_DIR, latest_schema_version
 
 log: structlog.stdlib.BoundLogger = structlog.stdlib.get_logger()
 
@@ -21,61 +32,11 @@ DEFAULT_PAGE_HISTORY_LIMIT = 30
 type RunStatus = Literal["running", "succeeded", "failed", "timed_out"]
 type PageCheckOutcome = Literal["unchanged", "changed", "initial", "failed"]
 
-SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS runs (
-  id TEXT PRIMARY KEY,
-  started_at TEXT NOT NULL,
-  finished_at TEXT,
-  duration_ms INTEGER,
-  status TEXT NOT NULL,
-  exit_status INTEGER,
-  page_count INTEGER NOT NULL DEFAULT 0,
-  succeeded_count INTEGER NOT NULL DEFAULT 0,
-  failed_count INTEGER NOT NULL DEFAULT 0,
-  changed_count INTEGER NOT NULL DEFAULT 0,
-  log_tail TEXT
-);
-
-CREATE TABLE IF NOT EXISTS page_checks (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-  url TEXT NOT NULL,
-  slug TEXT NOT NULL,
-  organization_name TEXT,
-  started_at TEXT NOT NULL,
-  finished_at TEXT NOT NULL,
-  duration_ms INTEGER NOT NULL,
-  attempts INTEGER NOT NULL,
-  outcome TEXT NOT NULL,
-  judgment_state TEXT,
-  consecutive_failures INTEGER NOT NULL DEFAULT 0,
-  incident_active INTEGER NOT NULL DEFAULT 0,
-  error_message TEXT,
-  error_stack TEXT,
-  log_excerpt TEXT
-);
-
-CREATE TABLE IF NOT EXISTS llm_calls (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-  page_slug TEXT,
-  purpose TEXT NOT NULL,
-  model TEXT NOT NULL,
-  input_tokens INTEGER NOT NULL DEFAULT 0,
-  output_tokens INTEGER NOT NULL DEFAULT 0,
-  duration_ms INTEGER NOT NULL,
-  created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_runs_started_at ON runs(started_at DESC);
-CREATE INDEX IF NOT EXISTS idx_page_checks_run_id ON page_checks(run_id);
-CREATE INDEX IF NOT EXISTS idx_page_checks_slug_finished ON page_checks(slug, finished_at DESC);
-CREATE INDEX IF NOT EXISTS idx_llm_calls_run_id ON llm_calls(run_id);
-"""
-
 
 @dataclass(frozen=True)
 class RunRecord:
+    """One execution of page-watching across all configured career pages."""
+
     id: str
     started_at: str
     finished_at: str | None
@@ -94,6 +55,8 @@ class RunRecord:
 
 @dataclass(frozen=True)
 class PageCheckRecord:
+    """Result of checking one employer's career page during a Run, including retries."""
+
     id: int
     run_id: str
     url: str
@@ -114,6 +77,8 @@ class PageCheckRecord:
 
 @dataclass(frozen=True)
 class PageSummary:
+    """Latest status of a watched career page, aggregated across historical Page checks."""
+
     slug: str
     url: str
     organization_name: str | None
@@ -128,6 +93,8 @@ class PageSummary:
 
 @dataclass(frozen=True)
 class LlmCallRecord:
+    """One LLM invocation recorded during a Run (direct AI SDK call or omp agent)."""
+
     id: int
     run_id: str
     page_slug: str | None
@@ -141,6 +108,8 @@ class LlmCallRecord:
 
 @dataclass(frozen=True)
 class LlmUsageSummary:
+    """Per-(purpose, model) rollup of LLM calls shown on the Run detail page."""
+
     purpose: str
     model: str
     call_count: int
@@ -205,13 +174,20 @@ def _row_to_llm_call(row: sqlite3.Row) -> LlmCallRecord:
 
 
 class HistoryStore:
-    def __init__(self, database_path: Path) -> None:
+    """Manages SQLite persistence and retention for page-watch Runs and Page checks.
+
+    Expects `bin/migrate-db` to have already migrated the database; raises
+    `RuntimeError` on startup if `PRAGMA user_version` does not match the
+    latest migration version.
+    """
+
+    def __init__(self, database_path: Path, migrations_dir: Path = DEFAULT_MIGRATIONS_DIR) -> None:
         self.database_path: Path = database_path
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self._init_schema()
+        self.expected_schema_version: int = latest_schema_version(migrations_dir)
+        self._verify_schema_version()
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self) -> Generator[sqlite3.Connection]:
         connection = sqlite3.connect(self.database_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000)
         connection.row_factory = sqlite3.Row
         _ = connection.execute("PRAGMA journal_mode = WAL;")
@@ -222,9 +198,21 @@ class HistoryStore:
         finally:
             connection.close()
 
-    def _init_schema(self) -> None:
+    def _verify_schema_version(self) -> None:
+        if not self.database_path.exists():
+            raise RuntimeError(
+                f"Run-history database does not exist at {self.database_path}. Run bin/migrate-db first."
+            )
+
         with self._connect() as connection:
-            _ = connection.executescript(SCHEMA_SQL)
+            version_row = connection.execute("PRAGMA user_version").fetchone()
+            current_version = int(version_row[0]) if version_row is not None else 0
+
+        if current_version != self.expected_schema_version:
+            raise RuntimeError(
+                f"Run-history database schema version mismatch at {self.database_path}: "
+                f"found {current_version}, expected {self.expected_schema_version}. Run bin/migrate-db."
+            )
 
     def start_run(self, run_id: str, started_at: str) -> None:
         with self._connect() as connection:
