@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.24.0",
+  "scripts": {
+    "test": "node --import tsx --test test/*.test.ts"
+  },
   "dependencies": {
     "@ai-sdk/openai-compatible": "3.0.80",
     "@modelcontextprotocol/client": "2.0.0",
