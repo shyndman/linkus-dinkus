@@ -3,7 +3,10 @@ import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { SITE_LOG_TAG_ENVIRONMENT_VARIABLE } from "../src/logger.ts";
+import {
+  LOG_FORMAT_ENVIRONMENT_VARIABLE,
+  SITE_LOG_TAG_ENVIRONMENT_VARIABLE,
+} from "../src/logger.ts";
 
 const LOG_PROGRAM =
   'import("./src/logger.ts").then(({ logger }) => logger.info("checked https://example.com/jobs?token=secret.", { url: "https://example.com/jobs?location=Toronto#open" }))';
@@ -34,4 +37,31 @@ test("formats the site tag and elides URL queries", (): void => {
     stripVTControlCharacters(result.stderr),
     /^\d+:\d{2}\.\d{3} \[info\] \(example\.com\) checked https:\/\/example\.com\/jobs\?… url: https:\/\/example\.com\/jobs\?…\n$/,
   );
+});
+
+test("formats structured JSON logs when LOG_FORMAT is json", (): void => {
+  const result: SpawnSyncReturns<string> = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--eval", LOG_PROGRAM],
+    {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        [LOG_FORMAT_ENVIRONMENT_VARIABLE]: "json",
+        [SITE_LOG_TAG_ENVIRONMENT_VARIABLE]: "example.com",
+      },
+    },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, stripVTControlCharacters(result.stderr));
+
+  const entry = JSON.parse(result.stderr) as Record<string, unknown>;
+  assert.equal(typeof entry.timestamp, "string");
+  assert.ok(!Number.isNaN(Date.parse(entry.timestamp as string)));
+  assert.equal(entry.level, "info");
+  assert.equal(entry.site, "example.com");
+  assert.equal(entry.message, "checked https://example.com/jobs?…");
+  assert.equal(entry.url, "https://example.com/jobs?…");
 });
