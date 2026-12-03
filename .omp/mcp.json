@@ -14,6 +14,17 @@
         "run",
         "spreadsheet-mcp"
       ]
+    },
+    "grafana": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--script",
+        "scripts/mcp_grafana.py"
+      ],
+      "env": {
+        "GRAFANA_URL": "https://grafana.don.haus"
+      }
     }
   }
 }
