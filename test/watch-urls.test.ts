@@ -63,7 +63,6 @@ type DependencyOverrides = Readonly<{
   inspectZeroJobs: (task: ZeroJobInspectionTask) => Promise<JudgmentResult>;
   readJobs: (snapshot: string) => Promise<readonly ExtractedJob[]>;
   sendJobNotification: (job: JobIdentity) => Promise<void>;
-  sendNotification: (text: string) => Promise<void>;
   recordResult: (url: string, result: "success" | "failure", detail: string | null) => Promise<void>;
   collectExpiredSnapshots: () => Promise<void>;
   discardSnapshotAttempt: (snapshot: string) => Promise<void>;
@@ -101,9 +100,6 @@ function makeDependencies(
   const runJudgeAgent = overrides.runJudgeAgent ?? (async () => {
     calls.push("judge-agent");
     return { state: "not-matched" as const };
-  });
-  const sendNotification = overrides.sendNotification ?? (async (text: string) => {
-    calls.push(`send-notification:${text}`);
   });
   const recordResult = overrides.recordResult ?? (async (_url: string, result: "success" | "failure") => {
     calls.push(`record-${result}`);
@@ -157,9 +153,6 @@ function makeDependencies(
       sendJob: overrides.sendJobNotification ?? (async (job, options) => {
         calls.push(`send-job:${job.organizationName}:${job.title}:${job.link}${options?.silent ? ":silent" : ""}`);
       }),
-      sendPageUpdate: async (update, options) => {
-        await sendNotification(`${update.organizationName}\n${update.text}${options?.silent ? ":silent" : ""}`);
-      },
       sendBookmarkRemoval: async (job, options) => {
         calls.push(`send-removal:${job.organizationName}:${job.title}${options?.silent ? ":silent" : ""}`);
       },
@@ -169,7 +162,7 @@ function makeDependencies(
     },
     wrapUp: {
       build: async (summary) => ({
-        summaryLine: `${summary.addedJobs.length} jobs/${summary.pageUpdates.length} updates/${summary.removedBookmarks.length} removals`,
+        summaryLine: `${summary.addedJobs.length} jobs/${summary.removedBookmarks.length} removals`,
         quip: null,
       }),
     },
@@ -597,7 +590,7 @@ test("accepts zero-job baselines and stable empty pages without inspection", asy
   assert.ok(!calls.some(call => call.startsWith("send-notification:")));
 });
 
-test("inspects a drop to zero and reports confirmed closure even for a new-job trigger", async () => {
+test("inspects a drop to zero and accepts confirmed closure without running the change judge", async () => {
   const calls: string[] = [];
   const operations = makeDependencies(calls, {
     compareSnapshots: async () => CHANGED_COMPARISON,
@@ -611,7 +604,7 @@ test("inspects a drop to zero and reports confirmed closure even for a new-job t
   });
   const results = await watchUrls({ urls: [URL], notificationTrigger: "new jobs only" }, operations);
   assert.equal(results[0]?.judgment?.state, "matched");
-  assert.ok(calls.some(call => call.includes("No jobs remain.") && call.startsWith("send-notification:")));
+  assert.ok(!calls.some(call => call.startsWith("send-job:")));
 });
 
 test("discards every unresolved zero capture and accepts the previous count on recovery", async () => {
@@ -717,7 +710,7 @@ test("silences messages after the first in a burst and sends a trailing wrap-up 
     [
       "send-job:Example Company:Role A:https://example.com/jobs/a",
       "send-job:Example Company:Role B:https://example.com/jobs/b:silent",
-      "send-wrap-up:2 jobs/0 updates/0 removals:flat:silent",
+      "send-wrap-up:2 jobs/0 removals:flat:silent",
     ],
   );
 });

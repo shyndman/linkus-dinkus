@@ -42,12 +42,6 @@ export type JobCardButtonState = Readonly<{
   summarize: SummarizeButtonState;
 }>;
 
-export type PageUpdateNotice = Readonly<{
-  organizationName: string;
-  pageUrl: string;
-  text: string;
-}>;
-
 export type ProcessFailureAlert = Readonly<{
   name: string;
   exitStatus: string | null;
@@ -195,20 +189,6 @@ export function formatJobCardMessage(job: JobIdentity): TelegramMessage {
     builder.append(FALLBACK_LINK_SUFFIX);
   }
 
-  return builder.build();
-}
-
-export function formatPageUpdateMessage(update: PageUpdateNotice): TelegramMessage {
-  const builder = new TelegramMessageBuilder();
-  builder
-    .append("📋 ")
-    .bold("Page update")
-    .append("\n")
-    .bold(update.organizationName)
-    .append("\n")
-    .appendLinkified(update.text)
-    .append("\n")
-    .link("Careers page", update.pageUrl);
   return builder.build();
 }
 

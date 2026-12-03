@@ -197,7 +197,10 @@ async function inspectJobCount(
     logger.warn("the zero-job capture remains unresolved.", { previousJobCount, error: detail });
     throw new Error(detail);
   }
-  logger.info("the inspection confirmed that no jobs remain.", { previousJobCount, evidence: inspection.text });
+  logger.info("the inspection confirmed that no jobs remain.", {
+    previousJobCount,
+    evidence: inspection.text ?? null,
+  });
   return { state: "matched", text: `No jobs remain. The previous accepted count was ${previousJobCount}.` };
 }
 

@@ -9,7 +9,7 @@ const JudgmentTextSchema = z.string().refine(
 );
 
 export const JudgmentResultSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("matched"), text: JudgmentTextSchema }),
+  z.strictObject({ state: z.literal("matched"), text: JudgmentTextSchema.optional() }),
   z.strictObject({ state: z.literal("not-matched") }),
   z.strictObject({ state: z.literal("failure"), text: JudgmentTextSchema }),
 ]);

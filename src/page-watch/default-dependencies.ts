@@ -1,6 +1,7 @@
 import { createBookmarkStore } from "../bookmarks/store.ts";
 import { createWrapUpBuilder } from "../chat/wrap-up.ts";
-import { runChangeJudge, runExtractorAgent, runZeroJobInspection } from "../integrations/agents.ts";
+import { runExtractorAgent, runZeroJobInspection } from "../integrations/agents.ts";
+import { runChangeJudge } from "../integrations/change-judge.ts";
 import { createJobFeedTelegramNotifier } from "../integrations/telegram.ts";
 import { capturePage } from "../snapshots/capture.ts";
 import { extractorAuditDue, recordExtractorAudit } from "../snapshots/extractor-audit.ts";

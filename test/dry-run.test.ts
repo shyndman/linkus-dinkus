@@ -137,11 +137,6 @@ exec node --import tsx "$script_dir/extract.ts" "$@"
     assert.equal(await pathExists(join(state.snapshotDirectory, "failure-state.json")), true);
     assert.equal(await pathExists(join(sourceSiteDir, "failure-state.json")), false);
 
-    await dependencies.jobFeed.sendPageUpdate({
-      organizationName: "Example",
-      pageUrl: url,
-      text: "test change",
-    });
     await dependencies.jobFeed.sendJob({
       organizationName: "Example",
       title: "Role One",

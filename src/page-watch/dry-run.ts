@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { BookmarkStore, JobObservation } from "../bookmarks/store.ts";
 import { formatFactualSummary } from "../chat/wrap-up.ts";
-import { runChangeJudge, runExtractorAgent, runZeroJobInspection } from "../integrations/agents.ts";
-import type { PageIncidentAlert, PageRecoveryAlert, PageUpdateNotice } from "../integrations/telegram-format.ts";
+import { runExtractorAgent, runZeroJobInspection } from "../integrations/agents.ts";
+import { runChangeJudge } from "../integrations/change-judge.ts";
+import type { PageIncidentAlert, PageRecoveryAlert } from "../integrations/telegram-format.ts";
 import { logger } from "../logger.ts";
 import {
   DEFAULT_SNAPSHOTS_ROOT,
@@ -170,12 +171,6 @@ function createDryRunJobFeedNotifier(): PageWatchDependencies["jobFeed"] {
         organization: job.organizationName,
         title: job.title,
         link: job.link,
-      });
-    },
-    sendPageUpdate: async (update: PageUpdateNotice): Promise<void> => {
-      logger.info("[dry-run] would send a page update to the job feed.", {
-        organization: update.organizationName,
-        text: update.text,
       });
     },
     sendBookmarkRemoval: async (job: JobIdentity): Promise<void> => {
