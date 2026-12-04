@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# Runs the offline omp project-extension smoke check against a target directory.
 set -eu
 
 project_directory=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
