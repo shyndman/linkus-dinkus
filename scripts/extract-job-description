@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# Host-only launcher for on-demand job description extraction to stdout.
 set -eu
 
 project_directory=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

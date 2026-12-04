@@ -10,7 +10,6 @@ import { jobToken, type JobIdentity } from "../page-watch/jobs.ts";
 const QUIP_SYSTEM_PROMPT_URL = new URL("../resources/quip-system-prompt.md", import.meta.url);
 const JOB_SUMMARY_PROMPT_URL = new URL("../resources/job-summary-prompt.md", import.meta.url);
 
-const MAX_JOB_DESCRIPTION_CHARACTERS = 24_000;
 const UNAVAILABLE_SENTINEL = "UNAVAILABLE";
 const UNSTATED_FIELD_TEXT = "Not stated";
 const BULLET_LINE_PATTERN = /^[-*•]\s+\*{0,2}([^:*]+?)\*{0,2}:\s*(.+)$/;
@@ -77,7 +76,7 @@ function buildSummaryUserPrompt(job: JobIdentity, document: JobDescriptionDocume
     `Closing date: ${frontmatter.closingDate ?? UNSTATED_FIELD_TEXT}`,
     "",
     "Job description:",
-    markdown.slice(0, MAX_JOB_DESCRIPTION_CHARACTERS),
+    markdown,
   ].join("\n");
 }
 

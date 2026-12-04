@@ -1,3 +1,9 @@
+/**
+ * Unit tests for job description schemas, YAML frontmatter serialization,
+ * atomic filesystem storage, the omp submission extension, prompt building,
+ * and the on-demand CLI.
+ */
+
 import assert from "node:assert/strict";
 import { constants } from "node:fs";
 import { accessSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -213,7 +219,7 @@ test("submit-job-description extension validates and atomically writes extracted
     name: string;
     label: string;
     description: string;
-    parameters: z.ZodObject<Record<string, z.ZodTypeAny>>;
+    parameters: z.ZodTypeAny;
     approval: string;
     loadMode: string;
     execute: (
@@ -243,7 +249,11 @@ test("submit-job-description extension validates and atomically writes extracted
   assert.equal(tool.label, "Submit Job Description");
   assert.equal(tool.approval, "write");
   assert.equal(tool.loadMode, "essential");
-  assert.equal(tool.parameters instanceof z.ZodObject, true);
+  assert.equal(tool.parameters instanceof z.ZodUnion, true);
+  assert.equal(tool.parameters.safeParse({ status: "extracted", metadata: SAMPLE_METADATA, markdown: SAMPLE_MARKDOWN }).success, true);
+  assert.equal(tool.parameters.safeParse({ status: "unavailable", reason: "Expired." }).success, true);
+  assert.equal(tool.parameters.safeParse({ status: "extracted", reason: "Wrong branch." }).success, false);
+  assert.equal(tool.parameters.safeParse({ status: "unavailable", metadata: SAMPLE_METADATA }).success, false);
 
   const directory = mkdtempSync(join(tmpdir(), "jd-extension-test-"));
   const extractedPath = join(directory, "extracted.json");
@@ -310,7 +320,7 @@ test("submit-job-description extension validates and atomically writes extracted
   }
 });
 
-test("parses on-demand CLI arguments, produces frontmatter Markdown, and keeps bin script executable", async (): Promise<void> => {
+test("parses on-demand CLI arguments, produces frontmatter Markdown, and keeps launcher script executable", async (): Promise<void> => {
   assert.deepEqual(
     parseExtractJobDescriptionArguments(["https://example.org/jobs/1", "  Restoration Coordinator  "]),
     { url: "https://example.org/jobs/1", title: "Restoration Coordinator" },
@@ -359,7 +369,7 @@ test("parses on-demand CLI arguments, produces frontmatter Markdown, and keeps b
     /Posting closed/,
   );
 
-  accessSync(resolve(PROJECT_ROOT, "bin/extract-job-description"), constants.X_OK);
+  accessSync(resolve(PROJECT_ROOT, "scripts/extract-job-description"), constants.X_OK);
 });
 
 test("builds focused job description extractor prompts with session and careers-page guidance", (): void => {
@@ -376,6 +386,8 @@ test("builds focused job description extractor prompts with session and careers-
   assert.ok(directPrompt.includes("pdftotext"));
   assert.ok(directPrompt.includes("submit-job-description"));
   assert.ok(directPrompt.includes("Open the starting URL"));
+  assert.ok(directPrompt.includes('"remote", "hybrid", or "on-site"'));
+  assert.ok(directPrompt.includes('"full-time", "part-time", "contract", "temporary", "seasonal", or "internship"'));
 
   const careersPrompt = buildJobDescriptionExtractorPrompt(
     {

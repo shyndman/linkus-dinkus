@@ -1,3 +1,8 @@
+/**
+ * On-demand CLI entry point that runs the production job description extractor
+ * and writes frontmatter Markdown to stdout without mutating stored state.
+ */
+
 import { pathToFileURL } from "node:url";
 import {
   runJobDescriptionExtractor,
@@ -29,7 +34,7 @@ export function parseExtractJobDescriptionArguments(
   argv: readonly string[],
 ): ExtractJobDescriptionArguments {
   if (argv.length !== EXPECTED_ARGUMENT_COUNT) {
-    throw new Error("Usage: bin/extract-job-description <url> <job-title>");
+    throw new Error("Usage: scripts/extract-job-description <url> <job-title>");
   }
 
   return {
