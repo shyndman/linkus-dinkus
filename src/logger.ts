@@ -1,6 +1,16 @@
+/**
+ * Shared structured logger backed by `@logtape/logtape`.
+ *
+ * Uses an ESM-native logging library instead of CommonJS loggers such as
+ * `winston`: `omp`'s Bun extension loader bridges CommonJS dependencies by
+ * reading every own property from `Object.getOwnPropertyNames(exports)`, which
+ * invokes `winston`'s removed-property getter for `padLevels` and throws during
+ * extension startup.
+ */
+
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createLogger, format, transports, type Logger } from "winston";
-import { env } from "node:process";
+import { env, stderr } from "node:process";
+import { configureSync, getLogger, type LogLevel as LogTapeLevel, type LogRecord, type Sink } from "@logtape/logtape";
 
 type LogValue = string | number | boolean | null;
 export type LogFields = Readonly<Record<string, LogValue>>;
@@ -16,14 +26,37 @@ export type ApplicationLogger = Readonly<{
   fatal: LogMethod;
 }>;
 type LogLevel = "debug" | "info" | "warn" | "error" | "fatal";
+type AcceptedEnvLogLevel = LogLevel | "warning";
 
-const LOG_LEVEL_PRIORITY: Readonly<Record<LogLevel, number>> = {
-  fatal: 0,
-  error: 1,
-  warn: 2,
-  info: 3,
-  debug: 4,
+const LOG_LEVEL_ENVIRONMENT_VARIABLE = "LOG_LEVEL";
+const DEFAULT_LOG_LEVEL: LogTapeLevel = "info";
+const APP_LOGGER_CATEGORY = ["linkus-dinkus"] as const;
+const META_LOGGER_CATEGORY = ["logtape", "meta"] as const;
+
+const ENV_LOG_LEVEL_TO_LOGTAPE: Readonly<Record<AcceptedEnvLogLevel, LogTapeLevel>> = {
+  debug: "debug",
+  info: "info",
+  warn: "warning",
+  warning: "warning",
+  error: "error",
+  fatal: "fatal",
 };
+const APP_TO_LOGTAPE_LEVEL: Readonly<Record<LogLevel, LogTapeLevel>> = {
+  debug: "debug",
+  info: "info",
+  warn: "warning",
+  error: "error",
+  fatal: "fatal",
+};
+const LOGTAPE_TO_APP_LEVEL: Readonly<Record<LogTapeLevel, LogLevel>> = {
+  trace: "debug",
+  debug: "debug",
+  info: "info",
+  warning: "warn",
+  error: "error",
+  fatal: "fatal",
+};
+
 const LOG_LEVEL_LABEL: Readonly<Record<LogLevel, string>> = {
   debug: "dbug",
   info: "info",
@@ -45,7 +78,6 @@ const LOG_LEVEL_BRACKET_COLOR: Readonly<Record<LogLevel, string>> = {
   error: "\u001b[38;2;144;60;60m",
   fatal: "\u001b[38;2;153;42;72m",
 };
-const STDERR_LEVELS: readonly string[] = Object.keys(LOG_LEVEL_PRIORITY);
 const MESSAGE_FIELDS: Readonly<Record<string, true>> = { level: true, message: true, site: true };
 const ELAPSED_TIME_COLOR = "\u001b[38;2;105;105;105m";
 const ELAPSED_TIME_DELIMITER_COLOR = "\u001b[38;2;80;80;80m";
@@ -68,6 +100,16 @@ const JSON_LOG_FORMAT = "json";
 export const SITE_LOG_TAG_ENVIRONMENT_VARIABLE = "PAGE_WATCH_SITE_TAG";
 const siteLogTagStorage = new AsyncLocalStorage<string>();
 
+function resolveConfiguredLogLevel(rawLevel: string | undefined): LogTapeLevel {
+  if (rawLevel === undefined) return DEFAULT_LOG_LEVEL;
+
+  if (Object.hasOwn(ENV_LOG_LEVEL_TO_LOGTAPE, rawLevel)) {
+    return ENV_LOG_LEVEL_TO_LOGTAPE[rawLevel as AcceptedEnvLogLevel];
+  }
+
+  throw new Error(`Invalid ${LOG_LEVEL_ENVIRONMENT_VARIABLE} value: ${rawLevel}`);
+}
+
 function elapsedTime(): string {
   const elapsedMs = Math.floor(performance.now());
   const minutes = String(Math.floor(elapsedMs / MILLISECONDS_PER_MINUTE)).padStart(2, "0");
@@ -75,6 +117,7 @@ function elapsedTime(): string {
     Math.floor(elapsedMs / MILLISECONDS_PER_SECOND) % SECONDS_PER_MINUTE,
   ).padStart(2, "0");
   const milliseconds = String(elapsedMs % MILLISECONDS_PER_SECOND).padStart(3, "0");
+
   return [
     ELAPSED_TIME_COLOR,
     minutes,
@@ -89,6 +132,7 @@ function elapsedTime(): string {
     RESET_COLOR,
   ].join("");
 }
+
 function formatLevel(level: LogLevel): string {
   return [
     LOG_LEVEL_BRACKET_COLOR[level],
@@ -105,6 +149,7 @@ function valueColor(value: unknown): string {
   if (typeof value === "string") return STRING_VALUE_COLOR;
   if (typeof value === "number") return NUMBER_VALUE_COLOR;
   if (typeof value === "boolean") return BOOLEAN_VALUE_COLOR;
+
   return NULL_VALUE_COLOR;
 }
 
@@ -114,14 +159,17 @@ function elideUrlQueries(text: string): string {
     const url = token.slice(0, token.length - suffix.length);
     const queryStart = url.indexOf("?");
     if (queryStart === -1) return token;
+
     return `${url.slice(0, queryStart)}?${QUERY_ELLIPSIS}${suffix}`;
   });
 }
 
 function formatField(name: string, value: unknown): string {
   const text = typeof value === "string" ? elideUrlQueries(value) : String(value);
+
   return `${FIELD_NAME_COLOR}${name}${RESET_COLOR}: ${valueColor(value)}${text}${RESET_COLOR}`;
 }
+
 function formatSite(site: unknown): string {
   return `${SITE_DELIMITER_COLOR}(${SITE_ID_COLOR}${String(site)}${SITE_DELIMITER_COLOR})${RESET_COLOR}`;
 }
@@ -134,6 +182,7 @@ function formatMessage(level: LogLevel, message: unknown, fields: Readonly<Recor
   const prefix =
     site === undefined ? [elapsedTime(), formatLevel(level)] : [elapsedTime(), formatLevel(level), formatSite(site)];
   const text = typeof message === "string" ? elideUrlQueries(message) : String(message);
+
   return [...prefix, text.replace(/\.+$/, ""), ...details].join(" ");
 }
 
@@ -141,10 +190,11 @@ function formatJsonMessage(
   level: LogLevel,
   message: unknown,
   fields: Readonly<Record<string, unknown>>,
+  timestamp: number,
 ): string {
   const text = typeof message === "string" ? elideUrlQueries(message) : String(message);
   const record: Record<string, unknown> = {
-    timestamp: new Date().toISOString(),
+    timestamp: new Date(timestamp).toISOString(),
     level,
     message: text.replace(/\.+$/, ""),
   };
@@ -162,32 +212,71 @@ function formatJsonMessage(
   return JSON.stringify(record);
 }
 
-const isJsonFormat = env[LOG_FORMAT_ENVIRONMENT_VARIABLE] === JSON_LOG_FORMAT;
+function renderRecordMessage(record: LogRecord): string {
+  return record.message.map((part: unknown): string => (typeof part === "string" ? part : String(part))).join("");
+}
 
-const winstonLogger: Logger = createLogger({
-  levels: LOG_LEVEL_PRIORITY,
-  level: env.LOG_LEVEL ?? "info",
-  format: format.printf((fields): string =>
-    isJsonFormat
-      ? formatJsonMessage(fields.level as LogLevel, fields.message, fields)
-      : formatMessage(fields.level as LogLevel, fields.message, fields),
-  ),
-  transports: [
-    new transports.Console({
-      consoleWarnLevels: [],
-      stderrLevels: [...STDERR_LEVELS],
-    }),
+const isJsonFormat = env[LOG_FORMAT_ENVIRONMENT_VARIABLE] === JSON_LOG_FORMAT;
+const configuredLogLevel = resolveConfiguredLogLevel(env[LOG_LEVEL_ENVIRONMENT_VARIABLE]);
+
+function formatRecord(record: LogRecord): string {
+  const level = LOGTAPE_TO_APP_LEVEL[record.level];
+  const message = renderRecordMessage(record);
+
+  return isJsonFormat
+    ? formatJsonMessage(level, message, record.properties, record.timestamp)
+    : formatMessage(level, message, record.properties);
+}
+
+function createStderrSink(): Sink {
+  return (record: LogRecord): void => {
+    stderr.write(`${formatRecord(record)}\n`);
+  };
+}
+
+// `reset: true` avoids ConfigError when omp re-evaluates modules with cache-busted imports;
+// a distinct `metaStderr` sink lets LogTape route internal meta diagnostics without self-suppression.
+configureSync({
+  reset: true,
+  sinks: {
+    stderr: createStderrSink(),
+    metaStderr: createStderrSink(),
+  },
+  loggers: [
+    {
+      category: [...APP_LOGGER_CATEGORY],
+      lowestLevel: configuredLogLevel,
+      sinks: ["stderr"],
+    },
+    {
+      category: [...META_LOGGER_CATEGORY],
+      lowestLevel: "warning",
+      sinks: ["metaStderr"],
+    },
   ],
-  exitOnError: false,
 });
+
+const logtapeLogger = getLogger([...APP_LOGGER_CATEGORY]);
 
 export function getSiteLogTag(): string | undefined {
   return siteLogTagStorage.getStore() ?? env[SITE_LOG_TAG_ENVIRONMENT_VARIABLE];
 }
 
 function writeLog(level: LogLevel, message: string, fields: LogFields = {}): void {
+  const logtapeLevel = APP_TO_LOGTAPE_LEVEL[level];
+  if (!logtapeLogger.isEnabledFor(logtapeLevel)) return;
+
   const site = getSiteLogTag();
-  winstonLogger.log(site === undefined ? { level, message, ...fields } : { level, message, site, ...fields });
+  const properties: Record<string, LogValue> = site === undefined ? { ...fields } : { ...fields, site };
+
+  // Emit pre-built `[message]` so LogTape does not interpolate `{key}` braces inside message strings.
+  logtapeLogger.emit({
+    timestamp: Date.now(),
+    level: logtapeLevel,
+    message: [message],
+    rawMessage: message,
+    properties,
+  });
 }
 
 export const logger: ApplicationLogger = {

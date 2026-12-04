@@ -74,6 +74,13 @@ jobs:
             test -r /opt/linkus-dinkus/.omp/mcp.json
             PYTHONPATH=/opt/linkus-dinkus/service /opt/linkus-dinkus/service/.venv/bin/python -c "import linkus_service"
             node --import tsx --input-type=module --eval "import \"cheerio\"; console.log(process.version)" -- /var/lib/linkus-dinkus
+            omp_dir=$(mktemp -d)
+            trap "rm -rf \"$omp_dir\"" EXIT
+            printf "{\"providers\":{\"test\":{\"api\":\"openai-completions\",\"baseUrl\":\"http://127.0.0.1:1\",\"apiKey\":\"DUMMY\",\"models\":[{\"id\":\"dummy\"}]}}}\n" > "$omp_dir/models.yml"
+            PI_CODING_AGENT_DIR="$omp_dir" DUMMY=x omp --cwd /opt/linkus-dinkus --model test/dummy --no-session --mode=rpc --no-lsp --no-skills </dev/null >"$omp_dir/stdout" 2>"$omp_dir/stderr"
+            cat "$omp_dir/stderr"
+            grep -q "\"type\":\"ready\"" "$omp_dir/stdout"
+            ! grep -q "Failed to load extension" "$omp_dir/stderr"
           '
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'

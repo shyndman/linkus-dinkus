@@ -65,3 +65,98 @@ test("formats structured JSON logs when LOG_FORMAT is json", (): void => {
   assert.equal(entry.message, "checked https://example.com/jobs?…");
   assert.equal(entry.url, "https://example.com/jobs?…");
 });
+
+const ALL_LEVELS_PROGRAM = `import("./src/logger.ts").then(({ logger }) => {
+  logger.debug("first.");
+  logger.info("second.");
+  logger.warn("third.");
+  logger.error("fourth.");
+  logger.fatal("fifth.");
+})`;
+
+function runLogProgram(program: string, extraEnvironment: Readonly<Record<string, string>> = {}): SpawnSyncReturns<string> {
+  return spawnSync(process.execPath, ["--import", "tsx", "--eval", program], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    env: { ...process.env, ...extraEnvironment },
+  });
+}
+
+test("emits all five severity levels without meta startup chatter", (): void => {
+  const prettyResult = runLogProgram(ALL_LEVELS_PROGRAM, { LOG_LEVEL: "debug" });
+  assert.equal(prettyResult.status, 0, prettyResult.stderr);
+
+  const prettyLines = stripVTControlCharacters(prettyResult.stderr).trimEnd().split("\n");
+  assert.equal(prettyLines.length, 5);
+  assert.match(prettyLines[0], /^\d+:\d{2}\.\d{3} \[dbug\] first$/);
+  assert.match(prettyLines[1], /^\d+:\d{2}\.\d{3} \[info\] second$/);
+  assert.match(prettyLines[2], /^\d+:\d{2}\.\d{3} \[warn\] third$/);
+  assert.match(prettyLines[3], /^\d+:\d{2}\.\d{3} \[err!\] fourth$/);
+  assert.match(prettyLines[4], /^\d+:\d{2}\.\d{3} \[crit\] fifth$/);
+
+  const jsonResult = runLogProgram(ALL_LEVELS_PROGRAM, {
+    LOG_LEVEL: "debug",
+    [LOG_FORMAT_ENVIRONMENT_VARIABLE]: "json",
+  });
+  assert.equal(jsonResult.status, 0, jsonResult.stderr);
+
+  const jsonLines = jsonResult.stderr.trimEnd().split("\n");
+  assert.equal(jsonLines.length, 5);
+
+  const entries = jsonLines.map((line: string): Record<string, unknown> => JSON.parse(line) as Record<string, unknown>);
+  assert.deepEqual(
+    entries.map((entry) => [entry.level, entry.message]),
+    [
+      ["debug", "first"],
+      ["info", "second"],
+      ["warn", "third"],
+      ["error", "fourth"],
+      ["fatal", "fifth"],
+    ],
+  );
+});
+
+test("accepts both warn and warning in LOG_LEVEL and renders warn", (): void => {
+  for (const configuredLevel of ["warn", "warning"]) {
+    const prettyResult = runLogProgram(ALL_LEVELS_PROGRAM, { LOG_LEVEL: configuredLevel });
+    assert.equal(prettyResult.status, 0, prettyResult.stderr);
+
+    const prettyLines = stripVTControlCharacters(prettyResult.stderr).trimEnd().split("\n");
+    assert.equal(prettyLines.length, 3);
+    assert.match(prettyLines[0], /\[warn\] third$/);
+    assert.match(prettyLines[1], /\[err!\] fourth$/);
+    assert.match(prettyLines[2], /\[crit\] fifth$/);
+
+    const jsonResult = runLogProgram(ALL_LEVELS_PROGRAM, {
+      LOG_LEVEL: configuredLevel,
+      [LOG_FORMAT_ENVIRONMENT_VARIABLE]: "json",
+    });
+    assert.equal(jsonResult.status, 0, jsonResult.stderr);
+
+    const entries = jsonResult.stderr
+      .trimEnd()
+      .split("\n")
+      .map((line: string): Record<string, unknown> => JSON.parse(line) as Record<string, unknown>);
+    assert.deepEqual(
+      entries.map((entry) => entry.level),
+      ["warn", "error", "fatal"],
+    );
+  }
+});
+
+test("fails fast on an unrecognized LOG_LEVEL", (): void => {
+  const result = runLogProgram('import("./src/logger.ts")', { LOG_LEVEL: "verbose" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /LOG_LEVEL/);
+});
+
+test("preserves literal curly braces in log messages when fields match brace keys", (): void => {
+  const braceProgram =
+    'import("./src/logger.ts").then(({ logger }) => logger.info("kept {url} and {unknown}", { url: "https://example.com/jobs?a=1" }))';
+  const result = runLogProgram(braceProgram, { [LOG_FORMAT_ENVIRONMENT_VARIABLE]: "json" });
+
+  assert.equal(result.status, 0, result.stderr);
+  const entry = JSON.parse(result.stderr) as Record<string, unknown>;
+  assert.equal(entry.message, "kept {url} and {unknown}");
+  assert.equal(entry.url, "https://example.com/jobs?…");
+});
