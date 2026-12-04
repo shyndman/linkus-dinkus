@@ -16,7 +16,7 @@ import {
   readJudgmentResult,
   type JudgmentResult,
 } from "../page-watch/judgment.ts";
-import type { JobListingsExtractorTask, ZeroJobInspectionTask } from "../page-watch/ports.ts";
+import type { JobListingsExtractorTask, ZeroJobInspectionTask } from "../page-watch/context.ts";
 
 const STYLED_OMP_RUNNER_PATH = resolve(PROJECT_ROOT, "src", "integrations", "run-omp-with-styled-output.ts");
 const AGENT_RESULT_FILENAME = "result.json";

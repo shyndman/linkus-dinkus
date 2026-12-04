@@ -15,7 +15,7 @@ import {
   OrganizationNameSchema,
   WatchedUrlSchema,
 } from "../src/page-watch/domain.ts";
-import type { ChangeJudgeTask } from "../src/page-watch/ports.ts";
+import type { ChangeJudgeTask } from "../src/page-watch/context.ts";
 import { withEnv } from "./env.ts";
 
 const SAMPLE_TASK: ChangeJudgeTask = {

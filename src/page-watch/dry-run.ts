@@ -42,7 +42,7 @@ import {
 } from "./domain.ts";
 import { jobToken, type JobIdentity } from "./jobs.ts";
 import { readOrganizationName } from "./organization-name.ts";
-import type { OrganizationStore, PageWatchDependencies, SnapshotStore } from "./ports.ts";
+import type { OrganizationStore, PollContext, SnapshotStore } from "./context.ts";
 import { recordUrlResult, type PageHealthNotifier } from "./record-result.ts";
 import { getUrlState } from "./url-state.ts";
 
@@ -179,7 +179,7 @@ function createDryRunAdminNotifier(): PageHealthNotifier {
 
 function createDryRunJobFeedNotifier(
   jobDescriptions: Pick<JobDescriptionStore, "exists">,
-): PageWatchDependencies["jobFeed"] {
+): PollContext["jobFeed"] {
   return {
     sendJob: async (job: JobIdentity): Promise<void> => {
       const hasJobDescription = await jobDescriptions.exists(jobToken(job));
@@ -202,7 +202,7 @@ function createDryRunJobFeedNotifier(
   };
 }
 
-export function createDryRunPageWatchDependencies(snapshotRoot: string): PageWatchDependencies {
+export function createDryRunPollContext(snapshotRoot: string): PollContext {
   const resolveSnapshotDirectory = (url: string): Promise<string> => (
     getUrlSnapshotDirectory(url, snapshotRoot)
   );

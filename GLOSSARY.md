@@ -42,3 +42,7 @@ _Avoid_: Extractor agent, scraper
 **Poll**:
 A scheduled or manual run that checks all watched careers pages for changes, notifies the job feed, and tracks bookmark status.
 _Avoid_: Scrape, crawl, check cycle
+
+**Poll context**:
+The bundle of stores, extractors, judges, notifiers, and clocks supplied to a poll so live runs, dry runs, and tests can swap implementations together.
+_Avoid_: PageWatchDependencies, ports
