@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+set -eu
+
+project_directory=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$project_directory/bin/runtime-env"
+exec node --import tsx "$project_directory/src/integrations/check-omp-extensions.ts" "$@"
