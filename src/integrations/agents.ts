@@ -305,6 +305,8 @@ For direct PDF job listings, download the PDF and extract text with \`pdftotext\
 ${navigationGuidance}
 Extract the actual hiring \`employer\` (not a job board aggregator), the direct \`listingUrl\`, and the full cleaned job description in Markdown.
 When compensation is stated, explicitly record the pay period (e.g., "$80,000–$100,000 CAD/year" or "$42.09–$44.30/hour").
+For \`workArrangement\`, prefer lowercase "remote", "hybrid", or "on-site" when one fits, or use a concise lowercase phrase describing what is stated.
+For \`employmentType\`, prefer lowercase "full-time", "part-time", "contract", "temporary", "seasonal", or "internship" when one fits, or use a concise lowercase phrase describing what is stated.
 Use \`null\` for any nullable metadata field (\`department\`, \`location\`, \`workArrangement\`, \`employmentType\`, \`unionStatus\`, \`compensation\`, \`postedDate\`, \`closingDate\`) not stated on the job listing.
 Omit disallowed metadata keys: \`organization\`, \`careersPageUrl\`, \`requisitionId\`, \`applicationInstructions\`.
 Call \`submit-job-description\` exactly once with \`status: "extracted"\` or \`status: "unavailable"\`.

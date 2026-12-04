@@ -31,6 +31,11 @@ export function jobIdentityKey(job: JobIdentity): string {
   return createHash("sha256").update(JSON.stringify([job.organizationName, job.title, job.link])).digest("hex");
 }
 
+/**
+ * Derives the 40-character lowercase hex identifier for a job listing from its
+ * SHA-256 identity key, shared across bookmarks, Telegram callbacks, and stored
+ * job description filenames (`snapshots/job-descriptions/<token>.md`).
+ */
 export function jobToken(job: JobIdentity): string {
   return jobIdentityKey(job).slice(0, JOB_TOKEN_LENGTH);
 }
