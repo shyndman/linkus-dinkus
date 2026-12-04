@@ -7,9 +7,9 @@ import { z } from "zod";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT } from "../runtime.ts";
-import { createDefaultPageWatchDependencies } from "./default-dependencies.ts";
+import { createDefaultPollContext } from "./default-context.ts";
 import {
-  createDryRunPageWatchDependencies,
+  createDryRunPollContext,
   prepareDryRunWorkspace,
   printDryRunDirectory,
   type DryRunWorkspace,
@@ -22,7 +22,7 @@ import {
 import { createAdminTelegramNotifier } from "../integrations/telegram.ts";
 import type { InvalidUrlsAlert } from "../integrations/telegram-format.ts";
 import { createInvalidUrlCellStyler, type InvalidUrlCellOffset } from "../integrations/style-invalid-urls.ts";
-import type { ConfigurationSource, InvalidUrlsNotifier, PageWatchConfiguration } from "./ports.ts";
+import type { ConfigurationSource, InvalidUrlsNotifier, PageWatchConfiguration } from "./context.ts";
 import { watchUrls } from "./watch-urls.ts";
 
 const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
@@ -480,15 +480,15 @@ export async function runPageWatch(
     logger.debug("closing the Google Sheets connection before page checks start.");
     await client.close();
     logger.debug("closed the Google Sheets connection.");
-    const dependencies = dryRunWorkspace === null
-      ? createDefaultPageWatchDependencies()
-      : createDryRunPageWatchDependencies(dryRunWorkspace.snapshotRoot);
+    const pollContext = dryRunWorkspace === null
+      ? createDefaultPollContext()
+      : createDryRunPollContext(dryRunWorkspace.snapshotRoot);
     await watchUrls(
       {
         notificationTrigger: configuration.notificationTrigger,
         urls: configuration.urls,
       },
-      dependencies,
+      pollContext,
     );
   } catch (error: unknown) {
     await client.close().catch((closeError: unknown): void => {

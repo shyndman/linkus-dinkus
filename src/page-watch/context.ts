@@ -105,7 +105,7 @@ export type RetryClock = Readonly<{
   wait: (milliseconds: number) => Promise<void>;
 }>;
 
-export type PageWatchDependencies = Readonly<{
+export type PollContext = Readonly<{
   pageState: PageStateStore;
   snapshots: SnapshotStore;
   jobListingsExtractorAudits: Readonly<{

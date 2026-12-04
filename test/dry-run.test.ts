@@ -8,7 +8,7 @@ import { runJobDescriptionExtractor } from "../src/integrations/agents.ts";
 import { buildJobDescriptionDocument } from "../src/job-descriptions/schema.ts";
 import { JOB_DESCRIPTIONS_DIRECTORY_NAME } from "../src/job-descriptions/store.ts";
 import {
-  createDryRunPageWatchDependencies,
+  createDryRunPollContext,
   prepareDryRunWorkspace,
 } from "../src/page-watch/dry-run.ts";
 import { HtmlSnapshotPathSchema, WatchedUrlSchema } from "../src/page-watch/domain.ts";
@@ -119,8 +119,8 @@ exec node --import tsx "$script_dir/extract.ts" "$@"
       "every hour",
     );
 
-    const dependencies = createDryRunPageWatchDependencies(workspace.snapshotRoot);
-    const state = await dependencies.pageState.classify(url);
+    const context = createDryRunPollContext(workspace.snapshotRoot);
+    const state = await context.pageState.classify(url);
     assert.equal(state.state, "configured");
     assert.equal(isAbsolute(state.snapshotDirectory), true);
     assert.equal(state.snapshotDirectory.startsWith(workspace.snapshotRoot), true);
@@ -129,33 +129,33 @@ exec node --import tsx "$script_dir/extract.ts" "$@"
     assert.equal((await lstat(copiedHtml)).isSymbolicLink(), true);
     assert.equal((await readlink(copiedHtml)).startsWith("objects/"), true);
 
-    const canonical = await dependencies.snapshots.extract(HtmlSnapshotPathSchema.parse(copiedHtml));
+    const canonical = await context.snapshots.extract(HtmlSnapshotPathSchema.parse(copiedHtml));
     assert.equal(isAbsolute(canonical), true);
     assert.equal(await readFile(canonical, "utf8"), "# Role One\n");
     assert.equal(await pathExists(sourceHtml.replace(/\.html$/, ".md")), false);
 
     // Dry-run side-effect dependencies should be safe no-ops and isolate failure-state.json.
     for (let attempt = 0; attempt < 6; attempt += 1) {
-      await dependencies.pageState.recordResult(url, "failure", "simulated failure");
+      await context.pageState.recordResult(url, "failure", "simulated failure");
     }
     assert.equal(await pathExists(join(state.snapshotDirectory, "failure-state.json")), true);
     assert.equal(await pathExists(join(sourceSiteDir, "failure-state.json")), false);
 
-    await dependencies.jobFeed.sendJob({
+    await context.jobFeed.sendJob({
       organizationName: "Example",
       title: "Role One",
       link: "https://jobs.example/role-1",
       pageUrl: url,
     });
-    await dependencies.jobFeed.sendWrapUp("1 new posting.", null, { silent: true });
-    await dependencies.bookmarks.observe({
+    await context.jobFeed.sendWrapUp("1 new posting.", null, { silent: true });
+    await context.bookmarks.observe({
       pageUrl: url,
       organizationName: "Example",
       jobs: [{ title: "Role One", link: "https://jobs.example/role-1" }],
       extractionId: canonical,
     });
-    assert.deepEqual(await dependencies.bookmarks.pendingRemovals(), []);
-    await dependencies.snapshots.collectExpired();
+    assert.deepEqual(await context.bookmarks.pendingRemovals(), []);
+    await context.snapshots.collectExpired();
   } finally {
     await rm(sourceRoot, { recursive: true, force: true });
     if (workspaceRoot !== null) await rm(workspaceRoot, { recursive: true, force: true });
@@ -183,12 +183,12 @@ test("excludes production job-descriptions from dry-run copy and isolates dry-ru
 
     assert.equal(await pathExists(join(workspace.snapshotRoot, JOB_DESCRIPTIONS_DIRECTORY_NAME)), false);
 
-    const dependencies = createDryRunPageWatchDependencies(workspace.snapshotRoot);
-    assert.equal(dependencies.jobDescriptionExtractor.run, runJobDescriptionExtractor);
-    assert.equal(dependencies.jobDescriptions.directory, join(workspace.snapshotRoot, JOB_DESCRIPTIONS_DIRECTORY_NAME));
-    assert.equal(await dependencies.jobDescriptions.exists(token), false);
+    const context = createDryRunPollContext(workspace.snapshotRoot);
+    assert.equal(context.jobDescriptionExtractor.run, runJobDescriptionExtractor);
+    assert.equal(context.jobDescriptions.directory, join(workspace.snapshotRoot, JOB_DESCRIPTIONS_DIRECTORY_NAME));
+    assert.equal(await context.jobDescriptions.exists(token), false);
 
-    await dependencies.jobDescriptions.write(
+    await context.jobDescriptions.write(
       token,
       buildJobDescriptionDocument(
         {
@@ -209,9 +209,9 @@ test("excludes production job-descriptions from dry-run copy and isolates dry-ru
       ),
     );
 
-    assert.equal(await dependencies.jobDescriptions.exists(token), true);
+    assert.equal(await context.jobDescriptions.exists(token), true);
     assert.equal(await readFile(sourceJdFile, "utf8"), "Production job description\n");
-    await dependencies.jobFeed.sendJob(job);
+    await context.jobFeed.sendJob(job);
   } finally {
     await rm(sourceRoot, { recursive: true, force: true });
     if (workspaceRoot !== null) await rm(workspaceRoot, { recursive: true, force: true });

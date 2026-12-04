@@ -8,7 +8,7 @@ import {
 } from "../src/page-watch/run.ts";
 import type { InvalidUrlCellOffset } from "../src/integrations/style-invalid-urls.ts";
 import { formatInvalidUrlsMessage, type InvalidUrlsAlert } from "../src/integrations/telegram-format.ts";
-import type { InvalidUrlsNotifier } from "../src/page-watch/ports.ts";
+import type { InvalidUrlsNotifier } from "../src/page-watch/context.ts";
 
 type ToolRequest = Readonly<{
   name: string;
