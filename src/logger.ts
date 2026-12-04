@@ -28,7 +28,7 @@ export type ApplicationLogger = Readonly<{
 type LogLevel = "debug" | "info" | "warn" | "error" | "fatal";
 type AcceptedEnvLogLevel = LogLevel | "warning";
 
-const LOG_LEVEL_ENVIRONMENT_VARIABLE = "LOG_LEVEL";
+export const LOG_LEVEL_ENVIRONMENT_VARIABLE = "LOG_LEVEL";
 const DEFAULT_LOG_LEVEL: LogTapeLevel = "info";
 const APP_LOGGER_CATEGORY = ["linkus-dinkus"] as const;
 const META_LOGGER_CATEGORY = ["logtape", "meta"] as const;
@@ -38,13 +38,6 @@ const ENV_LOG_LEVEL_TO_LOGTAPE: Readonly<Record<AcceptedEnvLogLevel, LogTapeLeve
   info: "info",
   warn: "warning",
   warning: "warning",
-  error: "error",
-  fatal: "fatal",
-};
-const APP_TO_LOGTAPE_LEVEL: Readonly<Record<LogLevel, LogTapeLevel>> = {
-  debug: "debug",
-  info: "info",
-  warn: "warning",
   error: "error",
   fatal: "fatal",
 };
@@ -174,25 +167,25 @@ function formatSite(site: unknown): string {
   return `${SITE_DELIMITER_COLOR}(${SITE_ID_COLOR}${String(site)}${SITE_DELIMITER_COLOR})${RESET_COLOR}`;
 }
 
-function formatMessage(level: LogLevel, message: unknown, fields: Readonly<Record<string, unknown>>): string {
+function formatMessage(level: LogLevel, message: string, fields: Readonly<Record<string, unknown>>): string {
   const details = Object.entries(fields)
     .filter(([name]): boolean => MESSAGE_FIELDS[name] !== true)
     .map(([name, value]): string => formatField(name, value));
   const site = fields.site;
   const prefix =
     site === undefined ? [elapsedTime(), formatLevel(level)] : [elapsedTime(), formatLevel(level), formatSite(site)];
-  const text = typeof message === "string" ? elideUrlQueries(message) : String(message);
+  const text = elideUrlQueries(message);
 
   return [...prefix, text.replace(/\.+$/, ""), ...details].join(" ");
 }
 
 function formatJsonMessage(
   level: LogLevel,
-  message: unknown,
+  message: string,
   fields: Readonly<Record<string, unknown>>,
   timestamp: number,
 ): string {
-  const text = typeof message === "string" ? elideUrlQueries(message) : String(message);
+  const text = elideUrlQueries(message);
   const record: Record<string, unknown> = {
     timestamp: new Date(timestamp).toISOString(),
     level,
@@ -263,7 +256,7 @@ export function getSiteLogTag(): string | undefined {
 }
 
 function writeLog(level: LogLevel, message: string, fields: LogFields = {}): void {
-  const logtapeLevel = APP_TO_LOGTAPE_LEVEL[level];
+  const logtapeLevel = ENV_LOG_LEVEL_TO_LOGTAPE[level];
   if (!logtapeLogger.isEnabledFor(logtapeLevel)) return;
 
   const site = getSiteLogTag();
