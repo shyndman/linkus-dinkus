@@ -5,19 +5,22 @@
 
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import {
+  submitExtensionResult,
+  type ExtensionToolResult,
+} from "../../src/integrations/omp-extension-result.ts";
+import {
   JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
   JobDescriptionExtractionResultSchema,
   type JobDescriptionExtractionResult,
 } from "../../src/job-descriptions/schema.ts";
-import { errorDetail, logger } from "../../src/logger.ts";
-import { writeTextFileAtomically } from "../../src/runtime.ts";
 
-type SubmitJobDescriptionToolResult = Readonly<{
-  content: readonly Readonly<{ type: "text"; text: string }>[];
-  details: Readonly<{ submitted: true; status: JobDescriptionExtractionResult["status"] }>;
+type ExtensionZod = ExtensionAPI["zod"];
+type SubmitJobDescriptionDetails = Readonly<{
+  submitted: true;
+  status: JobDescriptionExtractionResult["status"];
 }>;
 
-function buildMetadataParameters(z: ExtensionAPI["zod"]) {
+function buildMetadataParameters(z: ExtensionZod): ReturnType<ExtensionZod["object"]> {
   return z.object({
     title: z.string().min(1).describe("The job title."),
     employer: z.string().min(1).describe(
@@ -43,7 +46,7 @@ function buildMetadataParameters(z: ExtensionAPI["zod"]) {
   });
 }
 
-function buildToolParameters(z: ExtensionAPI["zod"]) {
+function buildToolParameters(z: ExtensionZod): ReturnType<ExtensionZod["union"]> {
   return z.union([
     z.object({
       status: z.literal("extracted").describe("Use extracted when the full job description was retrieved."),
@@ -57,55 +60,30 @@ function buildToolParameters(z: ExtensionAPI["zod"]) {
   ]);
 }
 
-async function saveSubmittedResult(resultPath: string, result: JobDescriptionExtractionResult): Promise<void> {
-  logger.debug("writing the submitted job description result.", {
-    status: result.status,
-    path: resultPath,
-  });
-
-  try {
-    await writeTextFileAtomically(resultPath, `${JSON.stringify(result)}\n`);
-  } catch (error: unknown) {
-    const detail = errorDetail(error);
-    logger.error("could not save the job description result.", {
-      path: resultPath,
-      error: detail,
-    });
-    throw new Error(`Could not save the job description result: ${detail}`, { cause: error });
-  }
-
-  logger.info("submitted the job description result.", {
-    status: result.status,
-    path: resultPath,
-  });
-}
-
-async function executeSubmitJobDescription(
+function executeSubmitJobDescription(
   _toolCallId: string,
   params: unknown,
   signal?: AbortSignal,
-): Promise<SubmitJobDescriptionToolResult> {
-  if (signal?.aborted) {
-    logger.warn("job description submission was canceled.");
-    throw new Error("Job description submission was canceled.");
-  }
-
-  const result = JobDescriptionExtractionResultSchema.parse(params);
-  const resultPath = process.env[JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE];
-
-  if (resultPath === undefined) {
-    logger.error("the job description result path is missing.", {
-      environmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
-    });
-    throw new Error(`Missing required environment variable: ${JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE}`);
-  }
-
-  await saveSubmittedResult(resultPath, result);
-
-  return {
-    content: [{ type: "text", text: "Job description extraction result submitted." }],
-    details: { submitted: true, status: result.status },
-  };
+): Promise<ExtensionToolResult<SubmitJobDescriptionDetails>> {
+  return submitExtensionResult<JobDescriptionExtractionResult, SubmitJobDescriptionDetails>(
+    {
+      resultLabel: "job description",
+      resultPathEnvironmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
+      schema: JobDescriptionExtractionResultSchema,
+      confirmationText: "Job description extraction result submitted.",
+      logFields: (
+        result: JobDescriptionExtractionResult,
+      ): Readonly<{ status: JobDescriptionExtractionResult["status"] }> => ({
+        status: result.status,
+      }),
+      buildDetails: (result: JobDescriptionExtractionResult): SubmitJobDescriptionDetails => ({
+        submitted: true,
+        status: result.status,
+      }),
+    },
+    params,
+    signal,
+  );
 }
 
 export default function submitJobDescriptionExtension(pi: ExtensionAPI): void {
