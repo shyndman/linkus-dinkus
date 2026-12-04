@@ -5,6 +5,7 @@ import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import {
   LOG_FORMAT_ENVIRONMENT_VARIABLE,
+  LOG_LEVEL_ENVIRONMENT_VARIABLE,
   SITE_LOG_TAG_ENVIRONMENT_VARIABLE,
 } from "../src/logger.ts";
 
@@ -82,8 +83,15 @@ function runLogProgram(program: string, extraEnvironment: Readonly<Record<string
   });
 }
 
+function parseJsonLines(output: string): readonly Record<string, unknown>[] {
+  return output
+    .trimEnd()
+    .split("\n")
+    .map((line: string): Record<string, unknown> => JSON.parse(line) as Record<string, unknown>);
+}
+
 test("emits all five severity levels without meta startup chatter", (): void => {
-  const prettyResult = runLogProgram(ALL_LEVELS_PROGRAM, { LOG_LEVEL: "debug" });
+  const prettyResult = runLogProgram(ALL_LEVELS_PROGRAM, { [LOG_LEVEL_ENVIRONMENT_VARIABLE]: "debug" });
   assert.equal(prettyResult.status, 0, prettyResult.stderr);
 
   const prettyLines = stripVTControlCharacters(prettyResult.stderr).trimEnd().split("\n");
@@ -95,17 +103,15 @@ test("emits all five severity levels without meta startup chatter", (): void => 
   assert.match(prettyLines[4], /^\d+:\d{2}\.\d{3} \[crit\] fifth$/);
 
   const jsonResult = runLogProgram(ALL_LEVELS_PROGRAM, {
-    LOG_LEVEL: "debug",
+    [LOG_LEVEL_ENVIRONMENT_VARIABLE]: "debug",
     [LOG_FORMAT_ENVIRONMENT_VARIABLE]: "json",
   });
   assert.equal(jsonResult.status, 0, jsonResult.stderr);
 
-  const jsonLines = jsonResult.stderr.trimEnd().split("\n");
-  assert.equal(jsonLines.length, 5);
-
-  const entries = jsonLines.map((line: string): Record<string, unknown> => JSON.parse(line) as Record<string, unknown>);
+  const entries = parseJsonLines(jsonResult.stderr);
+  assert.equal(entries.length, 5);
   assert.deepEqual(
-    entries.map((entry) => [entry.level, entry.message]),
+    entries.map((entry: Record<string, unknown>): readonly [unknown, unknown] => [entry.level, entry.message]),
     [
       ["debug", "first"],
       ["info", "second"],
@@ -118,7 +124,7 @@ test("emits all five severity levels without meta startup chatter", (): void => 
 
 test("accepts both warn and warning in LOG_LEVEL and renders warn", (): void => {
   for (const configuredLevel of ["warn", "warning"]) {
-    const prettyResult = runLogProgram(ALL_LEVELS_PROGRAM, { LOG_LEVEL: configuredLevel });
+    const prettyResult = runLogProgram(ALL_LEVELS_PROGRAM, { [LOG_LEVEL_ENVIRONMENT_VARIABLE]: configuredLevel });
     assert.equal(prettyResult.status, 0, prettyResult.stderr);
 
     const prettyLines = stripVTControlCharacters(prettyResult.stderr).trimEnd().split("\n");
@@ -128,26 +134,23 @@ test("accepts both warn and warning in LOG_LEVEL and renders warn", (): void => 
     assert.match(prettyLines[2], /\[crit\] fifth$/);
 
     const jsonResult = runLogProgram(ALL_LEVELS_PROGRAM, {
-      LOG_LEVEL: configuredLevel,
+      [LOG_LEVEL_ENVIRONMENT_VARIABLE]: configuredLevel,
       [LOG_FORMAT_ENVIRONMENT_VARIABLE]: "json",
     });
     assert.equal(jsonResult.status, 0, jsonResult.stderr);
 
-    const entries = jsonResult.stderr
-      .trimEnd()
-      .split("\n")
-      .map((line: string): Record<string, unknown> => JSON.parse(line) as Record<string, unknown>);
+    const entries = parseJsonLines(jsonResult.stderr);
     assert.deepEqual(
-      entries.map((entry) => entry.level),
+      entries.map((entry: Record<string, unknown>): unknown => entry.level),
       ["warn", "error", "fatal"],
     );
   }
 });
 
 test("fails fast on an unrecognized LOG_LEVEL", (): void => {
-  const result = runLogProgram('import("./src/logger.ts")', { LOG_LEVEL: "verbose" });
+  const result = runLogProgram('import("./src/logger.ts")', { [LOG_LEVEL_ENVIRONMENT_VARIABLE]: "verbose" });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /LOG_LEVEL/);
+  assert.match(result.stderr, new RegExp(LOG_LEVEL_ENVIRONMENT_VARIABLE));
 });
 
 test("preserves literal curly braces in log messages when fields match brace keys", (): void => {
