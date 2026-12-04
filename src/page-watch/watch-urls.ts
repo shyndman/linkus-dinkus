@@ -13,7 +13,7 @@ import {
 } from "./domain.ts";
 import { organizationNamePath } from "./organization-name.ts";
 import type { JudgmentResult } from "./judgment.ts";
-import type { ChangeJudgeTask, PageWatchDependencies } from "./ports.ts";
+import type { ChangeJudgeTask, PollContext } from "./context.ts";
 import { deliverJobUpdates, readJobUpdate, type JobUpdate } from "./job-updates.ts";
 import type { UrlStateResult } from "./url-state.ts";
 import {
@@ -46,13 +46,13 @@ async function setUpUrl(
   notificationTrigger: NotificationTrigger,
   initialState: UrlStateResult,
   currentSnapshot: HtmlSnapshotPath,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
 ): Promise<UrlWatchResult> {
   logger.info("setting up a page.", {
     initialState: initialState.state,
     snapshotDirectory: initialState.snapshotDirectory,
   });
-  await dependencies.jobListingsExtractor.run({
+  await context.jobListingsExtractor.run({
     reason: "setup",
     url,
     notificationTrigger,
@@ -60,19 +60,19 @@ async function setUpUrl(
     currentSnapshot,
     organizationNamePath: organizationNamePath(initialState.snapshotDirectory),
   });
-  const configured = await dependencies.pageState.classify(url);
+  const configured = await context.pageState.classify(url);
   logger.debug("job listings extractor setup finished.", { state: configured.state });
   if (configured.state !== "configured") throw new Error(`The job listings extractor did not configure ${url}`);
-  const organizationName = await dependencies.organizations.read(configured.snapshotDirectory);
+  const organizationName = await context.organizations.read(configured.snapshotDirectory);
   if (organizationName === null) {
     logger.error("job listings extractor setup did not save the organization name.");
     throw new Error(`The job listings extractor did not save an organization name for ${url}`);
   }
-  const canonicalSnapshot = await dependencies.snapshots.extract(currentSnapshot);
+  const canonicalSnapshot = await context.snapshots.extract(currentSnapshot);
   logger.debug("created canonical Markdown with the new job listings extractor.", {
     snapshot: basename(canonicalSnapshot),
   });
-  const comparison = await dependencies.snapshots.compare(configured.snapshotDirectory);
+  const comparison = await context.snapshots.compare(configured.snapshotDirectory);
   logger.debug("compared the setup snapshot.", { result: comparison.state });
   if (initialState.state === "new" && comparison.state !== "baseline") {
     throw new Error(`The first canonical snapshot for ${url} was not a baseline`);
@@ -83,15 +83,15 @@ async function setUpUrl(
     currentSnapshot,
     organizationName,
     comparison,
-  }, dependencies);
-  await dependencies.jobListingsExtractorAudits.recordSuccess(configured.snapshotDirectory);
+  }, context);
+  await context.jobListingsExtractorAudits.recordSuccess(configured.snapshotDirectory);
   return {
     url,
     organizationName,
     state: "set-up",
     jobListingsExtractorRan: true,
     judgment,
-    jobUpdate: await readJobUpdate(url, organizationName, comparison, dependencies),
+    jobUpdate: await readJobUpdate(url, organizationName, comparison, context),
   };
 }
 
@@ -101,14 +101,14 @@ async function auditJobListingsExtractorIfDue(
   notificationTrigger: NotificationTrigger,
   urlState: UrlStateResult,
   currentSnapshot: HtmlSnapshotPath,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
 ): Promise<boolean> {
-  const auditDue = await dependencies.jobListingsExtractorAudits.isDue(urlState.snapshotDirectory);
+  const auditDue = await context.jobListingsExtractorAudits.isDue(urlState.snapshotDirectory);
   if (!auditDue) return false;
   logger.info("the scheduled job listings extractor audit is due.", {
     auditIntervalDays: APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditIntervalDays,
   });
-  await dependencies.jobListingsExtractor.run({
+  await context.jobListingsExtractor.run({
     reason: "scheduled-audit",
     url,
     notificationTrigger,
@@ -124,19 +124,19 @@ async function getOrganizationName(
   url: WatchedUrl,
   urlState: UrlStateResult,
   currentSnapshot: HtmlSnapshotPath,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
 ): Promise<OrganizationNameResult> {
-  const savedName = await dependencies.organizations.read(urlState.snapshotDirectory);
+  const savedName = await context.organizations.read(urlState.snapshotDirectory);
   if (savedName !== null) return { name: savedName, extractorRan: false };
 
-  await dependencies.jobListingsExtractor.run({
+  await context.jobListingsExtractor.run({
     reason: "organization-name",
     url,
     snapshotDirectory: urlState.snapshotDirectory,
     currentSnapshot,
     organizationNamePath: organizationNamePath(urlState.snapshotDirectory),
   });
-  const capturedName = await dependencies.organizations.read(urlState.snapshotDirectory);
+  const capturedName = await context.organizations.read(urlState.snapshotDirectory);
   if (capturedName === null) {
     logger.error("the job listings extractor did not save an organization name.");
     throw new Error(`The job listings extractor did not save an organization name for ${url}`);
@@ -153,31 +153,31 @@ type JobCountInspectionPage = Readonly<{
 
 async function judgeChangedPage(
   task: ChangeJudgeTask,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
 ): Promise<JudgmentResult> {
   logger.info("canonical Markdown changed. The change judge is required.", {
     differenceBytes: Buffer.byteLength(task.comparison.diff),
   });
 
-  const judgment = await dependencies.changeJudge.run(task);
+  const judgment = await context.changeJudge.run(task);
   if (judgment.state === "failure") throw new Error(judgment.text);
   return judgment;
 }
 
 async function inspectJobCount(
   page: JobCountInspectionPage,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
 ): Promise<JudgmentResult | null> {
-  const currentJobCount = await dependencies.snapshots.jobCount(
+  const currentJobCount = await context.snapshots.jobCount(
     CanonicalSnapshotPathSchema.parse(page.comparison.current),
   );
   logger.debug("read the snapshot job count.", { jobCount: currentJobCount });
   if (page.comparison.state === "baseline" || currentJobCount !== 0) return null;
   const previousSnapshot = CanonicalSnapshotPathSchema.parse(page.comparison.previous);
-  const previousJobCount = await dependencies.snapshots.jobCount(previousSnapshot);
+  const previousJobCount = await context.snapshots.jobCount(previousSnapshot);
   if (previousJobCount === 0) return null;
   logger.info("the job count dropped to zero. Inspecting the capture.", { previousJobCount, currentJobCount });
-  const inspection = await dependencies.zeroJobInspector.run({
+  const inspection = await context.zeroJobInspector.run({
     url: page.url,
     snapshotDirectory: page.snapshotDirectory,
     currentSnapshot: page.currentSnapshot,
@@ -185,7 +185,7 @@ async function inspectJobCount(
     previousJobCount,
     organizationName: page.organizationName,
   });
-  await dependencies.snapshots.recordInspection(
+  await context.snapshots.recordInspection(
     CanonicalSnapshotPathSchema.parse(page.comparison.current),
     previousJobCount,
     inspection,
@@ -210,21 +210,21 @@ async function watchConfiguredUrl(
   notificationTrigger: NotificationTrigger,
   urlState: UrlStateResult,
   currentSnapshot: HtmlSnapshotPath,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
 ): Promise<UrlWatchResult> {
   logger.debug("checking a configured page.", { snapshotDirectory: urlState.snapshotDirectory });
-  const organization = await getOrganizationName(url, urlState, currentSnapshot, dependencies);
+  const organization = await getOrganizationName(url, urlState, currentSnapshot, context);
   const jobListingsExtractorAuditRan = await auditJobListingsExtractorIfDue(
     url,
     notificationTrigger,
     urlState,
     currentSnapshot,
-    dependencies,
+    context,
   );
 
-  const canonicalSnapshot = await dependencies.snapshots.extract(currentSnapshot);
+  const canonicalSnapshot = await context.snapshots.extract(currentSnapshot);
   logger.debug("created canonical Markdown.", { snapshot: basename(canonicalSnapshot) });
-  const comparison: SnapshotComparison = await dependencies.snapshots.compare(urlState.snapshotDirectory);
+  const comparison: SnapshotComparison = await context.snapshots.compare(urlState.snapshotDirectory);
   logger.debug("compared the canonical Markdown.", { result: comparison.state });
   const zeroJobJudgment = await inspectJobCount({
     url,
@@ -232,17 +232,17 @@ async function watchConfiguredUrl(
     currentSnapshot,
     organizationName: organization.name,
     comparison,
-  }, dependencies);
+  }, context);
   const judgment = comparison.state === "changed"
     ? zeroJobJudgment ?? await judgeChangedPage({
       url,
       notificationTrigger,
       organizationName: organization.name,
       comparison,
-    }, dependencies)
+    }, context)
     : null;
   if (jobListingsExtractorAuditRan) {
-    await dependencies.jobListingsExtractorAudits.recordSuccess(urlState.snapshotDirectory);
+    await context.jobListingsExtractorAudits.recordSuccess(urlState.snapshotDirectory);
   }
   return {
     url,
@@ -250,14 +250,14 @@ async function watchConfiguredUrl(
     state: comparison.state,
     jobListingsExtractorRan: organization.extractorRan || jobListingsExtractorAuditRan,
     judgment,
-    jobUpdate: await readJobUpdate(url, organization.name, comparison, dependencies),
+    jobUpdate: await readJobUpdate(url, organization.name, comparison, context),
   };
 }
 async function preparePageRetry(
   error: unknown,
   attempt: number,
   currentSnapshot: HtmlSnapshotPath | null,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
 ): Promise<void> {
   logger.warn("page-check attempt failed.", {
     attempt,
@@ -265,7 +265,7 @@ async function preparePageRetry(
     error: errorDetail(error),
   });
   if (currentSnapshot !== null) {
-    await dependencies.snapshots.discardAttempt(currentSnapshot);
+    await context.snapshots.discardAttempt(currentSnapshot);
   }
   if (attempt >= APPLICATION_CONFIG.pageChecks.attemptCount) throw error;
   logger.warn("Waiting to try again", {
@@ -273,20 +273,20 @@ async function preparePageRetry(
     attemptCount: APPLICATION_CONFIG.pageChecks.attemptCount,
     delay: `${APPLICATION_CONFIG.pageChecks.retryDelayMs / MILLISECONDS_PER_SECOND}s`,
   });
-  await dependencies.retryClock.wait(APPLICATION_CONFIG.pageChecks.retryDelayMs);
+  await context.retryClock.wait(APPLICATION_CONFIG.pageChecks.retryDelayMs);
 }
 
 
 async function watchTypedUrl(
   url: WatchedUrl,
   notificationTrigger: NotificationTrigger,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
   progress: PageCheckProgress,
 ): Promise<UrlWatchResult> {
   for (progress.attempts = 1; ; progress.attempts += 1) {
     let currentSnapshot: HtmlSnapshotPath | null = null;
     try {
-      const state = await dependencies.pageState.classify(url);
+      const state = await context.pageState.classify(url);
       logger.debug("classified the page.", {
         state: state.state,
         snapshotDirectory: state.snapshotDirectory,
@@ -294,7 +294,7 @@ async function watchTypedUrl(
       const renderSettleMs = progress.attempts === 1
         ? APPLICATION_CONFIG.snapshots.renderSettleMs
         : APPLICATION_CONFIG.snapshots.retryRenderSettleMs;
-      currentSnapshot = await dependencies.snapshots.capture(url, renderSettleMs);
+      currentSnapshot = await context.snapshots.capture(url, renderSettleMs);
       logger.debug(
         state.state === "configured"
           ? "captured an HTML snapshot."
@@ -308,12 +308,12 @@ async function watchTypedUrl(
             notificationTrigger,
             state,
             currentSnapshot,
-            dependencies,
+            context,
           )
-          : setUpUrl(url, notificationTrigger, state, currentSnapshot, dependencies)
+          : setUpUrl(url, notificationTrigger, state, currentSnapshot, context)
       );
     } catch (error: unknown) {
-      await preparePageRetry(error, progress.attempts, currentSnapshot, dependencies);
+      await preparePageRetry(error, progress.attempts, currentSnapshot, context);
     }
   }
 }
@@ -321,19 +321,19 @@ async function watchTypedUrl(
 export async function watchUrl(
   url: string,
   notificationTrigger: string,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
 ): Promise<UrlWatchResult> {
   return watchTypedUrl(
     WatchedUrlSchema.parse(url),
     NotificationTriggerSchema.parse(notificationTrigger),
-    dependencies,
+    context,
     { attempts: 0 },
   );
 }
 
 async function runUrlCheck(
   input: UrlCheckInput,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
 ): Promise<UrlCheckResult> {
   const startedAt = performance.now();
   const progress: PageCheckProgress = { attempts: 0 };
@@ -344,13 +344,13 @@ async function runUrlCheck(
   });
   let result: UrlWatchResult;
   try {
-    result = await watchTypedUrl(input.url, input.notificationTrigger, dependencies, progress);
+    result = await watchTypedUrl(input.url, input.notificationTrigger, context, progress);
   } catch (error: unknown) {
     const detail = errorDetail(error);
-    return recordFailedPageCheck(input, dependencies, detail, progress.attempts, startedAt);
+    return recordFailedPageCheck(input, context, detail, progress.attempts, startedAt);
   }
   try {
-    await dependencies.pageState.recordResult(input.url, "success", null);
+    await context.pageState.recordResult(input.url, "success", null);
   } catch (error: unknown) {
     const detail = errorDetail(error);
     logger.error(PAGE_SUMMARY_MESSAGE, {
@@ -373,13 +373,13 @@ async function runUrlCheck(
 
 async function recordFailedPageCheck(
   input: UrlCheckInput,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
   detail: string,
   attempts: number,
   startedAt: number,
 ): Promise<UrlCheckResult> {
   try {
-    await dependencies.pageState.recordResult(input.url, "failure", detail);
+    await context.pageState.recordResult(input.url, "failure", detail);
     logger.warn(PAGE_SUMMARY_MESSAGE, {
       attempts, durationMs: Math.round(performance.now() - startedAt),
       pageNumber: input.pageNumber, outcome: "unresolved", error: detail,
@@ -399,7 +399,7 @@ async function recordFailedPageCheck(
 
 export async function watchUrls(
   input: WatchInput,
-  dependencies: PageWatchDependencies,
+  context: PollContext,
 ): Promise<readonly UrlWatchResult[]> {
   const startedAt = performance.now();
   logger.info("starting page checks.", {
@@ -414,7 +414,7 @@ export async function watchUrls(
   try {
     const outcome = await runConcurrentPageChecks(
       input,
-      async (checkInput: UrlCheckInput): Promise<UrlCheckResult> => runUrlCheck(checkInput, dependencies),
+      async (checkInput: UrlCheckInput): Promise<UrlCheckResult> => runUrlCheck(checkInput, context),
     );
     results = outcome.results;
     unresolvedPageCount = outcome.unresolvedPageCount;
@@ -427,9 +427,9 @@ export async function watchUrls(
     failures.push(detail);
   }
   const matchedPageCount = results.reduce((count, result) => count + Number(result.judgment?.state === "matched"), 0);
-  failures.push(...await deliverJobUpdates(results, dependencies));
+  failures.push(...await deliverJobUpdates(results, context));
   try {
-    await dependencies.snapshots.collectExpired();
+    await context.snapshots.collectExpired();
   } catch (error: unknown) {
     const detail = errorDetail(error);
     logger.error("snapshot garbage collection failed.", { error: detail });

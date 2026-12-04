@@ -23,11 +23,11 @@ import {
   OrganizationNameSchema,
 } from "./domain.ts";
 import { readOrganizationName } from "./organization-name.ts";
-import type { PageWatchDependencies } from "./ports.ts";
+import type { PollContext } from "./context.ts";
 import { recordUrlResult } from "./record-result.ts";
 import { getUrlState } from "./url-state.ts";
 
-export function createDefaultPageWatchDependencies(): PageWatchDependencies {
+export function createDefaultPollContext(): PollContext {
   const bookmarks = createBookmarkStore();
   const jobDescriptions = createJobDescriptionStore();
   return {

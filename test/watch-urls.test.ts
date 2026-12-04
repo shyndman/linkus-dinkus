@@ -26,9 +26,9 @@ import type {
   ChangeJudgeTask,
   JobDescriptionExtractor,
   JobListingsExtractorTask,
-  PageWatchDependencies,
+  PollContext,
   ZeroJobInspectionTask,
-} from "../src/page-watch/ports.ts";
+} from "../src/page-watch/context.ts";
 import type { JobDescriptionExtractionTask } from "../src/integrations/agents.ts";
 import type { TelegramSendMessageParams } from "../src/integrations/gramio-runtime.js";
 import { createJobFeedTelegramNotifier, type TelegramBotConstructor } from "../src/integrations/telegram.ts";
@@ -89,7 +89,7 @@ type DependencyOverrides = Readonly<{
 function makeDependencies(
   calls: string[],
   overrides: Partial<DependencyOverrides> = {},
-): PageWatchDependencies {
+): PollContext {
   const classifyUrl = overrides.classifyUrl ?? (async () => {
     calls.push("classify");
     return { state: "configured" as const, snapshotDirectory: SNAPSHOT_DIRECTORY };
@@ -710,11 +710,11 @@ test("retains the accepted files across an unresolved zero-job incident", async 
       inspectZeroJobs: async () => ({ state: "failure", text: "The live board remains uncertain." }),
       discardSnapshotAttempt: async snapshot => discardSnapshotAttempt(HtmlSnapshotPathSchema.parse(snapshot)),
     });
-    const dependencies: PageWatchDependencies = {
+    const context: PollContext = {
       ...operations,
       snapshots: { ...operations.snapshots, recordInspection: recordSnapshotInspection },
     };
-    assert.deepEqual(await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, dependencies), []);
+    assert.deepEqual(await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, context), []);
     assert.equal(existsSync(current), false);
     assert.equal(existsSync(current.replace(".html", ".md")), false);
     assert.equal(existsSync(acceptedMarkdown), true);
@@ -722,7 +722,7 @@ test("retains the accepted files across an unresolved zero-job incident", async 
     const retained = await compareSnapshots(directory);
     assert.equal(retained.state, "baseline");
     capturedJobs = jobs;
-    const recovered = await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, dependencies);
+    const recovered = await watchUrls({ urls: [URL], notificationTrigger: "new jobs" }, context);
     assert.equal(recovered[0]?.state, "unchanged");
     assert.ok(!calls.some(call => call.startsWith("send-notification:")));
   } finally {

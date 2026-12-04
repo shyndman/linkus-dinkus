@@ -1,7 +1,7 @@
 import { experimental_decide, type Experimental_DecisionModel } from "ai";
 import { logger } from "../logger.ts";
 import type { JudgmentResult } from "../page-watch/judgment.ts";
-import type { ChangeJudgeTask } from "../page-watch/ports.ts";
+import type { ChangeJudgeTask } from "../page-watch/context.ts";
 import { createDecisionModel } from "./ai.ts";
 
 export const EXTRACTION_FAILURE_THRESHOLD = 0.7;
