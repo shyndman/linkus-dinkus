@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE,
   readJudgmentResult,
+  type JudgmentResult,
 } from "../src/page-watch/judgment.ts";
 import { PROJECT_ROOT } from "../src/runtime.ts";
 import { withEnv } from "./env.ts";
@@ -105,50 +106,31 @@ test("submit-judgment extension validates and atomically writes matched, not-mat
   assert.equal(tool.loadMode, "essential");
 
   const directory = mkdtempSync(join(tmpdir(), "judgment-extension-test-"));
-  const matchedPath = join(directory, "matched.json");
-  const notMatchedPath = join(directory, "not-matched.json");
-  const failurePath = join(directory, "failure.json");
+  const payloads: readonly JudgmentResult[] = [
+    { state: "matched", text: "Page legitimately has zero jobs." },
+    { state: "not-matched" },
+    { state: "failure", text: "Blocked by Cloudflare challenge." },
+  ];
 
   try {
-    await withEnv(
-      { [JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE]: matchedPath },
-      async (): Promise<void> => {
-        const result = await tool.execute("call-1", { state: "matched", text: "Page legitimately has zero jobs." });
-        assert.deepEqual(result.details, { submitted: true, state: "matched" });
-        assert.deepEqual(await readJudgmentResult(matchedPath), {
-          state: "matched",
-          text: "Page legitimately has zero jobs.",
-        });
-      },
-    );
-
-    await withEnv(
-      { [JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE]: notMatchedPath },
-      async (): Promise<void> => {
-        const result = await tool.execute("call-2", { state: "not-matched" });
-        assert.deepEqual(result.details, { submitted: true, state: "not-matched" });
-        assert.deepEqual(await readJudgmentResult(notMatchedPath), { state: "not-matched" });
-      },
-    );
-
-    await withEnv(
-      { [JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE]: failurePath },
-      async (): Promise<void> => {
-        const result = await tool.execute("call-3", { state: "failure", text: "Blocked by Cloudflare challenge." });
-        assert.deepEqual(result.details, { submitted: true, state: "failure" });
-        assert.deepEqual(await readJudgmentResult(failurePath), {
-          state: "failure",
-          text: "Blocked by Cloudflare challenge.",
-        });
-      },
-    );
+    for (const payload of payloads) {
+      const outputPath = join(directory, `${payload.state}.json`);
+      await withEnv(
+        { [JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE]: outputPath },
+        async (): Promise<void> => {
+          const result = await tool.execute(`call-${payload.state}`, payload);
+          assert.deepEqual(result.details, { submitted: true, state: payload.state });
+          assert.deepEqual(await readJudgmentResult(outputPath), payload);
+        },
+      );
+    }
 
     await withEnv(
       { [JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE]: undefined },
       async (): Promise<void> => {
         await assert.rejects(
-          tool.execute("call-4", { state: "not-matched" }),
-          /PAGE_WATCH_JUDGMENT_RESULT_PATH/,
+          tool.execute("call-missing-env", { state: "not-matched" }),
+          new RegExp(JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE),
         );
       },
     );
