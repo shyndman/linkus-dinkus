@@ -4,10 +4,7 @@
  */
 
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import {
-  submitExtensionResult,
-  type ExtensionToolResult,
-} from "../../src/integrations/omp-extension-result.ts";
+import { registerResultSubmissionTool } from "../../src/integrations/result-submission-tool.ts";
 import {
   JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
   JobDescriptionExtractionResultSchema,
@@ -15,10 +12,6 @@ import {
 } from "../../src/job-descriptions/schema.ts";
 
 type ExtensionZod = ExtensionAPI["zod"];
-type SubmitJobDescriptionDetails = Readonly<{
-  submitted: true;
-  status: JobDescriptionExtractionResult["status"];
-}>;
 
 function buildMetadataParameters(z: ExtensionZod): ReturnType<ExtensionZod["object"]> {
   return z.object({
@@ -60,40 +53,19 @@ function buildToolParameters(z: ExtensionZod): ReturnType<ExtensionZod["union"]>
   ]);
 }
 
-function executeSubmitJobDescription(
-  _toolCallId: string,
-  params: unknown,
-  signal?: AbortSignal,
-): Promise<ExtensionToolResult<SubmitJobDescriptionDetails>> {
-  return submitExtensionResult<JobDescriptionExtractionResult, SubmitJobDescriptionDetails>(
-    {
-      resultLabel: "job description",
-      resultPathEnvironmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
-      schema: JobDescriptionExtractionResultSchema,
-      confirmationText: "Job description extraction result submitted.",
-      logFields: (
-        result: JobDescriptionExtractionResult,
-      ): Readonly<{ status: JobDescriptionExtractionResult["status"] }> => ({
-        status: result.status,
-      }),
-      buildDetails: (result: JobDescriptionExtractionResult): SubmitJobDescriptionDetails => ({
-        submitted: true,
-        status: result.status,
-      }),
-    },
-    params,
-    signal,
-  );
-}
-
 export default function submitJobDescriptionExtension(pi: ExtensionAPI): void {
-  pi.registerTool({
+  registerResultSubmissionTool(pi, {
     name: "submit-job-description",
     label: "Submit Job Description",
     description: "Submit one structured job description extraction result.",
     parameters: buildToolParameters(pi.zod),
-    approval: "write",
-    loadMode: "essential",
-    execute: executeSubmitJobDescription,
+    resultPathEnvVar: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
+    schema: JobDescriptionExtractionResultSchema,
+    confirmationText: "Job description extraction result submitted.",
+    outcome: (
+      result: JobDescriptionExtractionResult,
+    ): Readonly<{ status: JobDescriptionExtractionResult["status"] }> => ({
+      status: result.status,
+    }),
   });
 }

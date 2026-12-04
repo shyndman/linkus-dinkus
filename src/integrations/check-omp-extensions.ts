@@ -1,5 +1,10 @@
+/**
+ * Offline smoke check that launches `omp` in isolated RPC mode against a
+ * project directory and verifies every project extension loads without errors.
+ */
+
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,41 +69,37 @@ function assertCleanOmpOutput(result: SpawnSyncReturns<string>, projectDirectory
  * that every project extension loads cleanly with no fallback/load errors.
  */
 export function verifyOmpExtensionsLoad(projectDirectory: string = PROJECT_ROOT): void {
-  const agentDirectory = mkdtempSync(join(tmpdir(), AGENT_DIR_PREFIX));
+  using agentDirectory = mkdtempDisposableSync(join(tmpdir(), AGENT_DIR_PREFIX));
   logger.debug("checking omp project extensions.", { projectDirectory });
 
-  try {
-    writeFileSync(join(agentDirectory, "models.yml"), `${DUMMY_MODELS_CONFIG}\n`, "utf8");
+  writeFileSync(join(agentDirectory.path, "models.yml"), `${DUMMY_MODELS_CONFIG}\n`, "utf8");
 
-    const result = spawnSync(
-      "omp",
-      [
-        "--cwd",
-        projectDirectory,
-        "--model",
-        DUMMY_MODEL_SPECIFIER,
-        "--no-session",
-        "--mode=rpc",
-        "--no-lsp",
-        "--no-skills",
-      ],
-      {
-        cwd: projectDirectory,
-        encoding: "utf8",
-        input: "",
-        env: {
-          ...process.env,
-          PI_CODING_AGENT_DIR: agentDirectory,
-          [DUMMY_API_KEY_ENVIRONMENT_VARIABLE]: DUMMY_API_KEY_VALUE,
-        },
+  const result = spawnSync(
+    "omp",
+    [
+      "--cwd",
+      projectDirectory,
+      "--model",
+      DUMMY_MODEL_SPECIFIER,
+      "--no-session",
+      "--mode=rpc",
+      "--no-lsp",
+      "--no-skills",
+    ],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      input: "",
+      env: {
+        ...process.env,
+        PI_CODING_AGENT_DIR: agentDirectory.path,
+        [DUMMY_API_KEY_ENVIRONMENT_VARIABLE]: DUMMY_API_KEY_VALUE,
       },
-    );
+    },
+  );
 
-    assertCleanOmpOutput(result, projectDirectory);
-    logger.info("verified omp project extensions loaded cleanly.", { projectDirectory });
-  } finally {
-    rmSync(agentDirectory, { recursive: true, force: true });
-  }
+  assertCleanOmpOutput(result, projectDirectory);
+  logger.info("verified omp project extensions loaded cleanly.", { projectDirectory });
 }
 
 const isEntrypoint =
