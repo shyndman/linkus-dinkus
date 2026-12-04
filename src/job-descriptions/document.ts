@@ -1,3 +1,8 @@
+/**
+ * Serializes and parses archived job description Markdown documents with YAML
+ * frontmatter in a deterministic field order.
+ */
+
 import { parse, stringify } from "yaml";
 import {
   JobDescriptionDocumentSchema,

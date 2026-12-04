@@ -1,3 +1,8 @@
+/**
+ * Persistent filesystem store for archived job descriptions keyed by job token
+ * under `snapshots/job-descriptions/`.
+ */
+
 import { readFile, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { errorDetail, logger } from "../logger.ts";

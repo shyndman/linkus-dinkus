@@ -1,3 +1,8 @@
+/**
+ * Zod schemas and types for job description extraction results, YAML frontmatter,
+ * and serialized job description Markdown documents.
+ */
+
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { JobUrlSchema } from "../page-watch/jobs.ts";
