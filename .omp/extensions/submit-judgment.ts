@@ -1,49 +1,90 @@
-import { rename, writeFile } from "node:fs/promises";
+/**
+ * Registers the `submit-judgment` custom tool for `omp` agents to validate and
+ * atomically submit structured page-watch judgments to disk.
+ */
+
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { errorDetail, logger } from "../../src/logger.ts";
 import {
   JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE,
   JudgmentResultSchema,
+  type JudgmentResult,
 } from "../../src/page-watch/judgment.ts";
+import { writeTextFileAtomically } from "../../src/runtime.ts";
 
+type SubmitJudgmentToolResult = Readonly<{
+  content: readonly Readonly<{ type: "text"; text: string }>[];
+  details: Readonly<{ submitted: true; state: JudgmentResult["state"] }>;
+}>;
+
+function buildToolParameters(z: ExtensionAPI["zod"]) {
+  return z.object({
+    state: z.enum(["matched", "not-matched", "failure"]).describe("The judgment state."),
+    text: z.string().min(1).optional().describe(
+      "The exact text to send for a matched or failure judgment. Omit it for not-matched.",
+    ),
+  });
+}
+
+async function saveSubmittedJudgment(resultPath: string, judgment: JudgmentResult): Promise<void> {
+  logger.debug("writing the submitted judgment result.", {
+    state: judgment.state,
+    path: resultPath,
+  });
+
+  try {
+    await writeTextFileAtomically(resultPath, `${JSON.stringify(judgment)}\n`);
+  } catch (error: unknown) {
+    const detail = errorDetail(error);
+    logger.error("could not save the judgment result.", {
+      path: resultPath,
+      error: detail,
+    });
+    throw new Error(`Could not save the judgment result: ${detail}`, { cause: error });
+  }
+
+  logger.info("submitted the judgment result.", {
+    state: judgment.state,
+    path: resultPath,
+  });
+}
+
+async function executeSubmitJudgment(
+  _toolCallId: string,
+  params: unknown,
+  signal?: AbortSignal,
+): Promise<SubmitJudgmentToolResult> {
+  if (signal?.aborted) {
+    logger.warn("judgment submission was canceled.");
+    throw new Error("Judgment submission was canceled.");
+  }
+
+  const judgment = JudgmentResultSchema.parse(params);
+  const resultPath = process.env[JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE];
+
+  if (resultPath === undefined) {
+    logger.error("the judgment result path is missing.", {
+      environmentVariable: JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE,
+    });
+    throw new Error(`Missing required environment variable: ${JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE}`);
+  }
+
+  await saveSubmittedJudgment(resultPath, judgment);
+
+  return {
+    content: [{ type: "text", text: "Judgment submitted." }],
+    details: { submitted: true, state: judgment.state },
+  };
+}
 
 export default function submitJudgmentExtension(pi: ExtensionAPI): void {
-  const z = pi.zod;
-
   pi.registerTool({
     name: "submit-judgment",
     label: "Submit Judgment",
     description: "Submit one structured page-watch judgment.",
-    parameters: z.object({
-      state: z.enum(["matched", "not-matched", "failure"]).describe("The judgment state."),
-      text: z.string().min(1).optional().describe(
-        "The exact text to send for a matched or failure judgment. Omit it for not-matched.",
-      ),
-    }),
+    parameters: buildToolParameters(pi.zod),
     approval: "write",
     loadMode: "essential",
-    async execute(_toolCallId, params, signal) {
-      if (signal?.aborted) throw new Error("Judgment submission was canceled.");
-      const judgment = JudgmentResultSchema.parse(params);
-      const resultPath = process.env[JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE];
-      if (resultPath === undefined) {
-        console.error("the judgment result path is missing.");
-        throw new Error(`Missing required environment variable: ${JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE}`);
-      }
-
-      const temporaryPath = `${resultPath}.${process.pid}.tmp`;
-      try {
-        await writeFile(temporaryPath, `${JSON.stringify(judgment)}\n`, { encoding: "utf8", flag: "wx" });
-        await rename(temporaryPath, resultPath);
-      } catch (error: unknown) {
-        const detail = error instanceof Error ? error.message : String(error);
-        console.error("could not save the judgment result.", { error: detail });
-        throw new Error(`Could not save the judgment result: ${detail}`);
-      }
-
-      return {
-        content: [{ type: "text", text: "Judgment submitted." }],
-        details: { submitted: true, state: judgment.state },
-      };
-    },
+    execute: executeSubmitJudgment,
   });
 }
