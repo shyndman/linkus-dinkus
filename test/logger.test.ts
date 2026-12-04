@@ -1,3 +1,8 @@
+/**
+ * Verifies terminal ANSI and structured JSON log formatting, severity level
+ * filtering, site-tag injection, and literal-brace preservation in `logger.ts`.
+ */
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
