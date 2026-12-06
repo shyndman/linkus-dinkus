@@ -49,6 +49,8 @@ export async function storeHtmlSnapshot(
 }
 
 
+const SHARED_BROWSER_NAME = "linkus-dinkus";
+
 export async function capturePage(
   url: string,
   renderSettleMs: number,
@@ -69,7 +71,7 @@ export async function capturePage(
     settleMs: renderSettleMs,
   });
   try {
-    await runTool("bin/camou", [...sessionArguments, "open", url]);
+    await runTool("bin/camou", ["--share", SHARED_BROWSER_NAME, ...sessionArguments, "open", url]);
     await runTool("bin/camou", [
       ...sessionArguments,
       "wait",

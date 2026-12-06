@@ -382,6 +382,7 @@ test("builds focused job description extractor prompts with session and careers-
     },
     "job-description-1234abcd",
   );
+  assert.ok(directPrompt.includes("bin/camou --share linkus-dinkus --session job-description-1234abcd open <url>"));
   assert.ok(directPrompt.includes("bin/camou --session job-description-1234abcd"));
   assert.ok(directPrompt.includes("pdftotext"));
   assert.ok(directPrompt.includes("submit-job-description"));
@@ -398,6 +399,7 @@ test("builds focused job description extractor prompts with session and careers-
     },
     "job-description-abcd1234",
   );
+  assert.ok(careersPrompt.includes("bin/camou --share linkus-dinkus --session job-description-abcd1234 open <url>"));
   assert.ok(careersPrompt.includes("bin/camou --session job-description-abcd1234"));
   assert.ok(careersPrompt.includes("careers page"));
 });
