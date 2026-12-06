@@ -1,3 +1,5 @@
+/** Verifies page-watch orchestration, retries, job-description extraction, and job-feed notifications. */
+
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -1071,7 +1073,8 @@ test("removes stale stored job descriptions on failed or unavailable re-extracti
       {
         TELEGRAM_BOT_TOKEN: "test-token",
         TELEGRAM_CHAT_ID: "admin-chat",
-        TELEGRAM_PAGE_CHANGE_CHAT_ID: "job-feed-chat",
+        TELEGRAM_JOB_CHAT_ID: "job-feed-chat",
+        TELEGRAM_DEBUG_JOB_CHAT_ID: undefined,
       },
       async (): Promise<void> => {
         const jobFeed = createJobFeedTelegramNotifier(

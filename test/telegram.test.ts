@@ -1,3 +1,5 @@
+/** Verifies Telegram admin-chat and job-feed delivery, formatting, and optional debug-chat mirroring. */
+
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -17,7 +19,9 @@ import type {
 } from "../src/integrations/gramio-runtime.js";
 import { withEnv } from "./env.ts";
 
-function createCapturingBot(): Readonly<{
+function createCapturingBot(
+  rejectForChatId?: string,
+): Readonly<{
   BotClass: TelegramBotConstructor;
   messages: TelegramSendMessageParams[];
   documents: TelegramSendDocumentParams[];
@@ -28,6 +32,10 @@ function createCapturingBot(): Readonly<{
   class CapturingBot {
     readonly api = {
       sendMessage: async (parameters: TelegramSendMessageParams): Promise<void> => {
+        if (rejectForChatId !== undefined && parameters.chat_id === rejectForChatId) {
+          throw new Error(`Rejected delivery to ${rejectForChatId}`);
+        }
+
         messages.push(parameters);
       },
       sendDocument: async (parameters: TelegramSendDocumentParams): Promise<void> => {
@@ -44,7 +52,8 @@ test("routes operational alerts only to the admin chat and attaches the full log
     {
       TELEGRAM_BOT_TOKEN: "test-token",
       TELEGRAM_CHAT_ID: "admin-chat",
-      TELEGRAM_PAGE_CHANGE_CHAT_ID: "job-feed-chat",
+      TELEGRAM_JOB_CHAT_ID: "job-feed-chat",
+      TELEGRAM_DEBUG_JOB_CHAT_ID: undefined,
     },
     async (): Promise<void> => {
       const { BotClass, messages, documents } = createCapturingBot();
@@ -97,7 +106,8 @@ test("routes job cards only to the job feed with UTF-16 exact entities and store
     {
       TELEGRAM_BOT_TOKEN: "test-token",
       TELEGRAM_CHAT_ID: "admin-chat",
-      TELEGRAM_PAGE_CHANGE_CHAT_ID: "job-feed-chat",
+      TELEGRAM_JOB_CHAT_ID: "job-feed-chat",
+      TELEGRAM_DEBUG_JOB_CHAT_ID: undefined,
     },
     async (): Promise<void> => {
       const { BotClass, messages } = createCapturingBot();
@@ -195,7 +205,8 @@ test("formats bookmark removals, wrap-ups, and Style B summaries cleanly", async
     {
       TELEGRAM_BOT_TOKEN: "test-token",
       TELEGRAM_CHAT_ID: "admin-chat",
-      TELEGRAM_PAGE_CHANGE_CHAT_ID: "job-feed-chat",
+      TELEGRAM_JOB_CHAT_ID: "job-feed-chat",
+      TELEGRAM_DEBUG_JOB_CHAT_ID: undefined,
     },
     async (): Promise<void> => {
       const { BotClass, messages } = createCapturingBot();
@@ -227,4 +238,135 @@ test("formats bookmark removals, wrap-ups, and Style B summaries cleanly", async
   );
   assert.equal(summary.text, "Veritree — Biologist\n• Location: Vancouver, BC (Hybrid)\n\n— Linkus Dinkus");
   assert.ok(extractLogTail(Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join("\n")).startsWith("line 11"));
+});
+
+test("mirrors job cards, bookmark removals, and wrap-ups to the debug chat when configured", async (): Promise<void> => {
+  await withEnv(
+    {
+      TELEGRAM_BOT_TOKEN: "test-token",
+      TELEGRAM_CHAT_ID: "admin-chat",
+      TELEGRAM_JOB_CHAT_ID: "job-feed-chat",
+      TELEGRAM_DEBUG_JOB_CHAT_ID: "debug-chat",
+    },
+    async (): Promise<void> => {
+      const { BotClass, messages } = createCapturingBot();
+      const token = "d".repeat(40);
+      let registerCalls = 0;
+
+      const feed = createJobFeedTelegramNotifier(
+        {
+          register: async () => {
+            registerCalls += 1;
+            return token;
+          },
+        },
+        { exists: async () => true },
+        BotClass,
+      );
+
+      const job = {
+        organizationName: "Veritree",
+        title: "Field Lead",
+        link: "https://apply.workable.com/veritree/j/field-lead/",
+        pageUrl: "https://apply.workable.com/veritree/",
+      };
+
+      await feed.sendJob(job, { silent: true });
+      await feed.sendBookmarkRemoval(job, { silent: true });
+      await feed.sendWrapUp("1 new job listing.", null, { silent: true });
+
+      assert.equal(registerCalls, 1);
+      assert.equal(messages.length, 6);
+      assert.deepEqual(
+        messages.map((message) => message.chat_id),
+        ["job-feed-chat", "debug-chat", "job-feed-chat", "debug-chat", "job-feed-chat", "debug-chat"],
+      );
+
+      const feedJob = messages[0]!;
+      const debugJob = messages[1]!;
+      assert.deepEqual(
+        { ...debugJob, chat_id: feedJob.chat_id },
+        feedJob,
+      );
+      assert.equal(debugJob.disable_notification, true);
+
+      assert.deepEqual(
+        { ...messages[3]!, chat_id: messages[2]!.chat_id },
+        messages[2]!,
+      );
+      assert.deepEqual(
+        { ...messages[5]!, chat_id: messages[4]!.chat_id },
+        messages[4]!,
+      );
+    },
+  );
+});
+
+test("skips debug mirroring when TELEGRAM_DEBUG_JOB_CHAT_ID is empty or matches the job feed", async (): Promise<void> => {
+  for (const debugChatId of ["", "job-feed-chat"]) {
+    await withEnv(
+      {
+        TELEGRAM_BOT_TOKEN: "test-token",
+        TELEGRAM_CHAT_ID: "admin-chat",
+        TELEGRAM_JOB_CHAT_ID: "job-feed-chat",
+        TELEGRAM_DEBUG_JOB_CHAT_ID: debugChatId,
+      },
+      async (): Promise<void> => {
+        const { BotClass, messages } = createCapturingBot();
+        const feed = createJobFeedTelegramNotifier(
+          { register: async () => "e".repeat(40) },
+          { exists: async () => false },
+          BotClass,
+        );
+
+        await feed.sendWrapUp("No updates.", null, { silent: true });
+        assert.equal(messages.length, 1);
+        assert.equal(messages[0]?.chat_id, "job-feed-chat");
+      },
+    );
+  }
+});
+
+test("ignores debug chat delivery errors while keeping job feed delivery failures fatal", async (): Promise<void> => {
+  await withEnv(
+    {
+      TELEGRAM_BOT_TOKEN: "test-token",
+      TELEGRAM_CHAT_ID: "admin-chat",
+      TELEGRAM_JOB_CHAT_ID: "job-feed-chat",
+      TELEGRAM_DEBUG_JOB_CHAT_ID: "debug-chat",
+    },
+    async (): Promise<void> => {
+      const job = {
+        organizationName: "Veritree",
+        title: "Biologist",
+        link: "https://apply.workable.com/veritree/j/bio/",
+        pageUrl: "https://apply.workable.com/veritree/",
+      };
+
+      const debugFailingBot = createCapturingBot("debug-chat");
+      const resilientFeed = createJobFeedTelegramNotifier(
+        { register: async () => "f".repeat(40) },
+        { exists: async () => false },
+        debugFailingBot.BotClass,
+      );
+
+      await resilientFeed.sendJob(job);
+      await resilientFeed.sendBookmarkRemoval(job);
+      await resilientFeed.sendWrapUp("1 new job listing.", null, { silent: true });
+      assert.deepEqual(
+        debugFailingBot.messages.map((message) => message.chat_id),
+        ["job-feed-chat", "job-feed-chat", "job-feed-chat"],
+      );
+
+      const jobFeedFailingBot = createCapturingBot("job-feed-chat");
+      const strictFeed = createJobFeedTelegramNotifier(
+        { register: async () => "0".repeat(40) },
+        { exists: async () => false },
+        jobFeedFailingBot.BotClass,
+      );
+
+      await assert.rejects(strictFeed.sendJob(job), /Could not send the Telegram message to job-feed/);
+      assert.equal(jobFeedFailingBot.messages.length, 0);
+    },
+  );
 });

@@ -1,6 +1,8 @@
+/** Verifies Telegram bookmark/summarize callback handling and allowed chat ID resolution. */
+
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createBookmarkCallbackHandler } from "../src/bookmarks/telegram.ts";
+import { buildAllowedChatIds, createBookmarkCallbackHandler } from "../src/bookmarks/telegram.ts";
 import type {
   BookmarkCallback,
   TelegramInlineKeyboardMarkup,
@@ -274,4 +276,12 @@ test("summarizes careers-page fallback listings and removes button when stored d
       { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${TOKEN}` },
     ]],
   });
+});
+
+test("buildAllowedChatIds includes optional debug chat ID and deduplicates entries", (): void => {
+  assert.deepEqual(buildAllowedChatIds("admin", "job"), ["admin", "job"]);
+  assert.deepEqual(buildAllowedChatIds("admin", "job", ""), ["admin", "job"]);
+  assert.deepEqual(buildAllowedChatIds("admin", "job", "debug"), ["admin", "job", "debug"]);
+  assert.deepEqual(buildAllowedChatIds("admin", "job", "admin"), ["admin", "job"]);
+  assert.deepEqual(buildAllowedChatIds("admin", "job", "job"), ["admin", "job"]);
 });

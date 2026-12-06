@@ -1,3 +1,5 @@
+/** Handles Telegram inline button callbacks for bookmarking jobs and summarizing job descriptions. */
+
 import { pathToFileURL } from "node:url";
 import { createJobSummarizer, type JobSummarizer } from "../chat/summarize-job.ts";
 import {
@@ -241,13 +243,25 @@ export function createBookmarkCallbackHandler(
   };
 }
 
+export function buildAllowedChatIds(
+  adminChatId: string,
+  jobChatId: string,
+  debugJobChatId?: string,
+): readonly string[] {
+  const ids = debugJobChatId ? [adminChatId, jobChatId, debugJobChatId] : [adminChatId, jobChatId];
+  return [...new Set(ids)];
+}
+
 export async function runBookmarkBot(): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const adminChatId = process.env.TELEGRAM_CHAT_ID;
-  const pageChatId = process.env.TELEGRAM_PAGE_CHANGE_CHAT_ID;
-  if (!token || !adminChatId || !pageChatId) {
+  const jobChatId = process.env.TELEGRAM_JOB_CHAT_ID;
+  if (!token || !adminChatId || !jobChatId) {
     throw new Error("The required Telegram settings are missing.");
   }
+
+  const debugJobChatId = process.env.TELEGRAM_DEBUG_JOB_CHAT_ID;
+  const allowedChatIds = buildAllowedChatIds(adminChatId, jobChatId, debugJobChatId);
 
   const store = createBookmarkStore();
   await store.initialize();
@@ -257,12 +271,17 @@ export async function runBookmarkBot(): Promise<void> {
   bot
     .on("callback_query", createBookmarkCallbackHandler({
       store,
-      allowedChatIds: [adminChatId, pageChatId],
+      allowedChatIds,
       summarizer,
       sendReply: (parameters) => bot.api.sendMessage(parameters),
     }))
     .onError(({ error }) => logger.error("the Telegram callback bot failed.", { error: errorDetail(error) }))
-    .onStart(() => logger.info("the Telegram callback bot is ready."));
+    .onStart(() => {
+      logger.info("the Telegram callback bot is ready.", {
+        allowedChatCount: allowedChatIds.length,
+        debugChatEnabled: Boolean(debugJobChatId),
+      });
+    });
 
   const stop = (): void => { bot.stop().catch(fail); };
   process.once("SIGTERM", stop);
