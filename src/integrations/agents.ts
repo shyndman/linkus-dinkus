@@ -35,6 +35,8 @@ export type JobDescriptionExtractionTask = Readonly<{
 
 type JobListingsExtractorReason = JobListingsExtractorTask["reason"];
 
+const SHARED_BROWSER_NAME = "linkus-dinkus";
+
 const JOB_LISTINGS_EXTRACTOR_RUN_MESSAGES = {
   setup: {
     start: "starting job listings extractor setup.",
@@ -300,7 +302,7 @@ export function buildJobDescriptionExtractorPrompt(
 
   return `You are the job description extractor. Do only this role.
 Run all commands from the project root.
-Use \`bin/camou --session ${browserSession}\` for browser navigation and inspection.
+Start with \`bin/camou --share ${SHARED_BROWSER_NAME} --session ${browserSession} open <url>\`, then use \`bin/camou --session ${browserSession}\` for subsequent browser navigation and inspection.
 For direct PDF job listings, download the PDF and extract text with \`pdftotext\`.
 ${navigationGuidance}
 Extract the actual hiring \`employer\` (not a job board aggregator), the direct \`listingUrl\`, and the full cleaned job description in Markdown.
