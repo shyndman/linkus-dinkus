@@ -1,3 +1,5 @@
+/** Sends operational alerts to the admin chat and job-feed poll notifications (with optional debug mirroring) to Telegram. */
+
 import type { BookmarkStore } from "../bookmarks/store.ts";
 import { createJobDescriptionStore, type JobDescriptionStore } from "../job-descriptions/store.ts";
 import type { JobIdentity } from "../page-watch/jobs.ts";
@@ -33,7 +35,9 @@ const PROCESS_LOG_FILENAME = "page-watch.log";
 type TelegramEnvironmentName =
   | "TELEGRAM_BOT_TOKEN"
   | "TELEGRAM_CHAT_ID"
-  | "TELEGRAM_PAGE_CHANGE_CHAT_ID";
+  | "TELEGRAM_JOB_CHAT_ID";
+
+type TelegramChannel = "admin-chat" | "job-feed" | "debug-chat";
 
 export type TelegramBotConstructor = new (token: string) => Readonly<{
   api: Readonly<{
@@ -69,12 +73,33 @@ function requireTelegramEnvironment(name: TelegramEnvironmentName): string {
   throw new Error(`Missing required environment variable: ${name}`);
 }
 
+function resolveDebugChatId(jobFeedChatId: string): string | null {
+  const debugChatId = process.env.TELEGRAM_DEBUG_JOB_CHAT_ID || null;
+  if (debugChatId === null) {
+    logger.debug("debug chat mirroring is disabled.");
+    return null;
+  }
+
+  if (debugChatId === jobFeedChatId) {
+    logger.warn("debug chat ID matches the job feed chat ID; skipping debug mirroring.");
+    return null;
+  }
+
+  logger.debug("debug chat mirroring is enabled.");
+  return debugChatId;
+}
+
+type TelegramSendOptions = Readonly<{
+  silent?: boolean;
+  replyMarkup?: TelegramInlineKeyboardMarkup;
+}>;
+
 async function sendTelegramMessage(
   bot: InstanceType<TelegramBotConstructor>,
   chatId: string,
-  channel: "admin-chat" | "job-feed",
+  channel: TelegramChannel,
   message: TelegramMessage,
-  options: Readonly<{ silent?: boolean; replyMarkup?: TelegramInlineKeyboardMarkup }> = {},
+  options: TelegramSendOptions = {},
 ): Promise<void> {
   logger.debug("sending a Telegram message.", {
     channel,
@@ -91,6 +116,7 @@ async function sendTelegramMessage(
       ...(options.silent ? { disable_notification: true } : {}),
       ...(options.replyMarkup !== undefined ? { reply_markup: options.replyMarkup } : {}),
     });
+
     logger.info("telegram accepted the message.", { channel });
   } catch (error: unknown) {
     const detail = errorDetail(error);
@@ -158,8 +184,24 @@ export function createJobFeedTelegramNotifier(
   BotClass: TelegramBotConstructor = Bot,
 ): JobFeedTelegramNotifier {
   const bot = new BotClass(requireTelegramEnvironment("TELEGRAM_BOT_TOKEN"));
-  const chatId = requireTelegramEnvironment("TELEGRAM_PAGE_CHANGE_CHAT_ID");
-  logger.debug("job feed Telegram notifier is ready.");
+  const chatId = requireTelegramEnvironment("TELEGRAM_JOB_CHAT_ID");
+  const debugChatId = resolveDebugChatId(chatId);
+
+  logger.debug("job feed Telegram notifier is ready.", { debugChatEnabled: debugChatId !== null });
+
+  async function deliver(message: TelegramMessage, options: TelegramSendOptions = {}): Promise<void> {
+    await sendTelegramMessage(bot, chatId, "job-feed", message, options);
+    if (debugChatId === null) return;
+
+    try {
+      await sendTelegramMessage(bot, debugChatId, "debug-chat", message, options);
+    } catch (error: unknown) {
+      logger.warn("continuing after debug chat delivery failed.", {
+        channel: "debug-chat",
+        error: errorDetail(error),
+      });
+    }
+  }
 
   return {
     sendJob: async (job, options = {}): Promise<void> => {
@@ -170,21 +212,23 @@ export function createJobFeedTelegramNotifier(
         summarize: hasJobDescription ? "idle" : "none",
       });
 
-      await sendTelegramMessage(bot, chatId, "job-feed", formatJobCardMessage(job), {
+      await deliver(formatJobCardMessage(job), {
         silent: options.silent,
         replyMarkup,
       });
+
       logger.info("sent the new job card to the job feed.", {
         organization: job.organizationName,
         title: job.title,
         hasJobDescription,
+        mirroredToDebugChat: debugChatId !== null,
       });
     },
     sendBookmarkRemoval: async (job, options = {}): Promise<void> => {
-      await sendTelegramMessage(bot, chatId, "job-feed", formatBookmarkRemovalMessage(job), options);
+      await deliver(formatBookmarkRemovalMessage(job), options);
     },
     sendWrapUp: async (summaryLine, quip, options = {}): Promise<void> => {
-      await sendTelegramMessage(bot, chatId, "job-feed", formatWrapUpMessage(summaryLine, quip), options);
+      await deliver(formatWrapUpMessage(summaryLine, quip), options);
     },
   };
 }

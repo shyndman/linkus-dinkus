@@ -27,7 +27,9 @@ DECISION_MODEL_API_TOKEN=replace-with-decision-token
 DECISION_MODEL_ID=replace-with-decision-model-id
 TELEGRAM_BOT_TOKEN=replace-with-bot-token
 TELEGRAM_CHAT_ID=replace-with-chat-id
-TELEGRAM_PAGE_CHANGE_CHAT_ID=replace-with-page-change-chat-id
+TELEGRAM_JOB_CHAT_ID=replace-with-job-chat-id
+# Optional: mirror every job-feed poll notification to a debug chat.
+# TELEGRAM_DEBUG_JOB_CHAT_ID=replace-with-debug-job-chat-id
 GOOGLE_SERVICE_ACCOUNT_PATH=/etc/linkus-dinkus/google-service-account.json
 # Optional: pin an immutable GitHub-built image rather than latest.
 # LINKUS_IMAGE=ghcr.io/shyndman/linkus-dinkus:sha-FULL_COMMIT_SHA

@@ -19,6 +19,10 @@ _Avoid_: Diff agent, LLM judge
 **Cheerio**:
 An offline Node.js HTML parsing library (jQuery-style CSS selectors) used by job listings extractors to read saved HTML snapshots without launching a browser.
 
+**Debug chat**:
+An optional Telegram chat that mirrors every poll notification sent to the job feed.
+_Avoid_: Mirror chat, debug feed
+
 **Job description**:
 The full role document for a job listing (responsibilities, qualifications, compensation, application details).
 _Avoid_: JD, posting content, saved posting

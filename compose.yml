@@ -14,7 +14,8 @@ services:
       DECISION_MODEL_ID: ${DECISION_MODEL_ID:?Set DECISION_MODEL_ID}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?Set TELEGRAM_CHAT_ID}
-      TELEGRAM_PAGE_CHANGE_CHAT_ID: ${TELEGRAM_PAGE_CHANGE_CHAT_ID:?Set TELEGRAM_PAGE_CHANGE_CHAT_ID}
+      TELEGRAM_JOB_CHAT_ID: ${TELEGRAM_JOB_CHAT_ID:?Set TELEGRAM_JOB_CHAT_ID}
+      TELEGRAM_DEBUG_JOB_CHAT_ID: ${TELEGRAM_DEBUG_JOB_CHAT_ID:-}
     volumes:
       # Persists snapshots (linked from /opt/linkus-dinkus/snapshots), extractors, bookmark state, and schedules across upgrades.
       - state:/var/lib/linkus-dinkus
