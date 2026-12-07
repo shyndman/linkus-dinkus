@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildSchedulePrompt,
   parseScheduleResponse,
   readConfigurationAndWriteTimestamp,
   syncPollFrequency,
@@ -178,6 +179,13 @@ const EVERY_FIFTEEN_MINUTES: PageWatchSchedule = { jobs: [{ kind: "cyclic", inte
 const WEEKDAY_BUSINESS_HOURS: PageWatchSchedule = {
   jobs: [{ kind: "weekly", days: ["monday", "tuesday", "wednesday", "thursday", "friday"], times: ["09:00", "13:00"] }],
 };
+
+test("includes the scheduler timezone in the schedule prompt", (): void => {
+  const prompt = buildSchedulePrompt("every hour on weekdays", null, "America/Toronto");
+
+  assert.match(prompt, /Times are in the America\/Toronto timezone\./);
+  assert.match(prompt, /Schedule:\nevery hour on weekdays$/);
+});
 
 test("parses a schedule inside Markdown fences", (): void => {
   assert.deepEqual(
