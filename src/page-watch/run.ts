@@ -328,9 +328,17 @@ export function parseScheduleResponse(output: string): ScheduleParseResult {
   return { state: "valid", schedule: result.data };
 }
 
+function resolveSchedulerTimeZone(): string {
+  const configuredTimeZone = process.env.TZ?.trim();
+  return configuredTimeZone !== undefined && configuredTimeZone.length > 0
+    ? configuredTimeZone
+    : Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
 export function buildSchedulePrompt(
   pollFrequency: string,
   validationError: string | null,
+  timeZone: string,
 ): string {
   const promptParts = [
     "Convert this schedule to scheduler jobs.",
@@ -342,7 +350,7 @@ export function buildSchedulePrompt(
     "Times use 24-hour HH:MM. Days use lowercase English weekday names.",
     "Times within one job must be unique, and days within one job must be unique.",
     "To limit runs to certain hours or days, list every run time explicitly in a daily or weekly job.",
-    "Times are in the scheduler's local timezone.",
+    `Times are in the ${timeZone} timezone.`,
     "Interpret approximate schedule terms yourself.",
     "Do not use Markdown or add an explanation.",
   ];
@@ -358,10 +366,12 @@ export function buildSchedulePrompt(
 }
 
 function requestSchedule(pollFrequency: string, validationError: string | null): string {
+  const timeZone = resolveSchedulerTimeZone();
   logger.info(
     validationError === null
       ? "requesting an initial schedule."
       : "requesting a corrected schedule after validation failed.",
+    { timeZone },
   );
 
   const output = runOmp([
@@ -371,7 +381,7 @@ function requestSchedule(pollFrequency: string, validationError: string | null):
     "--mode=text",
     "--no-tools",
     "--no-session",
-    buildSchedulePrompt(pollFrequency, validationError),
+    buildSchedulePrompt(pollFrequency, validationError, timeZone),
   ]).trim();
   logger.info("schedule model returned a response.", { response: output });
   return output;
