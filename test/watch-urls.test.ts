@@ -11,6 +11,7 @@ import { extractSnapshot, readSnapshotJobCount, recordSnapshotInspection } from 
 import { discardSnapshotAttempt } from "../src/snapshots/discard-attempt.ts";
 import {
   jobListingsExtractorAuditDue,
+  nextJobListingsExtractorAuditAt,
   recordJobListingsExtractorAudit,
 } from "../src/snapshots/job-listings-extractor-audit.ts";
 import {
@@ -238,17 +239,38 @@ function makeDependencies(
   };
 }
 
-test("persists the audit schedule and makes an audit due at the seven-day boundary", async (): Promise<void> => {
+const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1_000;
+
+test("persists the audit schedule and makes an audit due at the randomized 11-to-15-day boundary", async (): Promise<void> => {
   const directory = mkdtempSync(join(tmpdir(), "page-watch-audit-"));
   const completedAt = Date.parse("2026-09-10T12:00:00.000Z");
-  const nextAuditAt = Date.parse("2026-09-17T12:00:00.000Z");
+  const minIntervalMs = APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditMinIntervalDays * MILLISECONDS_PER_DAY;
+  const maxIntervalMs = APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditMaxIntervalDays * MILLISECONDS_PER_DAY;
+
   try {
     assert.equal(await jobListingsExtractorAuditDue(directory, completedAt), true);
     await recordJobListingsExtractorAudit(directory, completedAt);
+
+    const nextAuditAt = nextJobListingsExtractorAuditAt(directory, new Date(completedAt).toISOString());
+    assert.ok(nextAuditAt >= completedAt + minIntervalMs && nextAuditAt <= completedAt + maxIntervalMs);
     assert.equal(await jobListingsExtractorAuditDue(directory, nextAuditAt - 1), false);
     assert.equal(await jobListingsExtractorAuditDue(directory, nextAuditAt), true);
+
     await recordJobListingsExtractorAudit(directory, nextAuditAt);
     assert.equal(await jobListingsExtractorAuditDue(directory, nextAuditAt), false);
+    const followingAuditAt = nextJobListingsExtractorAuditAt(directory, new Date(nextAuditAt).toISOString());
+    assert.ok(followingAuditAt >= nextAuditAt + minIntervalMs && followingAuditAt <= nextAuditAt + maxIntervalMs);
+
+    const sampledOffsets = new Set([
+      nextJobListingsExtractorAuditAt("snapshots/site-a", "2026-09-10T12:00:00.000Z") - completedAt,
+      nextJobListingsExtractorAuditAt("snapshots/site-b", "2026-09-10T12:00:00.000Z") - completedAt,
+      nextJobListingsExtractorAuditAt("snapshots/site-c", "2026-09-10T12:00:00.000Z") - completedAt,
+      nextJobListingsExtractorAuditAt("snapshots/site-a", "2026-09-23T12:00:00.000Z") - Date.parse("2026-09-23T12:00:00.000Z"),
+    ]);
+    for (const offset of sampledOffsets) {
+      assert.ok(offset >= minIntervalMs && offset <= maxIntervalMs);
+    }
+    assert.ok(sampledOffsets.size > 1);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -274,8 +296,13 @@ test("audits unchanged pages only when the saved schedule expires", async (): Pr
   });
   try {
     await recordJobListingsExtractorAudit(directory, now);
+    const nextAuditAt = nextJobListingsExtractorAuditAt(directory, new Date(now).toISOString());
+
     assert.equal((await watchUrl(URL, "new jobs", operations)).jobListingsExtractorRan, false);
-    now = Date.parse("2026-09-17T12:00:00.000Z");
+    now = nextAuditAt - 1;
+    assert.equal((await watchUrl(URL, "new jobs", operations)).jobListingsExtractorRan, false);
+
+    now = nextAuditAt;
     assert.equal((await watchUrl(URL, "new jobs", operations)).jobListingsExtractorRan, true);
     assert.equal((await watchUrl(URL, "new jobs", operations)).jobListingsExtractorRan, false);
     assert.equal(calls.filter(call => call === "job-listings-extractor").length, 1);

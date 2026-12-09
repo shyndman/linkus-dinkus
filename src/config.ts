@@ -1,3 +1,5 @@
+/** Application-wide configuration constants for agent timeouts, Google Sheets ranges, page checks, and snapshots. */
+
 export type ApplicationConfig = Readonly<{
   agents: Readonly<{
     jobListingsExtractorMaxTimeSeconds: string;
@@ -17,7 +19,8 @@ export type ApplicationConfig = Readonly<{
   }>;
   pageChecks: Readonly<{
     concurrency: number;
-    jobListingsExtractorAuditIntervalDays: number;
+    jobListingsExtractorAuditMinIntervalDays: number;
+    jobListingsExtractorAuditMaxIntervalDays: number;
     attemptCount: number;
     retryDelayMs: number;
   }>;
@@ -30,8 +33,8 @@ export type ApplicationConfig = Readonly<{
 
 export const APPLICATION_CONFIG = {
   agents: {
-    jobListingsExtractorMaxTimeSeconds: "900",
-    judgeMaxTimeSeconds: "180",
+    jobListingsExtractorMaxTimeSeconds: "1800",
+    judgeMaxTimeSeconds: "1800",
     scheduleMaxTimeSeconds: "60",
   },
   googleSheets: {
@@ -42,12 +45,13 @@ export const APPLICATION_CONFIG = {
     lastCheckDateTimeRange: "lastCheckDateTime",
   },
   jobDescriptions: {
-    maxTimeSeconds: "180",
+    maxTimeSeconds: "1800",
     concurrency: 2,
   },
   pageChecks: {
-    concurrency: 5,
-    jobListingsExtractorAuditIntervalDays: 7,
+    concurrency: 3,
+    jobListingsExtractorAuditMinIntervalDays: 11,
+    jobListingsExtractorAuditMaxIntervalDays: 15,
     attemptCount: 3,
     retryDelayMs: 10_000,
   },

@@ -1,4 +1,4 @@
-/** Runs concurrent watched-page checks, change judgment, zero-job inspection, and job-update delivery. */
+/** Orchestrates concurrent page checks, extractor audits, change judgments, and job-feed delivery for a poll. */
 
 import { basename } from "node:path";
 import { APPLICATION_CONFIG } from "../config.ts";
@@ -129,7 +129,8 @@ async function auditJobListingsExtractorIfDue(
   if (!auditDue) return false;
 
   logger.info("the scheduled job listings extractor audit is due.", {
-    auditIntervalDays: APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditIntervalDays,
+    auditIntervalMinDays: APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditMinIntervalDays,
+    auditIntervalMaxDays: APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditMaxIntervalDays,
   });
 
   await withSpan("audit-job-listings-extractor", { metadata: { url } }, () => (
