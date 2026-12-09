@@ -16,3 +16,7 @@ Default canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `read
 
 Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/domain.md`.
 
+## Coding standards
+
+Follow `CODING_STANDARDS.md`. Order functions in each file in inverted topological (caller-first) order so primary entry points sit near the top and single-file helpers sit toward the bottom.
+
