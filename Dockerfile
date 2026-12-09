@@ -51,7 +51,7 @@ RUN apt-get update \
 FROM runtime-base AS node-dependencies
 
 WORKDIR /opt/linkus-dinkus
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile --prod
 
 FROM python-build AS spreadsheet-mcp
@@ -94,7 +94,7 @@ COPY --from=camoufox /opt/linkus-dinkus/.tools/camoufox-cli/ .tools/camoufox-cli
 COPY --from=camoufox --chown=linkus-dinkus:linkus-dinkus /usr/lib/linkus-dinkus/cache/ /usr/lib/linkus-dinkus/cache/
 COPY --from=service-dependencies /opt/linkus-dinkus/service/.venv/ service/.venv/
 
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml AGENTS.md omp.yml tsconfig.json ./
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml AGENTS.md omp.yml tsconfig.json ./
 COPY .omp/mcp.container.json .omp/mcp.json
 COPY .omp/extensions/ .omp/extensions/
 COPY bin/ bin/
