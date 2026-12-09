@@ -1,10 +1,15 @@
+/** Orchestrates a single Poll: loads sheet config, syncs schedule, and runs watched-page checks. */
+
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { generateText } from "ai";
 import { z } from "zod";
 import { APPLICATION_CONFIG } from "../config.ts";
+import { createLanguageModel } from "../integrations/ai.ts";
+import { withRootTrace, withSpan } from "../integrations/telemetry/spans.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT } from "../runtime.ts";
 import { createDefaultPollContext } from "./default-context.ts";
@@ -29,7 +34,9 @@ const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
 const POLL_FREQUENCY_INPUT_FILENAME = "poll-frequency-input.txt";
 const SCHEDULE_FILENAME = "schedule.json";
 const DATE_FORMAT = "+%b %-d, %-I:%M %p";
-const CONFIGURED_AGENT_RUNNER = resolve(PROJECT_ROOT, "src", "integrations", "run-agent.ts");
+const POLL_TRACE_NAME = "poll";
+const PARSE_POLL_SCHEDULE_FUNCTION_ID = "parse-poll-schedule";
+const MILLISECONDS_PER_SECOND = 1_000;
 
 export type PageWatchRunOptions = Readonly<{
   dryRun: boolean;
@@ -88,7 +95,7 @@ type ToolClient = Readonly<{
 type PollFrequencyDependencies = Readonly<{
   readCachedText: () => string | null;
   scheduleExists: () => boolean;
-  requestSchedule: (pollFrequency: string, validationError: string | null) => string;
+  requestSchedule: (pollFrequency: string, validationError: string | null) => Promise<string>;
   installSchedule: (schedule: PageWatchSchedule) => void;
   writeCachedText: (pollFrequency: string) => void;
 }>;
@@ -290,29 +297,6 @@ function readCachedPollFrequency(inputPath: string): string | null {
   }
 }
 
-function runOmp(arguments_: readonly string[]): string {
-  const startedAt = performance.now();
-  logger.debug("starting the schedule model.");
-  const result: SpawnSyncReturns<string> = spawnSync(process.execPath, [
-    "--import", "tsx", CONFIGURED_AGENT_RUNNER, "omp", ...arguments_,
-  ], {
-    cwd: PROJECT_ROOT,
-    encoding: "utf8",
-  });
-  if (result.error) {
-    logger.error("schedule model could not start.", { error: result.error.message });
-    throw new Error(`omp failed to start: ${result.error.message}`);
-  }
-  if (result.status !== 0) {
-    const detail = result.stderr.trim() || result.stdout.trim() || `exit status ${result.status}`;
-    logger.error("schedule model failed.", {
-      status: result.status, signal: result.signal, durationMs: Math.round(performance.now() - startedAt), error: detail,
-    });
-    throw new Error(`omp failed: ${detail}`);
-  }
-  logger.debug("schedule model finished.", { durationMs: Math.round(performance.now() - startedAt) });
-  return result.stdout;
-}
 export function parseScheduleResponse(output: string): ScheduleParseResult {
   const json = output.trim().replace(MARKDOWN_JSON_FENCE_PATTERN, "$1");
 
@@ -365,7 +349,7 @@ export function buildSchedulePrompt(
   return promptParts.join("\n");
 }
 
-function requestSchedule(pollFrequency: string, validationError: string | null): string {
+async function requestSchedule(pollFrequency: string, validationError: string | null): Promise<string> {
   const timeZone = resolveSchedulerTimeZone();
   logger.info(
     validationError === null
@@ -374,15 +358,14 @@ function requestSchedule(pollFrequency: string, validationError: string | null):
     { timeZone },
   );
 
-  const output = runOmp([
-    "--thinking=off",
-    `--max-time=${APPLICATION_CONFIG.agents.scheduleMaxTimeSeconds}`,
-    "--print",
-    "--mode=text",
-    "--no-tools",
-    "--no-session",
-    buildSchedulePrompt(pollFrequency, validationError, timeZone),
-  ]).trim();
+  const result = await generateText({
+    model: createLanguageModel(),
+    prompt: buildSchedulePrompt(pollFrequency, validationError, timeZone),
+    timeout: Number(APPLICATION_CONFIG.agents.scheduleMaxTimeSeconds) * MILLISECONDS_PER_SECOND,
+    telemetry: { functionId: PARSE_POLL_SCHEDULE_FUNCTION_ID },
+  });
+
+  const output = result.text.trim();
   logger.info("schedule model returned a response.", { response: output });
   return output;
 }
@@ -415,10 +398,10 @@ function createPollFrequencyDependencies(
   };
 }
 
-export function syncPollFrequency(
+export async function syncPollFrequency(
   pollFrequency: string,
   dependencies: PollFrequencyDependencies = createPollFrequencyDependencies(),
-): boolean {
+): Promise<boolean> {
   logger.debug("checking whether the poll schedule changed.");
   if (dependencies.readCachedText() === pollFrequency && dependencies.scheduleExists()) {
     logger.debug("poll schedule did not change. The saved schedule remains unchanged.");
@@ -426,11 +409,11 @@ export function syncPollFrequency(
   }
   logger.info("a new schedule is required.", { pollFrequency });
 
-  let result = parseScheduleResponse(dependencies.requestSchedule(pollFrequency, null));
+  let result = parseScheduleResponse(await dependencies.requestSchedule(pollFrequency, null));
   logger.debug("initial schedule validation finished.", { result: result.state });
   if (result.state === "invalid") {
     logger.warn("the schedule failed validation.", { error: result.detail });
-    result = parseScheduleResponse(dependencies.requestSchedule(pollFrequency, result.detail));
+    result = parseScheduleResponse(await dependencies.requestSchedule(pollFrequency, result.detail));
     logger.debug("corrected schedule validation finished.", { result: result.state });
     if (result.state === "invalid") {
       logger.error("the corrected schedule failed validation.", { error: result.detail });
@@ -461,12 +444,13 @@ function createGoogleSheetsConfigurationSource(
   };
 }
 
-export async function runPageWatch(
-  options: PageWatchRunOptions = { dryRun: false },
-): Promise<void> {
-  logger.info(
-    options.dryRun ? "starting the page-watch application in dry-run mode." : "starting the page-watch application.",
-  );
+type PollSummaryOutput = Readonly<{
+  pageCount: number;
+  acceptedCount: number;
+  matchedCount: number;
+}>;
+
+async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<PollSummaryOutput> {
   const dryRunWorkspace: DryRunWorkspace | null = options.dryRun ? await prepareDryRunWorkspace() : null;
   if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
 
@@ -481,25 +465,34 @@ export async function runPageWatch(
   });
   logger.debug("connecting to Google Sheets.");
   try {
-    await client.connect(transport);
-    logger.info("connected to Google Sheets.");
-    const configurationSource = createGoogleSheetsConfigurationSource(client, mcpServer, options.dryRun);
-    const configuration = await configurationSource.readAndRecordCheck();
+    const configuration = await withSpan("load-configuration", { metadata: { dryRun: options.dryRun } }, async (span) => {
+      await client.connect(transport);
+      logger.info("connected to Google Sheets.");
+      const configurationSource = createGoogleSheetsConfigurationSource(client, mcpServer, options.dryRun);
+      const loaded = await configurationSource.readAndRecordCheck();
+      span.update({ output: { pageCount: loaded.urls.length, pollFrequency: loaded.pollFrequency } });
+      return loaded;
+    });
     const snapshotRoot = dryRunWorkspace?.snapshotRoot ?? DEFAULT_SNAPSHOTS_ROOT;
-    syncPollFrequency(configuration.pollFrequency, createPollFrequencyDependencies(snapshotRoot));
+    await withSpan("sync-poll-frequency", { input: { pollFrequency: configuration.pollFrequency } }, async (span) => {
+      const changed = await syncPollFrequency(configuration.pollFrequency, createPollFrequencyDependencies(snapshotRoot));
+      span.update({ output: { changed } });
+    });
     logger.debug("closing the Google Sheets connection before page checks start.");
     await client.close();
     logger.debug("closed the Google Sheets connection.");
     const pollContext = dryRunWorkspace === null
       ? createDefaultPollContext()
       : createDryRunPollContext(dryRunWorkspace.snapshotRoot);
-    await watchUrls(
-      {
-        notificationTrigger: configuration.notificationTrigger,
-        urls: configuration.urls,
-      },
+    const results = await watchUrls(
+      { notificationTrigger: configuration.notificationTrigger, urls: configuration.urls },
       pollContext,
     );
+    return {
+      pageCount: configuration.urls.length,
+      acceptedCount: results.length,
+      matchedCount: results.filter((result) => result.judgment?.state === "matched").length,
+    };
   } catch (error: unknown) {
     await client.close().catch((closeError: unknown): void => {
       logger.error("could not close the Google Sheets connection after a failure.", {
@@ -510,4 +503,25 @@ export async function runPageWatch(
   } finally {
     if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
   }
+}
+
+export async function runPageWatch(
+  options: PageWatchRunOptions = { dryRun: false },
+): Promise<void> {
+  logger.info(
+    options.dryRun ? "starting the page-watch application in dry-run mode." : "starting the page-watch application.",
+  );
+
+  await withRootTrace(
+    {
+      traceName: POLL_TRACE_NAME,
+      useTraceIdAsSessionId: true,
+      input: { dryRun: options.dryRun },
+      metadata: { dryRun: String(options.dryRun) },
+    },
+    async (pollSpan): Promise<void> => {
+      const summary = await executeTracedPageWatch(options);
+      pollSpan.update({ output: summary });
+    },
+  );
 }
