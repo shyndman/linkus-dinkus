@@ -51,5 +51,8 @@ _Avoid_: Scrape, crawl, check cycle
 The bundle of stores, extractors, judges, notifiers, and clocks supplied to a poll so live runs, dry runs, and tests can swap implementations together.
 _Avoid_: PageWatchDependencies, ports
 
+**Quip**:
+A short (1–2 sentence) in-character remark generated in the Linkus Dinkus persona, either appended once per day to a poll wrap-up in the job feed or generated ad hoc via `bin/quip`.
+
 **Zero-job inspector**:
 The agent invoked during a **Poll** when a watched page's count drops from nonzero to zero, to verify whether the page is legitimately empty rather than a blocked or incomplete capture.
