@@ -16,6 +16,10 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?Set TELEGRAM_CHAT_ID}
       TELEGRAM_JOB_CHAT_ID: ${TELEGRAM_JOB_CHAT_ID:?Set TELEGRAM_JOB_CHAT_ID}
       TELEGRAM_DEBUG_JOB_CHAT_ID: ${TELEGRAM_DEBUG_JOB_CHAT_ID:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:?Set LANGFUSE_BASE_URL to the Langfuse base URL}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?Set LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?Set LANGFUSE_SECRET_KEY}
+      LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-production}
     volumes:
       # Persists snapshots (linked from /opt/linkus-dinkus/snapshots), extractors, bookmark state, and schedules across upgrades.
       - state:/var/lib/linkus-dinkus
