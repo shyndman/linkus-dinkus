@@ -6,7 +6,7 @@
     "noEmit": true,
     "strict": true,
     "target": "ES2022",
-    "lib": ["ES2022", "DOM", "ESNext.Disposable"],
+    "lib": ["ES2024", "DOM", "ESNext.Disposable"],
     "types": ["node"]
   },
   "include": ["src/**/*.ts", "test/**/*.ts", "snapshots/*/extract.ts"]

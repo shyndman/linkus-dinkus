@@ -1,3 +1,5 @@
 # Coding Standards
 
 - **File-level purpose comments**: Every code file must begin with a file-level comment describing the file's purpose at a level appropriate for a reader without intimate familiarity with the codebase.
+- **Foundation utilities (`src/foundation/`)**: Distinguish reusable utilities from single-file helpers based on the types they operate upon. General-purpose utilities likely to be reused across this project (or multiple projects) belong in `src/foundation/`, organized into files named after the type (generally plural, e.g., `arrays.ts`, `promises.ts`), interface (plural, e.g., `iterables.ts`), or system/module (e.g., `fs.ts`, `http.ts`, `env.ts`). Single-file helpers that operate on file-local types belong in that file toward the bottom.
+- **Function ordering (inverted topological / loose call order)**: Order functions within a file in inverted topological order (roughly caller-first, in loose call order) so primary entry points and exported functions sit near the top and low-level single-file helpers sit toward the bottom. Place functions without a strict call hierarchy where they fit most naturally.
