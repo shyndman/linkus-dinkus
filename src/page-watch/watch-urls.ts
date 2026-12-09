@@ -1,4 +1,4 @@
-/** Orchestrates concurrent page checks, extractor audits, change judgments, and job-feed delivery for a poll. */
+/** Orchestrates concurrent page checks, job listings extractor audits, change judgments, and job-feed delivery for a poll. */
 
 import { basename } from "node:path";
 import { APPLICATION_CONFIG } from "../config.ts";
