@@ -1,3 +1,5 @@
+/** Summarizes stored job descriptions into concise bullet points for Telegram replies. */
+
 import { readFile } from "node:fs/promises";
 import { generateText } from "ai";
 import { createLanguageModel } from "../integrations/ai.ts";
@@ -14,6 +16,7 @@ const UNAVAILABLE_SENTINEL = "UNAVAILABLE";
 const UNSTATED_FIELD_TEXT = "Not stated";
 const BULLET_LINE_PATTERN = /^[-*•]\s+\*{0,2}([^:*]+?)\*{0,2}:\s*(.+)$/;
 const MISSING_JOB_DESCRIPTION_REASON = "No stored job description is available for this job listing.";
+const SUMMARIZE_JOB_FUNCTION_ID = "summarize-job";
 
 export type JobSummaryResult =
   | Readonly<{ state: "ok"; bullets: readonly SummaryBullet[] }>
@@ -85,7 +88,7 @@ async function defaultGenerateSummaryText(system: string, prompt: string): Promi
     model: createLanguageModel(),
     system,
     prompt,
-    telemetry: { functionId: "summarize-job" },
+    telemetry: { functionId: SUMMARIZE_JOB_FUNCTION_ID },
   });
   return result.text;
 }

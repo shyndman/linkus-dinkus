@@ -1,3 +1,5 @@
+/** TypeScript bridge to the SQLite-backed Python bookmark store (`src/bookmarks/store.py`). */
+
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -94,9 +96,13 @@ export function createBookmarkStore(): BookmarkStore {
     save: async (token) => SaveResultSchema.parse(await call({ action: "save", token: JobTokenSchema.parse(token) })),
     remove: async (token) => RemoveResultSchema.parse(await call({ action: "remove", token: JobTokenSchema.parse(token) })),
     lookup: async (token) => LookupResultSchema.parse(await call({ action: "lookup", token: JobTokenSchema.parse(token) })),
-    lookupPollTraceId: async (token) => (
-      PollTraceIdResultSchema.parse(await call({ action: "lookup-poll-trace-id", token: JobTokenSchema.parse(token) }))
-    ),
+    lookupPollTraceId: async (token) => {
+      const pollTraceId = PollTraceIdResultSchema.parse(
+        await call({ action: "lookup-poll-trace-id", token: JobTokenSchema.parse(token) }),
+      );
+      logger.debug("looked up the originating poll trace ID for a bookmark.", { token, pollTraceId });
+      return pollTraceId;
+    },
     observe: async (observation) => { await call({ action: "observe", observation: ObservationSchema.parse(observation) }); },
     pendingRemovals: async () => RemovalsSchema.parse(await call({ action: "pending-removals" })),
     acknowledgeRemoval: async (id) => { await call({ action: "acknowledge-removal", id }); },

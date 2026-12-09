@@ -16,7 +16,11 @@ import { startOtlpProxy } from "../src/integrations/otlp-proxy.ts";
 import {
   DEFAULT_TRACING_ENVIRONMENT,
   DRY_RUN_TRACING_ENVIRONMENT,
+  getActiveTraceId,
+  initializeTelemetry,
   readLangfuseConfig,
+  shutdownTelemetry,
+  withRootTrace,
 } from "../src/integrations/telemetry.ts";
 import { withEnv } from "./env.ts";
 
@@ -302,4 +306,23 @@ test("startOtlpProxy routes concurrent runs, supports gzip, drains forwards, and
       mockLangfuse.close((): void => resolveClose());
     });
   }
+});
+
+test("getActiveTraceId returns undefined when telemetry is inactive and initializeTelemetry fails open on invalid URL", async (): Promise<void> => {
+  await withRootTrace({ traceName: "disabled-poll", useTraceIdAsSessionId: true }, async (): Promise<void> => {
+    assert.equal(getActiveTraceId(), undefined);
+  });
+
+  await withEnv(
+    {
+      LANGFUSE_BASE_URL: "not-a-valid-url",
+      LANGFUSE_PUBLIC_KEY: "pk-lf-123",
+      LANGFUSE_SECRET_KEY: "sk-lf-456",
+    },
+    async (): Promise<void> => {
+      await initializeTelemetry({ enableOmpProxy: true });
+      assert.equal(getActiveTraceId(), undefined);
+      await shutdownTelemetry();
+    },
+  );
 });

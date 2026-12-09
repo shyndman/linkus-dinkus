@@ -1,3 +1,5 @@
+/** Extracts newly discovered job descriptions, updates bookmark state, and delivers Telegram job-feed messages. */
+
 import { APPLICATION_CONFIG } from "../config.ts";
 import { withSpan } from "../integrations/telemetry.ts";
 import { buildJobDescriptionDocument } from "../job-descriptions/schema.ts";
@@ -141,7 +143,7 @@ async function sendJobCards(
   for (const job of result.jobUpdate.addedJobs) {
     await withSpan(
       "send-job-card",
-      { metadata: { organization: job.organizationName, title: job.title } },
+      { metadata: { organization: job.organizationName, title: job.title, url: job.link } },
       () => context.jobFeed.sendJob(job, { silent: state.sentCount > 0 }),
     );
     state.sentCount += 1;
@@ -165,6 +167,33 @@ async function sendPendingBookmarkRemovals(
     const detail = errorDetail(error);
     logger.error("could not deliver the bookmarked job removal.", { error: detail });
     failures.push(`bookmarked job removal: ${detail}`);
+  }
+}
+
+async function sendDailyWrapUp(
+  context: PollContext,
+  state: DeliveryState,
+  failures: string[],
+): Promise<void> {
+  if (state.sentCount === 0) return;
+
+  try {
+    await withSpan("send-wrap-up", { metadata: { messageCount: state.sentCount } }, async (span) => {
+      const wrapUp = await context.wrapUp.build({
+        addedJobs: state.addedJobs,
+        removedBookmarks: state.removedBookmarks,
+      });
+      span.update({ metadata: { includedQuip: wrapUp.quip !== null } });
+      await context.jobFeed.sendWrapUp(wrapUp.summaryLine, wrapUp.quip, { silent: true });
+      logger.info("sent the trailing poll wrap-up to the job feed.", {
+        messageCount: state.sentCount,
+        includedQuip: wrapUp.quip !== null,
+      });
+    });
+  } catch (error: unknown) {
+    const detail = errorDetail(error);
+    logger.error("could not deliver the poll wrap-up.", { error: detail });
+    failures.push(`poll wrap-up: ${detail}`);
   }
 }
 
@@ -203,27 +232,7 @@ export async function deliverJobUpdates(
   }
 
   await withSpan("send-bookmark-removals", {}, () => sendPendingBookmarkRemovals(context, state, failures));
-
-  if (state.sentCount > 0) {
-    try {
-      await withSpan("send-wrap-up", { metadata: { messageCount: state.sentCount } }, async (span) => {
-        const wrapUp = await context.wrapUp.build({
-          addedJobs: state.addedJobs,
-          removedBookmarks: state.removedBookmarks,
-        });
-        span.update({ metadata: { includedQuip: wrapUp.quip !== null } });
-        await context.jobFeed.sendWrapUp(wrapUp.summaryLine, wrapUp.quip, { silent: true });
-        logger.info("sent the trailing poll wrap-up to the job feed.", {
-          messageCount: state.sentCount,
-          includedQuip: wrapUp.quip !== null,
-        });
-      });
-    } catch (error: unknown) {
-      const detail = errorDetail(error);
-      logger.error("could not deliver the poll wrap-up.", { error: detail });
-      failures.push(`poll wrap-up: ${detail}`);
-    }
-  }
+  await sendDailyWrapUp(context, state, failures);
 
   return failures;
 }

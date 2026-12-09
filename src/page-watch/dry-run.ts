@@ -1,3 +1,5 @@
+/** Dry-run Poll context and isolated temporary snapshot workspace builder. */
+
 import { cp, mkdir, mkdtemp, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";

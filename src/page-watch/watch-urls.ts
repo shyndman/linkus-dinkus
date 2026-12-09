@@ -1,3 +1,5 @@
+/** Runs concurrent watched-page checks, change judgment, zero-job inspection, and job-update delivery. */
+
 import { basename } from "node:path";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { withEvaluatorSpan, withSpan } from "../integrations/telemetry.ts";
@@ -42,6 +44,25 @@ const PAGE_SUMMARY_MESSAGE = "━━ Page complete ━━";
 const POLL_SUMMARY_MESSAGE = "━━ Poll complete ━━";
 const MILLISECONDS_PER_SECOND = 1_000;
 
+async function extractAndCompareSnapshot(
+  url: WatchedUrl,
+  snapshotDirectory: UrlStateResult["snapshotDirectory"],
+  currentSnapshot: HtmlSnapshotPath,
+  context: PollContext,
+): Promise<SnapshotComparison> {
+  const canonicalSnapshot = await withSpan("extract-snapshot", { metadata: { url } }, () => (
+    context.snapshots.extract(currentSnapshot)
+  ));
+  logger.debug("created canonical Markdown.", { snapshot: basename(canonicalSnapshot) });
+  const comparison = await withSpan("compare-snapshots", { metadata: { url } }, async (span) => {
+    const result = await context.snapshots.compare(snapshotDirectory);
+    span.update({ metadata: { state: result.state } });
+    return result;
+  });
+  logger.debug("compared the canonical Markdown.", { result: comparison.state });
+  return comparison;
+}
+
 async function setUpUrl(
   url: WatchedUrl,
   notificationTrigger: NotificationTrigger,
@@ -53,16 +74,16 @@ async function setUpUrl(
     initialState: initialState.state,
     snapshotDirectory: initialState.snapshotDirectory,
   });
-  await withSpan("setup-job-listings-extractor", { metadata: { url } }, async (): Promise<void> => {
-    await context.jobListingsExtractor.run({
+  await withSpan("setup-job-listings-extractor", { metadata: { url } }, () => (
+    context.jobListingsExtractor.run({
       reason: "setup",
       url,
       notificationTrigger,
       snapshotDirectory: initialState.snapshotDirectory,
       currentSnapshot,
       organizationNamePath: organizationNamePath(initialState.snapshotDirectory),
-    });
-  });
+    })
+  ));
   const configured = await context.pageState.classify(url);
   logger.debug("job listings extractor setup finished.", { state: configured.state });
   if (configured.state !== "configured") throw new Error(`The job listings extractor did not configure ${url}`);
@@ -71,27 +92,12 @@ async function setUpUrl(
     logger.error("job listings extractor setup did not save the organization name.");
     throw new Error(`The job listings extractor did not save an organization name for ${url}`);
   }
-  const canonicalSnapshot = await withSpan("extract-snapshot", { metadata: { url } }, () => (
-    context.snapshots.extract(currentSnapshot)
-  ));
-  logger.debug("created canonical Markdown with the new job listings extractor.", {
-    snapshot: basename(canonicalSnapshot),
-  });
-  const comparison = await withSpan("compare-snapshots", { metadata: { url } }, async (span) => {
-    const result = await context.snapshots.compare(configured.snapshotDirectory);
-    span.update({ metadata: { state: result.state } });
-    return result;
-  });
-  logger.debug("compared the setup snapshot.", { result: comparison.state });
+  const comparison = await extractAndCompareSnapshot(url, configured.snapshotDirectory, currentSnapshot, context);
   if (initialState.state === "new" && comparison.state !== "baseline") {
     throw new Error(`The first canonical snapshot for ${url} was not a baseline`);
   }
   const judgment = await inspectJobCount({
-    url,
-    snapshotDirectory: configured.snapshotDirectory,
-    currentSnapshot,
-    organizationName,
-    comparison,
+    url, snapshotDirectory: configured.snapshotDirectory, currentSnapshot, organizationName, comparison,
   }, context);
   await context.jobListingsExtractorAudits.recordSuccess(configured.snapshotDirectory);
   return {
@@ -252,16 +258,7 @@ async function watchConfiguredUrl(
     context,
   );
 
-  const canonicalSnapshot = await withSpan("extract-snapshot", { metadata: { url } }, () => (
-    context.snapshots.extract(currentSnapshot)
-  ));
-  logger.debug("created canonical Markdown.", { snapshot: basename(canonicalSnapshot) });
-  const comparison: SnapshotComparison = await withSpan("compare-snapshots", { metadata: { url } }, async (span) => {
-    const result = await context.snapshots.compare(urlState.snapshotDirectory);
-    span.update({ metadata: { state: result.state } });
-    return result;
-  });
-  logger.debug("compared the canonical Markdown.", { result: comparison.state });
+  const comparison = await extractAndCompareSnapshot(url, urlState.snapshotDirectory, currentSnapshot, context);
   const zeroJobJudgment = await inspectJobCount({
     url,
     snapshotDirectory: urlState.snapshotDirectory,
@@ -452,10 +449,7 @@ export async function watchUrls(
   context: PollContext,
 ): Promise<readonly UrlWatchResult[]> {
   const startedAt = performance.now();
-  logger.info("starting page checks.", {
-    concurrency: APPLICATION_CONFIG.pageChecks.concurrency,
-    pageCount: input.urls.length,
-  });
+  logger.info("starting page checks.", { concurrency: APPLICATION_CONFIG.pageChecks.concurrency, pageCount: input.urls.length });
   let results: readonly UrlWatchResult[] = [];
   let unresolvedPageCount = 0;
   let failedPageCount = 0;
@@ -465,14 +459,9 @@ export async function watchUrls(
     const outcome = await withSpan(
       "check-pages",
       { metadata: { pageCount: input.urls.length, concurrency: APPLICATION_CONFIG.pageChecks.concurrency } },
-      () => runConcurrentPageChecks(
-        input,
-        async (checkInput: UrlCheckInput): Promise<UrlCheckResult> => runUrlCheck(checkInput, context),
-      ),
+      () => runConcurrentPageChecks(input, (checkInput) => runUrlCheck(checkInput, context)),
     );
-    results = outcome.results;
-    unresolvedPageCount = outcome.unresolvedPageCount;
-    failedPageCount = outcome.failedPageCount;
+    ({ results, unresolvedPageCount, failedPageCount } = outcome);
     pageChecksCompleted = true;
     failures.push(...outcome.failures);
   } catch (error: unknown) {

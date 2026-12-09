@@ -19,7 +19,13 @@ const OTLP_TRACES_PATH = "/api/public/otel/v1/traces";
 const LANGFUSE_INGESTION_VERSION_HEADER = "x-langfuse-ingestion-version";
 const LANGFUSE_INGESTION_VERSION = "4";
 const CONTENT_TYPE_PROTOBUF = "application/x-protobuf";
+const GZIP_ENCODING = "gzip";
+const HTTP_OK = 200;
+const HTTP_BAD_REQUEST = 400;
+const HTTP_NOT_FOUND = 404;
+const HTTP_METHOD_NOT_ALLOWED = 405;
 const MAX_REQUEST_BYTES = 20 * 1024 * 1024;
+const MAX_ERROR_BODY_CHARS = 300;
 const DEFAULT_DRAIN_TIMEOUT_MS = 5_000;
 const FORWARD_TIMEOUT_MS = 10_000;
 
@@ -94,7 +100,7 @@ async function forwardTraceBatch(
       logger.warn("Langfuse rejected a forwarded OTLP trace batch.", {
         runId,
         status: response.status,
-        body: responseText.slice(0, 300),
+        body: responseText.slice(0, MAX_ERROR_BODY_CHARS),
       });
     }
   } catch (error: unknown) {
@@ -149,7 +155,7 @@ async function decodeAndDecorateRequest(
   decoration: OmpSpanDecoration,
 ): Promise<Uint8Array> {
   const rawBody = await readRequestBody(request);
-  const isGzip = request.headers["content-encoding"]?.toLowerCase().includes("gzip") ?? false;
+  const isGzip = request.headers["content-encoding"]?.toLowerCase().includes(GZIP_ENCODING) ?? false;
   const payload = isGzip ? gunzipSync(rawBody) : rawBody;
   return decorateOtlpTraceRequest(payload, decoration);
 }
@@ -162,7 +168,7 @@ function createProxyRequestHandler(
 ): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
   return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     if (request.method !== "POST") {
-      sendProtobufResponse(response, 405);
+      sendProtobufResponse(response, HTTP_METHOD_NOT_ALLOWED);
       return;
     }
 
@@ -170,7 +176,7 @@ function createProxyRequestHandler(
     const decoration = runId === null ? undefined : runs.get(runId);
     if (runId === null || decoration === undefined) {
       logger.warn("received an OTLP batch for an unknown or expired run.", { url: request.url ?? null });
-      sendProtobufResponse(response, 404);
+      sendProtobufResponse(response, HTTP_NOT_FOUND);
       return;
     }
 
@@ -179,11 +185,11 @@ function createProxyRequestHandler(
       decorated = await decodeAndDecorateRequest(request, decoration);
     } catch (error: unknown) {
       logger.warn("could not decode an incoming OTLP trace batch from omp.", { runId, error: errorDetail(error) });
-      sendProtobufResponse(response, 400);
+      sendProtobufResponse(response, HTTP_BAD_REQUEST);
       return;
     }
 
-    sendProtobufResponse(response, 200);
+    sendProtobufResponse(response, HTTP_OK);
     const forwardPromise = forwardTraceBatch(targetUrl, authorizationHeader, decorated, runId).finally((): void => {
       inFlight.delete(forwardPromise);
     });

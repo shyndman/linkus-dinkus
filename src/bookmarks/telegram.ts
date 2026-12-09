@@ -4,9 +4,8 @@ import { pathToFileURL } from "node:url";
 import { createJobSummarizer, type JobSummarizer } from "../chat/summarize-job.ts";
 import {
   initializeTelemetry,
-  propagateAttributes,
   shutdownTelemetry,
-  startActiveObservation,
+  withRootTrace,
 } from "../integrations/telemetry.ts";
 import {
   Bot,
@@ -60,7 +59,7 @@ const CALLBACK_TRACE_NAMES: Readonly<Record<CallbackAction, string>> = {
 export type BotReplySender = (parameters: TelegramSendMessageParams) => Promise<unknown>;
 
 export type CallbackHandlerDependencies = Readonly<{
-  store: Pick<BookmarkStore, "save" | "remove" | "lookup"> & Partial<Pick<BookmarkStore, "lookupPollTraceId">>;
+  store: Pick<BookmarkStore, "save" | "remove" | "lookup" | "lookupPollTraceId">;
   allowedChatIds: readonly string[];
   summarizer: JobSummarizer;
   sendReply: BotReplySender;
@@ -230,8 +229,6 @@ async function lookupCallbackSessionId(
   store: CallbackHandlerDependencies["store"],
   token: string,
 ): Promise<string | undefined> {
-  if (store.lookupPollTraceId === undefined) return undefined;
-
   try {
     const pollTraceId = await store.lookupPollTraceId(token);
     return pollTraceId ?? undefined;
@@ -267,32 +264,24 @@ export function createBookmarkCallbackHandler(
     const traceName = CALLBACK_TRACE_NAMES[action];
     const sessionId = await lookupCallbackSessionId(dependencies.store, token);
 
-    await startActiveObservation(traceName, async (span): Promise<void> => {
-      span.update({ input: { action, token, chatId: context.chatId } });
+    await withRootTrace(
+      {
+        traceName,
+        sessionId,
+        input: { action, token, chatId: context.chatId },
+        metadata: { action, token },
+      },
+      async (span): Promise<void> => {
+        if (action === "save" || action === "unsave") {
+          await handleBookmarkToggle(context, action, token, dependencies.store, stateMap);
+          span.update({ output: { action, token } });
+          return;
+        }
 
-      await propagateAttributes(
-        {
-          traceName,
-          ...(sessionId !== undefined ? { sessionId } : {}),
-          metadata: { action, token },
-        },
-        async (): Promise<void> => {
-          try {
-            if (action === "save" || action === "unsave") {
-              await handleBookmarkToggle(context, action, token, dependencies.store, stateMap);
-              span.update({ output: { action, token } });
-              return;
-            }
-
-            await handleSummarizeCallback(context, token, dependencies, inFlightSummaries, stateMap);
-            span.update({ output: { action, token } });
-          } catch (error: unknown) {
-            span.update({ level: "ERROR", statusMessage: errorDetail(error) });
-            throw error;
-          }
-        },
-      );
-    });
+        await handleSummarizeCallback(context, token, dependencies, inFlightSummaries, stateMap);
+        span.update({ output: { action, token } });
+      },
+    );
   };
 }
 

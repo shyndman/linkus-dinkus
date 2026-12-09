@@ -1,3 +1,5 @@
+/** Orchestrates a single Poll: loads sheet config, syncs schedule, and runs watched-page checks. */
+
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -6,12 +8,7 @@ import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotoc
 import { z } from "zod";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { OMP_AGENT_ROLES, runOmpText } from "../integrations/agents.ts";
-import {
-  getActiveTraceId,
-  propagateAttributes,
-  startActiveObservation,
-  withSpan,
-} from "../integrations/telemetry.ts";
+import { withRootTrace, withSpan } from "../integrations/telemetry.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT } from "../runtime.ts";
 import { createDefaultPollContext } from "./default-context.ts";
@@ -517,25 +514,16 @@ export async function runPageWatch(
     options.dryRun ? "starting the page-watch application in dry-run mode." : "starting the page-watch application.",
   );
 
-  await startActiveObservation(POLL_TRACE_NAME, async (pollSpan): Promise<void> => {
-    pollSpan.update({ input: { dryRun: options.dryRun } });
-    const pollTraceId = getActiveTraceId();
-
-    await propagateAttributes(
-      {
-        traceName: POLL_TRACE_NAME,
-        ...(pollTraceId !== undefined ? { sessionId: pollTraceId } : {}),
-        metadata: { dryRun: String(options.dryRun) },
-      },
-      async (): Promise<void> => {
-        try {
-          const summary = await executeTracedPageWatch(options);
-          pollSpan.update({ output: summary });
-        } catch (error: unknown) {
-          pollSpan.update({ level: "ERROR", statusMessage: errorDetail(error) });
-          throw error;
-        }
-      },
-    );
-  });
+  await withRootTrace(
+    {
+      traceName: POLL_TRACE_NAME,
+      useTraceIdAsSessionId: true,
+      input: { dryRun: options.dryRun },
+      metadata: { dryRun: String(options.dryRun) },
+    },
+    async (pollSpan): Promise<void> => {
+      const summary = await executeTracedPageWatch(options);
+      pollSpan.update({ output: summary });
+    },
+  );
 }

@@ -5,6 +5,7 @@
 
 import { LangfuseOtelSpanAttributes } from "@langfuse/tracing";
 import protobuf from "protobufjs";
+import { logger } from "../logger.ts";
 
 const GEN_AI_OPERATION_NAME = "gen_ai.operation.name";
 const GEN_AI_AGENT_NAME = "gen_ai.agent.name";
@@ -192,10 +193,12 @@ const OTLP_TRACE_SCHEMA_JSON: protobuf.INamespace = {
   },
 };
 
+export type OtlpLongLike = number | string | { toNumber(): number; toString(): string };
+
 export type OtlpAnyValue = {
   stringValue?: string;
   boolValue?: boolean;
-  intValue?: number | { toNumber(): number };
+  intValue?: OtlpLongLike;
   doubleValue?: number;
   arrayValue?: { values?: OtlpAnyValue[] };
   kvlistValue?: { values?: OtlpKeyValue[] };
@@ -207,6 +210,42 @@ export type OtlpKeyValue = {
   value?: OtlpAnyValue;
 };
 
+export type OtlpInstrumentationScope = {
+  name?: string;
+  version?: string;
+  attributes?: OtlpKeyValue[];
+  droppedAttributesCount?: number;
+};
+
+export type OtlpEntityRef = {
+  schemaUrl?: string;
+  type?: string;
+  idKeys?: string[];
+  descriptionKeys?: string[];
+};
+
+export type OtlpResource = {
+  attributes?: OtlpKeyValue[];
+  droppedAttributesCount?: number;
+  entityRefs?: OtlpEntityRef[];
+};
+
+export type OtlpEvent = {
+  timeUnixNano?: OtlpLongLike;
+  name?: string;
+  attributes?: OtlpKeyValue[];
+  droppedAttributesCount?: number;
+};
+
+export type OtlpLink = {
+  traceId?: Uint8Array;
+  spanId?: Uint8Array;
+  traceState?: string;
+  attributes?: OtlpKeyValue[];
+  droppedAttributesCount?: number;
+  flags?: number;
+};
+
 export type OtlpSpan = {
   traceId?: Uint8Array;
   spanId?: Uint8Array;
@@ -214,26 +253,26 @@ export type OtlpSpan = {
   parentSpanId?: Uint8Array;
   name?: string;
   kind?: number;
-  startTimeUnixNano?: unknown;
-  endTimeUnixNano?: unknown;
+  startTimeUnixNano?: OtlpLongLike;
+  endTimeUnixNano?: OtlpLongLike;
   attributes?: OtlpKeyValue[];
   droppedAttributesCount?: number;
-  events?: unknown[];
+  events?: OtlpEvent[];
   droppedEventsCount?: number;
-  links?: unknown[];
+  links?: OtlpLink[];
   droppedLinksCount?: number;
   status?: { message?: string; code?: number };
   flags?: number;
 };
 
 export type OtlpScopeSpans = {
-  scope?: unknown;
+  scope?: OtlpInstrumentationScope;
   spans?: OtlpSpan[];
   schemaUrl?: string;
 };
 
 export type OtlpResourceSpans = {
-  resource?: unknown;
+  resource?: OtlpResource;
   scopeSpans?: OtlpScopeSpans[];
   schemaUrl?: string;
 };
@@ -250,10 +289,16 @@ export type OmpSpanDecoration = Readonly<{
   metadata?: Readonly<Record<string, string>>;
 }>;
 
+interface TypedExportTraceServiceRequest extends protobuf.Type {
+  decode(reader: protobuf.Reader | Uint8Array, length?: number): protobuf.Message<OtlpExportTraceServiceRequest> & OtlpExportTraceServiceRequest;
+  encode(message: OtlpExportTraceServiceRequest | protobuf.Message<OtlpExportTraceServiceRequest>): protobuf.Writer;
+  fromObject(object: OtlpExportTraceServiceRequest): protobuf.Message<OtlpExportTraceServiceRequest> & OtlpExportTraceServiceRequest;
+}
+
 const otlpRoot = protobuf.Root.fromJSON(OTLP_TRACE_SCHEMA_JSON);
 const ExportTraceServiceRequestType = otlpRoot.lookupType(
   "opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest",
-);
+) as TypedExportTraceServiceRequest;
 
 function findAttribute(attributes: readonly OtlpKeyValue[], key: string): OtlpKeyValue | undefined {
   return attributes.find((attribute) => attribute.key === key);
@@ -274,6 +319,7 @@ function readNumericAttribute(attributes: readonly OtlpKeyValue[], key: string):
   if (value === undefined) return undefined;
   if (typeof value.doubleValue === "number") return value.doubleValue;
   if (typeof value.intValue === "number") return value.intValue;
+  if (typeof value.intValue === "string") return Number(value.intValue);
   if (value.intValue !== undefined) return value.intValue.toNumber();
   return undefined;
 }
@@ -323,21 +369,28 @@ export function encodeOtlpTraceRequest(request: OtlpExportTraceServiceRequest): 
 
 /** Decodes OTLP protobuf bytes into an `ExportTraceServiceRequest` structure. */
 export function decodeOtlpTraceRequest(payload: Uint8Array): OtlpExportTraceServiceRequest {
-  return ExportTraceServiceRequestType.decode(payload) as unknown as OtlpExportTraceServiceRequest;
+  return ExportTraceServiceRequestType.decode(payload);
 }
 
 /** Decodes an OTLP trace batch, stamps Langfuse and role decorations onto every span, and re-encodes it. */
 export function decorateOtlpTraceRequest(payload: Uint8Array, decoration: OmpSpanDecoration): Uint8Array {
   const decoded = ExportTraceServiceRequestType.decode(payload);
-  const request = decoded as unknown as OtlpExportTraceServiceRequest;
+  let spanCount = 0;
 
-  for (const resourceSpan of request.resourceSpans ?? []) {
+  for (const resourceSpan of decoded.resourceSpans ?? []) {
     for (const scopeSpan of resourceSpan.scopeSpans ?? []) {
       for (const span of scopeSpan.spans ?? []) {
         decorateSpan(span, decoration);
+        spanCount += 1;
       }
     }
   }
+
+  logger.debug("decorated an OTLP trace batch from omp.", {
+    role: decoration.role,
+    sessionId: decoration.sessionId,
+    spanCount,
+  });
 
   return ExportTraceServiceRequestType.encode(decoded).finish();
 }

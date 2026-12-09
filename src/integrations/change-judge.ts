@@ -1,3 +1,5 @@
+/** Evaluates canonical Markdown diffs against the notification trigger using the decision model. */
+
 import { experimental_decide, type Experimental_DecisionModel } from "ai";
 import { logger } from "../logger.ts";
 import type { JudgmentResult } from "../page-watch/judgment.ts";
@@ -7,6 +9,7 @@ import { withGenerationSpan } from "./telemetry.ts";
 
 export const EXTRACTION_FAILURE_THRESHOLD = 0.7;
 export const TRIGGER_MATCH_THRESHOLD = 0.5;
+const DECIDE_SPAN_NAME = "decide";
 
 const CHANGE_JUDGE_QUESTIONS = {
   matches_trigger: {
@@ -76,7 +79,7 @@ export async function runChangeJudge(
     differenceBytes: Buffer.byteLength(task.comparison.diff),
   });
 
-  const decision = await withGenerationSpan("decide", async (generation) => {
+  const decision = await withGenerationSpan(DECIDE_SPAN_NAME, async (generation) => {
     const modelId = typeof model === "string" ? model : model.modelId;
     generation.update({
       model: modelId,

@@ -7,7 +7,6 @@ import "../runtime.ts";
 
 import { LangfuseSpanProcessor } from "@langfuse/otel";
 import {
-  getActiveTraceId,
   propagateAttributes,
   startActiveObservation,
   type LangfuseEvaluator,
@@ -34,6 +33,15 @@ const LANGFUSE_PUBLIC_KEY_ENV = "LANGFUSE_PUBLIC_KEY";
 const LANGFUSE_SECRET_KEY_ENV = "LANGFUSE_SECRET_KEY";
 const LANGFUSE_ENVIRONMENT_ENV = "LANGFUSE_TRACING_ENVIRONMENT";
 
+export const OMP_AGENT_ROLES = {
+  parsePollSchedule: "parse-poll-schedule",
+  jobListingsExtractor: "job-listings-extractor",
+  zeroJobInspector: "zero-job-inspector",
+  jobDescriptionExtractor: "job-description-extractor",
+} as const;
+
+export type OmpAgentRole = (typeof OMP_AGENT_ROLES)[keyof typeof OMP_AGENT_ROLES];
+
 export type LangfuseConfig = Readonly<{
   baseUrl: string;
   publicKey: string;
@@ -47,7 +55,7 @@ export type TelemetryInitOptions = Readonly<{
 }>;
 
 export type OmpRunTelemetryOptions = Readonly<{
-  role: string;
+  role: OmpAgentRole;
   traceName: string;
   sessionId?: string;
   metadata?: Readonly<Record<string, string>>;
@@ -104,6 +112,21 @@ export function readLangfuseConfig(environmentOverride?: string): LangfuseConfig
   };
 }
 
+/** Builds the OpenTelemetry tracer provider configured to export spans to Langfuse. */
+function createTracerProvider(config: LangfuseConfig): NodeTracerProvider {
+  const processor = new LangfuseSpanProcessor({
+    publicKey: config.publicKey,
+    secretKey: config.secretKey,
+    baseUrl: config.baseUrl,
+    environment: config.environment,
+  });
+
+  return new NodeTracerProvider({
+    resource: resourceFromAttributes({ "service.name": SERVICE_NAME }),
+    spanProcessors: [processor],
+  });
+}
+
 /** Initializes the OpenTelemetry tracer provider, Vercel AI SDK integration, and optional local OTLP proxy. */
 export async function initializeTelemetry(options: TelemetryInitOptions = {}): Promise<void> {
   if (activeRuntime !== null) {
@@ -117,44 +140,35 @@ export async function initializeTelemetry(options: TelemetryInitOptions = {}): P
     return;
   }
 
-  const processor = new LangfuseSpanProcessor({
-    publicKey: config.publicKey,
-    secretKey: config.secretKey,
-    baseUrl: config.baseUrl,
-    environment: config.environment,
-  });
+  try {
+    const proxy = options.enableOmpProxy === true
+      ? await startOtlpProxy({
+        baseUrl: config.baseUrl,
+        publicKey: config.publicKey,
+        secretKey: config.secretKey,
+        drainTimeoutMs: SHUTDOWN_TIMEOUT_MS,
+      })
+      : null;
 
-  const tracerProvider = new NodeTracerProvider({
-    resource: resourceFromAttributes({ "service.name": SERVICE_NAME }),
-    spanProcessors: [processor],
-  });
-  tracerProvider.register();
+    const tracerProvider = createTracerProvider(config);
+    tracerProvider.register();
 
-  if (!aiSdkIntegrationRegistered) {
-    registerTelemetry(new LangfuseVercelAiSdkIntegration());
-    aiSdkIntegrationRegistered = true;
-  }
+    if (!aiSdkIntegrationRegistered) {
+      registerTelemetry(new LangfuseVercelAiSdkIntegration());
+      aiSdkIntegrationRegistered = true;
+    }
 
-  const proxy = options.enableOmpProxy === true
-    ? await startOtlpProxy({
+    activeRuntime = { tracerProvider, proxy, environment: config.environment };
+    logger.info("Langfuse telemetry initialized.", {
       baseUrl: config.baseUrl,
-      publicKey: config.publicKey,
-      secretKey: config.secretKey,
-      drainTimeoutMs: SHUTDOWN_TIMEOUT_MS,
-    })
-    : null;
-
-  activeRuntime = {
-    tracerProvider,
-    proxy,
-    environment: config.environment,
-  };
-
-  logger.info("Langfuse telemetry initialized.", {
-    baseUrl: config.baseUrl,
-    environment: config.environment,
-    ompProxyPort: proxy?.port ?? null,
-  });
+      environment: config.environment,
+      ompProxyPort: proxy?.port ?? null,
+    });
+  } catch (error: unknown) {
+    logger.warn("could not initialize Langfuse telemetry; continuing without tracing.", {
+      error: errorDetail(error),
+    });
+  }
 }
 
 async function runWithTimeout(operation: Promise<void>, label: string): Promise<void> {
@@ -298,4 +312,45 @@ export async function withGenerationSpan<T>(
   );
 }
 
-export { getActiveTraceId, propagateAttributes, startActiveObservation };
+/** Returns the active valid OTel trace ID when telemetry is active, or `undefined` when disabled. */
+export function getActiveTraceId(): string | undefined {
+  if (activeRuntime === null) return undefined;
+  const spanContext = trace.getActiveSpan()?.spanContext();
+  if (spanContext === undefined || !isSpanContextValid(spanContext)) return undefined;
+  return spanContext.traceId;
+}
+
+/** Runs a root traced operation with propagated trace name, optional session ID, metadata, and error capture. */
+export async function withRootTrace<T>(
+  options: Readonly<{
+    traceName: string;
+    sessionId?: string;
+    useTraceIdAsSessionId?: boolean;
+    input?: unknown;
+    metadata?: Record<string, string>;
+  }>,
+  fn: (span: LangfuseSpan) => Promise<T>,
+): Promise<T> {
+  return startActiveObservation(options.traceName, async (span): Promise<T> => {
+    if (options.input !== undefined) span.update({ input: options.input });
+    const sessionId = options.sessionId ?? (options.useTraceIdAsSessionId === true ? getActiveTraceId() : undefined);
+
+    return propagateAttributes(
+      {
+        traceName: options.traceName,
+        ...(sessionId !== undefined ? { sessionId } : {}),
+        ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
+      },
+      async (): Promise<T> => {
+        try {
+          return await fn(span);
+        } catch (error: unknown) {
+          span.update({ level: "ERROR", statusMessage: errorDetail(error) });
+          throw error;
+        }
+      },
+    );
+  });
+}
+
+export { propagateAttributes, startActiveObservation };

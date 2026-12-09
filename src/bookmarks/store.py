@@ -175,10 +175,12 @@ class BookmarkOperations:
 
     def lookup_poll_trace_id(self, token: str) -> str | None:
         row = self.database.execute("SELECT poll_trace_id FROM jobs WHERE token = ?", (token,)).fetchone()
-        if row is None:
+        if row is None or row["poll_trace_id"] is None:
+            logging.debug("No originating poll trace ID stored for bookmark token %s", token)
             return None
-        value = row["poll_trace_id"]
-        return str(value) if value is not None else None
+        trace_id = str(row["poll_trace_id"])
+        logging.debug("Loaded originating poll trace ID %s for bookmark token %s", trace_id, token)
+        return trace_id
 
     def observe(self, observation: Observation) -> None:
         rows = self.database.execute(

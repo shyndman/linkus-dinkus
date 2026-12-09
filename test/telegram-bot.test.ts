@@ -62,6 +62,7 @@ test("toggles bookmark state in place while preserving the summarize button", as
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => DIRECT_JOB,
+      lookupPollTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: { summarize: async () => ({ state: "ok", bullets: [] }) },
@@ -97,6 +98,7 @@ test("lazily clears retired bookmark buttons and rejects unauthorized chats", as
       save: async () => "unavailable",
       remove: async () => "unavailable",
       lookup: async () => null,
+      lookupPollTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: { summarize: async () => ({ state: "ok", bullets: [] }) },
@@ -139,6 +141,7 @@ test("runs summarize lifecycle, preserves concurrent bookmark toggles, and handl
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => DIRECT_JOB,
+      lookupPollTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: {
@@ -237,6 +240,7 @@ test("summarizes careers-page fallback listings and removes button when stored d
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => fallbackJob,
+      lookupPollTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: {
