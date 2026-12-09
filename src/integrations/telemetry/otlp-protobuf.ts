@@ -16,7 +16,7 @@ import {
 } from "@buf/opentelemetry_opentelemetry.bufbuild_es/opentelemetry/proto/common/v1/common_pb.js";
 import type { Span } from "@buf/opentelemetry_opentelemetry.bufbuild_es/opentelemetry/proto/trace/v1/trace_pb.js";
 import { LangfuseOtelSpanAttributes } from "@langfuse/tracing";
-import { logger } from "../logger.ts";
+import { logger } from "../../logger.ts";
 
 const GEN_AI_OPERATION_NAME = "gen_ai.operation.name";
 const GEN_AI_AGENT_NAME = "gen_ai.agent.name";
