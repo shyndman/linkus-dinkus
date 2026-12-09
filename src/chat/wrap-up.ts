@@ -1,3 +1,5 @@
+/** Formats factual poll summaries and generates a once-daily closing quip for Telegram updates. */
+
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { generateText } from "ai";
@@ -8,6 +10,7 @@ import { DEFAULT_SNAPSHOTS_ROOT } from "../runtime.ts";
 
 const QUIP_SYSTEM_PROMPT_URL = new URL("../resources/quip-system-prompt.md", import.meta.url);
 const LAST_QUIP_DATE_FILENAME = "last-quip-date.txt";
+const WRAP_UP_QUIP_FUNCTION_ID = "wrap-up-quip";
 
 export type PollUpdateSummary = Readonly<{
   addedJobs: readonly Pick<JobIdentity, "organizationName" | "title">[];
@@ -89,6 +92,7 @@ async function defaultGenerateQuip(prompt: string): Promise<string> {
     model: createLanguageModel(),
     system,
     prompt,
+    telemetry: { functionId: WRAP_UP_QUIP_FUNCTION_ID },
   });
   return result.text.trim();
 }
