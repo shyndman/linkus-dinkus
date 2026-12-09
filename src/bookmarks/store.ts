@@ -1,3 +1,5 @@
+/** TypeScript bridge to the SQLite-backed Python bookmark store (`src/bookmarks/store.py`). */
+
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -27,10 +29,11 @@ export type RemoveBookmarkResult = "removed" | "not-saved" | "unavailable";
 
 export type BookmarkStore = Readonly<{
   initialize: () => Promise<void>;
-  register: (job: JobIdentity) => Promise<string>;
+  register: (job: JobIdentity, pollTraceId?: string) => Promise<string>;
   save: (token: string) => Promise<SaveBookmarkResult>;
   remove: (token: string) => Promise<RemoveBookmarkResult>;
   lookup: (token: string) => Promise<JobIdentity | null>;
+  lookupPollTraceId: (token: string) => Promise<string | null>;
   observe: (observation: JobObservation) => Promise<void>;
   pendingRemovals: () => Promise<readonly Readonly<{ id: string; job: JobIdentity }>[]>;
   acknowledgeRemoval: (id: string) => Promise<void>;
@@ -46,6 +49,7 @@ const ObservationSchema = z.strictObject({
 const SaveResultSchema = z.enum(["saved", "already-saved", "unavailable"]);
 const RemoveResultSchema = z.enum(["removed", "not-saved", "unavailable"]);
 const LookupResultSchema = JobIdentitySchema.nullable();
+const PollTraceIdResultSchema = z.string().min(1).nullable();
 const RemovalsSchema = z.array(z.strictObject({ id: z.string().min(1), job: JobIdentitySchema }));
 const executeFile = promisify(execFile);
 const HELPER_PATH = resolve(PROJECT_ROOT, "src/bookmarks/store.py");
@@ -53,8 +57,8 @@ const STATE_DIRECTORY = resolve(PROJECT_ROOT, "snapshots/bookmarks");
 
 type Command =
   | Readonly<{ action: "initialize" | "pending-removals" }>
-  | Readonly<{ action: "register"; token: string; job: JobIdentity }>
-  | Readonly<{ action: "save" | "remove" | "lookup"; token: string }>
+  | Readonly<{ action: "register"; token: string; job: JobIdentity; pollTraceId?: string }>
+  | Readonly<{ action: "save" | "remove" | "lookup" | "lookup-poll-trace-id"; token: string }>
   | Readonly<{ action: "observe"; observation: JobObservation }>
   | Readonly<{ action: "acknowledge-removal"; id: string }>;
 
@@ -78,15 +82,27 @@ export function createBookmarkStore(): BookmarkStore {
   };
   return {
     initialize: async () => { await call({ action: "initialize" }); },
-    register: async (input) => {
+    register: async (input, pollTraceId) => {
       const job = JobIdentitySchema.parse(input);
       const token = jobToken(job);
-      await call({ action: "register", token, job });
+      await call({
+        action: "register",
+        token,
+        job,
+        ...(pollTraceId !== undefined ? { pollTraceId } : {}),
+      });
       return token;
     },
     save: async (token) => SaveResultSchema.parse(await call({ action: "save", token: JobTokenSchema.parse(token) })),
     remove: async (token) => RemoveResultSchema.parse(await call({ action: "remove", token: JobTokenSchema.parse(token) })),
     lookup: async (token) => LookupResultSchema.parse(await call({ action: "lookup", token: JobTokenSchema.parse(token) })),
+    lookupPollTraceId: async (token) => {
+      const pollTraceId = PollTraceIdResultSchema.parse(
+        await call({ action: "lookup-poll-trace-id", token: JobTokenSchema.parse(token) }),
+      );
+      logger.debug("looked up the originating poll trace ID for a bookmark.", { token, pollTraceId });
+      return pollTraceId;
+    },
     observe: async (observation) => { await call({ action: "observe", observation: ObservationSchema.parse(observation) }); },
     pendingRemovals: async () => RemovalsSchema.parse(await call({ action: "pending-removals" })),
     acknowledgeRemoval: async (id) => { await call({ action: "acknowledge-removal", id }); },

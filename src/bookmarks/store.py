@@ -6,7 +6,7 @@ import logging
 import sqlite3
 import sys
 from pathlib import Path
-from typing import Literal, TypedDict, cast
+from typing import Literal, NotRequired, TypedDict, cast
 from urllib.parse import urlparse
 
 from sheet import Identity, SavedJobsSheet
@@ -39,6 +39,7 @@ class RegisterCommand(TypedDict):
     action: Literal["register"]
     token: str
     job: Job
+    pollTraceId: NotRequired[str | None]
 
 
 class SaveCommand(TypedDict):
@@ -53,6 +54,11 @@ class RemoveCommand(TypedDict):
 
 class LookupCommand(TypedDict):
     action: Literal["lookup"]
+    token: str
+
+
+class LookupPollTraceIdCommand(TypedDict):
+    action: Literal["lookup-poll-trace-id"]
     token: str
 
 
@@ -72,10 +78,12 @@ Command = (
     | SaveCommand
     | RemoveCommand
     | LookupCommand
+    | LookupPollTraceIdCommand
     | ObserveCommand
     | AcknowledgeCommand
 )
 ABSENCE_LIMIT = 6
+POLL_TRACE_ID_COLUMN = "poll_trace_id"
 
 
 def identity(job: Job) -> Identity:
@@ -96,12 +104,15 @@ def open_database(path: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS jobs (
             token TEXT PRIMARY KEY, job TEXT NOT NULL, page_url TEXT NOT NULL,
             missing INTEGER NOT NULL DEFAULT 0, last_extraction TEXT NOT NULL DEFAULT '',
-            retired INTEGER NOT NULL DEFAULT 0
+            retired INTEGER NOT NULL DEFAULT 0, poll_trace_id TEXT
         );
         CREATE TABLE IF NOT EXISTS removals (
             id TEXT PRIMARY KEY, job TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 0
         );
     """)
+    columns = {str(row["name"]) for row in database.execute("PRAGMA table_info(jobs)").fetchall()}
+    if POLL_TRACE_ID_COLUMN not in columns:
+        database.execute("ALTER TABLE jobs ADD COLUMN poll_trace_id TEXT")
     return database
 
 
@@ -117,15 +128,16 @@ class BookmarkOperations:
             self._sheet = SavedJobsSheet(self.spreadsheet_id)
         return self._sheet
 
-    def register(self, token: str, job: Job) -> None:
+    def register(self, token: str, job: Job, poll_trace_id: str | None = None) -> None:
         identity(job)
         existing = self.database.execute("SELECT job FROM jobs WHERE token = ?", (token,)).fetchone()
         if existing is not None and identity(cast(Job, json.loads(existing["job"]))) != identity(job):
             raise ValueError("The bookmark token belongs to a different job.")
         self.database.execute(
-            "INSERT INTO jobs(token, job, page_url) VALUES (?, ?, ?) "
-            "ON CONFLICT(token) DO UPDATE SET retired = 0",
-            (token, json.dumps(job), job["pageUrl"]),
+            "INSERT INTO jobs(token, job, page_url, poll_trace_id) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(token) DO UPDATE SET "
+            "retired = 0, poll_trace_id = COALESCE(excluded.poll_trace_id, jobs.poll_trace_id)",
+            (token, json.dumps(job), job["pageUrl"], poll_trace_id),
         )
         self.database.commit()
 
@@ -160,6 +172,15 @@ class BookmarkOperations:
         if row is None:
             return None
         return cast(Job, json.loads(row["job"]))
+
+    def lookup_poll_trace_id(self, token: str) -> str | None:
+        row = self.database.execute("SELECT poll_trace_id FROM jobs WHERE token = ?", (token,)).fetchone()
+        if row is None or row["poll_trace_id"] is None:
+            logging.debug("No originating poll trace ID stored for bookmark token %s", token)
+            return None
+        trace_id = str(row["poll_trace_id"])
+        logging.debug("Loaded originating poll trace ID %s for bookmark token %s", trace_id, token)
+        return trace_id
 
     def observe(self, observation: Observation) -> None:
         rows = self.database.execute(
@@ -209,13 +230,15 @@ class BookmarkOperations:
         if action == "initialize":
             self.sheet.initialize()
         elif action == "register":
-            self.register(command["token"], command["job"])
+            self.register(command["token"], command["job"], command.get("pollTraceId"))
         elif action == "save":
             return self.save(command["token"])
         elif action == "remove":
             return self.remove(command["token"])
         elif action == "lookup":
             return self.lookup(command["token"])
+        elif action == "lookup-poll-trace-id":
+            return self.lookup_poll_trace_id(command["token"])
         elif action == "observe":
             self.observe(command["observation"])
         elif action == "pending-removals":

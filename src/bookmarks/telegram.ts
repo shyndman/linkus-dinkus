@@ -2,6 +2,8 @@
 
 import { pathToFileURL } from "node:url";
 import { createJobSummarizer, type JobSummarizer } from "../chat/summarize-job.ts";
+import { withTelemetry } from "../integrations/telemetry/runtime.ts";
+import { withRootTrace } from "../integrations/telemetry/spans.ts";
 import {
   Bot,
   type BookmarkCallback,
@@ -44,10 +46,17 @@ const REMOVE_MESSAGES = {
 
 type CallbackAction = "save" | "unsave" | "summarize" | "summarizing";
 
+const CALLBACK_TRACE_NAMES: Readonly<Record<CallbackAction, string>> = {
+  save: "bookmark-save",
+  unsave: "bookmark-remove",
+  summarize: "summarize-job",
+  summarizing: "summarize-job",
+};
+
 export type BotReplySender = (parameters: TelegramSendMessageParams) => Promise<unknown>;
 
 export type CallbackHandlerDependencies = Readonly<{
-  store: Pick<BookmarkStore, "save" | "remove" | "lookup">;
+  store: Pick<BookmarkStore, "save" | "remove" | "lookup" | "lookupPollTraceId">;
   allowedChatIds: readonly string[];
   summarizer: JobSummarizer;
   sendReply: BotReplySender;
@@ -213,6 +222,22 @@ async function handleSummarizeCallback(
   }
 }
 
+async function lookupCallbackSessionId(
+  store: CallbackHandlerDependencies["store"],
+  token: string,
+): Promise<string | undefined> {
+  try {
+    const pollTraceId = await store.lookupPollTraceId(token);
+    return pollTraceId ?? undefined;
+  } catch (error: unknown) {
+    logger.error("could not look up the originating poll trace ID for callback tracing.", {
+      token,
+      error: errorDetail(error),
+    });
+    return undefined;
+  }
+}
+
 export function createBookmarkCallbackHandler(
   dependencies: CallbackHandlerDependencies,
 ): (context: BookmarkCallback) => Promise<void> {
@@ -233,13 +258,27 @@ export function createBookmarkCallbackHandler(
 
     const action = match[1] as CallbackAction;
     const token = match[2]!;
+    const traceName = CALLBACK_TRACE_NAMES[action];
+    const sessionId = await lookupCallbackSessionId(dependencies.store, token);
 
-    if (action === "save" || action === "unsave") {
-      await handleBookmarkToggle(context, action, token, dependencies.store, stateMap);
-      return;
-    }
+    await withRootTrace(
+      {
+        traceName,
+        sessionId,
+        input: { action, token, chatId: context.chatId },
+        metadata: { action, token },
+      },
+      async (span): Promise<void> => {
+        if (action === "save" || action === "unsave") {
+          await handleBookmarkToggle(context, action, token, dependencies.store, stateMap);
+          span.update({ output: { action, token } });
+          return;
+        }
 
-    await handleSummarizeCallback(context, token, dependencies, inFlightSummaries, stateMap);
+        await handleSummarizeCallback(context, token, dependencies, inFlightSummaries, stateMap);
+        span.update({ output: { action, token } });
+      },
+    );
   };
 }
 
@@ -263,30 +302,35 @@ export async function runBookmarkBot(): Promise<void> {
   const debugJobChatId = process.env.TELEGRAM_DEBUG_JOB_CHAT_ID;
   const allowedChatIds = buildAllowedChatIds(adminChatId, jobChatId, debugJobChatId);
 
-  const store = createBookmarkStore();
-  await store.initialize();
-  const summarizer = createJobSummarizer();
-  const bot = new Bot(token);
+  await withTelemetry({}, async (): Promise<void> => {
+    const store = createBookmarkStore();
+    await store.initialize();
+    const summarizer = createJobSummarizer();
+    const bot = new Bot(token);
 
-  bot
-    .on("callback_query", createBookmarkCallbackHandler({
-      store,
-      allowedChatIds,
-      summarizer,
-      sendReply: (parameters) => bot.api.sendMessage(parameters),
-    }))
-    .onError(({ error }) => logger.error("the Telegram callback bot failed.", { error: errorDetail(error) }))
-    .onStart(() => {
-      logger.info("the Telegram callback bot is ready.", {
-        allowedChatCount: allowedChatIds.length,
-        debugChatEnabled: Boolean(debugJobChatId),
+    bot
+      .on("callback_query", createBookmarkCallbackHandler({
+        store,
+        allowedChatIds,
+        summarizer,
+        sendReply: (parameters) => bot.api.sendMessage(parameters),
+      }))
+      .onError(({ error }) => logger.error("the Telegram callback bot failed.", { error: errorDetail(error) }))
+      .onStart(() => {
+        logger.info("the Telegram callback bot is ready.", {
+          allowedChatCount: allowedChatIds.length,
+          debugChatEnabled: Boolean(debugJobChatId),
+        });
       });
-    });
 
-  const stop = (): void => { bot.stop().catch(fail); };
-  process.once("SIGTERM", stop);
-  process.once("SIGINT", stop);
-  await bot.start({ allowedUpdates: ["callback_query"], dropPendingUpdates: false });
+    const stop = (): void => {
+      void bot.stop().catch(fail);
+    };
+    process.once("SIGTERM", stop);
+    process.once("SIGINT", stop);
+
+    await bot.start({ allowedUpdates: ["callback_query"], dropPendingUpdates: false });
+  });
 }
 
 const entryPath = process.argv[1];
