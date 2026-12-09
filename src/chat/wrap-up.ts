@@ -89,6 +89,7 @@ async function defaultGenerateQuip(prompt: string): Promise<string> {
     model: createLanguageModel(),
     system,
     prompt,
+    telemetry: { functionId: "wrap-up-quip" },
   });
   return result.text.trim();
 }

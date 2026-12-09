@@ -85,6 +85,7 @@ async function defaultGenerateSummaryText(system: string, prompt: string): Promi
     model: createLanguageModel(),
     system,
     prompt,
+    telemetry: { functionId: "summarize-job" },
   });
   return result.text;
 }

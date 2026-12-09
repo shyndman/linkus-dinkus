@@ -97,7 +97,7 @@ function createDryRunBookmarkStore(): BookmarkStore {
     initialize: async (): Promise<void> => {
       logger.debug("[dry-run] skipped bookmark store initialization.");
     },
-    register: async (job: JobIdentity): Promise<string> => {
+    register: async (job: JobIdentity, _pollTraceId?: string): Promise<string> => {
       logger.info("[dry-run] skipped registering a job bookmark.", {
         organization: job.organizationName,
         title: job.title,
@@ -114,6 +114,7 @@ function createDryRunBookmarkStore(): BookmarkStore {
       return "removed";
     },
     lookup: async (): Promise<JobIdentity | null> => null,
+    lookupPollTraceId: async (): Promise<string | null> => null,
     observe: async (observation: JobObservation): Promise<void> => {
       logger.info("[dry-run] skipped recording observed jobs in the bookmark store.", {
         organization: observation.organizationName,

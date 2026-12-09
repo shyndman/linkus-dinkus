@@ -1,4 +1,5 @@
 import { APPLICATION_CONFIG } from "../config.ts";
+import { withSpan } from "../integrations/telemetry.ts";
 import { buildJobDescriptionDocument } from "../job-descriptions/schema.ts";
 import type { JobDescriptionStore } from "../job-descriptions/store.ts";
 import type { SnapshotComparison } from "../snapshots/compare.ts";
@@ -67,42 +68,40 @@ async function extractOneJobDescription(
 ): Promise<void> {
   const token = jobToken(job);
 
-  try {
-    const result = await context.jobDescriptionExtractor.run({
-      url: job.link,
-      title: job.title,
-      organizationName: job.organizationName,
-      startsOnCareersPage: job.link === job.pageUrl,
-    });
+  await withSpan(
+    "extract-job-description",
+    { metadata: { organization: job.organizationName, title: job.title, url: job.link } },
+    async (span): Promise<void> => {
+      try {
+        const result = await context.jobDescriptionExtractor.run({
+          url: job.link,
+          title: job.title,
+          organizationName: job.organizationName,
+          startsOnCareersPage: job.link === job.pageUrl,
+        });
+        span.update({ metadata: { status: result.status } });
 
-    if (result.status === "unavailable") {
-      logger.warn("job description extraction returned unavailable.", {
-        organization: job.organizationName,
-        title: job.title,
-        url: job.link,
-        reason: result.reason,
-      });
-      await removeStaleJobDescription(job, token, context.jobDescriptions);
+        if (result.status === "unavailable") {
+          logger.warn("job description extraction returned unavailable.", {
+            organization: job.organizationName, title: job.title, url: job.link, reason: result.reason,
+          });
+          await removeStaleJobDescription(job, token, context.jobDescriptions);
+          return;
+        }
 
-      return;
-    }
-
-    const document = buildJobDescriptionDocument(result.metadata, result.markdown);
-    await context.jobDescriptions.write(token, document);
-    logger.info("archived the job description.", {
-      organization: job.organizationName,
-      title: job.title,
-      token,
-    });
-  } catch (error: unknown) {
-    logger.error("job description extraction failed.", {
-      organization: job.organizationName,
-      title: job.title,
-      url: job.link,
-      error: errorDetail(error),
-    });
-    await removeStaleJobDescription(job, token, context.jobDescriptions);
-  }
+        const document = buildJobDescriptionDocument(result.metadata, result.markdown);
+        await context.jobDescriptions.write(token, document);
+        logger.info("archived the job description.", {
+          organization: job.organizationName, title: job.title, token,
+        });
+      } catch (error: unknown) {
+        logger.error("job description extraction failed.", {
+          organization: job.organizationName, title: job.title, url: job.link, error: errorDetail(error),
+        });
+        await removeStaleJobDescription(job, token, context.jobDescriptions);
+      }
+    },
+  );
 }
 
 async function extractJobDescriptionsForMatches(
@@ -140,7 +139,11 @@ async function sendJobCards(
   if (result.judgment?.state !== "matched") return;
 
   for (const job of result.jobUpdate.addedJobs) {
-    await context.jobFeed.sendJob(job, { silent: state.sentCount > 0 });
+    await withSpan(
+      "send-job-card",
+      { metadata: { organization: job.organizationName, title: job.title } },
+      () => context.jobFeed.sendJob(job, { silent: state.sentCount > 0 }),
+    );
     state.sentCount += 1;
     state.addedJobs.push(job);
   }
@@ -180,12 +183,16 @@ export async function deliverJobUpdates(
 
   for (const result of results) {
     try {
-      await context.bookmarks.observe({
-        pageUrl: result.url,
-        organizationName: result.organizationName,
-        jobs: result.jobUpdate.jobs,
-        extractionId: result.jobUpdate.extractionId,
-      });
+      await withSpan(
+        "observe-bookmarks",
+        { metadata: { organization: result.organizationName, url: result.url } },
+        () => context.bookmarks.observe({
+          pageUrl: result.url,
+          organizationName: result.organizationName,
+          jobs: result.jobUpdate.jobs,
+          extractionId: result.jobUpdate.extractionId,
+        }),
+      );
 
       await sendJobCards(result, context, state);
     } catch (error: unknown) {
@@ -195,18 +202,21 @@ export async function deliverJobUpdates(
     }
   }
 
-  await sendPendingBookmarkRemovals(context, state, failures);
+  await withSpan("send-bookmark-removals", {}, () => sendPendingBookmarkRemovals(context, state, failures));
 
   if (state.sentCount > 0) {
     try {
-      const wrapUp = await context.wrapUp.build({
-        addedJobs: state.addedJobs,
-        removedBookmarks: state.removedBookmarks,
-      });
-      await context.jobFeed.sendWrapUp(wrapUp.summaryLine, wrapUp.quip, { silent: true });
-      logger.info("sent the trailing poll wrap-up to the job feed.", {
-        messageCount: state.sentCount,
-        includedQuip: wrapUp.quip !== null,
+      await withSpan("send-wrap-up", { metadata: { messageCount: state.sentCount } }, async (span) => {
+        const wrapUp = await context.wrapUp.build({
+          addedJobs: state.addedJobs,
+          removedBookmarks: state.removedBookmarks,
+        });
+        span.update({ metadata: { includedQuip: wrapUp.quip !== null } });
+        await context.jobFeed.sendWrapUp(wrapUp.summaryLine, wrapUp.quip, { silent: true });
+        logger.info("sent the trailing poll wrap-up to the job feed.", {
+          messageCount: state.sentCount,
+          includedQuip: wrapUp.quip !== null,
+        });
       });
     } catch (error: unknown) {
       const detail = errorDetail(error);

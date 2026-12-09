@@ -17,8 +17,19 @@ import {
   type JudgmentResult,
 } from "../page-watch/judgment.ts";
 import type { JobListingsExtractorTask, ZeroJobInspectionTask } from "../page-watch/context.ts";
+import { prepareOmpTelemetryEnvironment, type OmpRunTelemetryOptions } from "./telemetry.ts";
 
+export const OMP_AGENT_ROLES = {
+  parsePollSchedule: "parse-poll-schedule",
+  jobListingsExtractor: "job-listings-extractor",
+  zeroJobInspector: "zero-job-inspector",
+  jobDescriptionExtractor: "job-description-extractor",
+} as const;
+
+const POLL_TRACE_NAME = "poll";
+const CONFIGURED_AGENT_RUNNER_PATH = resolve(PROJECT_ROOT, "src", "integrations", "run-agent.ts");
 const STYLED_OMP_RUNNER_PATH = resolve(PROJECT_ROOT, "src", "integrations", "run-omp-with-styled-output.ts");
+const MAX_OMP_TEXT_OUTPUT_BYTES = 10 * 1024 * 1024;
 const AGENT_RESULT_FILENAME = "result.json";
 const DEFAULT_AGENT_THINKING = "high";
 const ZERO_JOB_INSPECTION_TEMP_PREFIX = "page-watch-judgment-";
@@ -155,53 +166,149 @@ async function runOmpAgent(
   thinking: typeof DEFAULT_AGENT_THINKING,
   maxTime: string,
   prompt: string,
+  telemetry: OmpRunTelemetryOptions,
   environment: Readonly<Record<string, string>> = {},
 ): Promise<void> {
   const startedAt = performance.now();
+  const telemetryEnvironment = prepareOmpTelemetryEnvironment(telemetry);
   logger.debug("starting an agent.", {
+    role: telemetry.role,
     timeLimitSeconds: Number(maxTime),
   });
-  await new Promise<void>((resolveAgent, rejectAgent): void => {
+
+  try {
+    await new Promise<void>((resolveAgent, rejectAgent): void => {
+      const child = spawn(process.execPath, [
+        "--import",
+        "tsx",
+        STYLED_OMP_RUNNER_PATH,
+        `--thinking=${thinking}`,
+        `--max-time=${maxTime}`,
+        "--print",
+        "--mode=text",
+        "--no-session",
+        "--config",
+        "./omp.yml",
+        prompt,
+      ], {
+        cwd: PROJECT_ROOT,
+        env: { ...process.env, ...environment, ...telemetryEnvironment.env },
+        stdio: ["ignore", "inherit", "inherit"],
+      });
+      let startFailed = false;
+      child.once("error", (error: Error): void => {
+        startFailed = true;
+        logger.error("agent could not start.", { error: error.message });
+        rejectAgent(new Error(`omp failed to start: ${error.message}`));
+      });
+      child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
+        if (startFailed) return;
+        if (status !== 0) {
+          logger.error("agent failed.", {
+            durationMs: Math.round(performance.now() - startedAt),
+            status,
+            signal,
+          });
+          rejectAgent(new Error(signal === null ? `omp failed with exit status ${status}` : `omp stopped with signal ${signal}`));
+          return;
+        }
+        resolveAgent();
+      });
+    });
+  } finally {
+    telemetryEnvironment.release();
+  }
+
+  logger.debug("agent finished.", {
+    role: telemetry.role,
+    durationMs: Math.round(performance.now() - startedAt),
+  });
+}
+
+function collectOmpTextOutput(
+  arguments_: readonly string[],
+  env: NodeJS.ProcessEnv,
+  role: string,
+  startedAt: number,
+): Promise<string> {
+  return new Promise<string>((resolveOutput, rejectOutput): void => {
     const child = spawn(process.execPath, [
       "--import",
       "tsx",
-      STYLED_OMP_RUNNER_PATH,
-      `--thinking=${thinking}`,
-      `--max-time=${maxTime}`,
-      "--print",
-      "--mode=text",
-      "--no-session",
-      "--config",
-      "./omp.yml",
-      prompt,
+      CONFIGURED_AGENT_RUNNER_PATH,
+      "omp",
+      ...arguments_,
     ], {
       cwd: PROJECT_ROOT,
-      env: { ...process.env, ...environment },
-      stdio: ["ignore", "inherit", "inherit"],
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    let startFailed = false;
-    child.once("error", (error: Error): void => {
-      startFailed = true;
-      logger.error("agent could not start.", { error: error.message });
-      rejectAgent(new Error(`omp failed to start: ${error.message}`));
-    });
-    child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
-      if (startFailed) return;
-      if (status !== 0) {
-        logger.error("agent failed.", {
-          durationMs: Math.round(performance.now() - startedAt),
-          status,
-          signal,
-        });
-        rejectAgent(new Error(signal === null ? `omp failed with exit status ${status}` : `omp stopped with signal ${signal}`));
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const appendChunk = (target: Buffer[], chunk: Buffer): void => {
+      if (settled) return;
+      totalBytes += chunk.byteLength;
+      if (totalBytes > MAX_OMP_TEXT_OUTPUT_BYTES) {
+        settled = true;
+        child.kill();
+        rejectOutput(new Error(`omp output exceeded ${MAX_OMP_TEXT_OUTPUT_BYTES} bytes`));
         return;
       }
-      resolveAgent();
+      target.push(chunk);
+    };
+
+    child.stdout.on("data", (chunk: Buffer): void => appendChunk(stdoutChunks, chunk));
+    child.stderr.on("data", (chunk: Buffer): void => appendChunk(stderrChunks, chunk));
+    child.once("error", (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      logger.error("text omp invocation could not start.", { role, error: error.message });
+      rejectOutput(new Error(`omp failed to start: ${error.message}`));
+    });
+    child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
+      if (settled) return;
+      const output = Buffer.concat(stdoutChunks).toString("utf8");
+      const errorText = Buffer.concat(stderrChunks).toString("utf8");
+      if (status !== 0) {
+        const detail = errorText.trim() || output.trim() || (signal === null ? `exit status ${status}` : `signal ${signal}`);
+        logger.error("text omp invocation failed.", {
+          role, status, signal, durationMs: Math.round(performance.now() - startedAt), error: detail,
+        });
+        rejectOutput(new Error(`omp failed: ${detail}`));
+        return;
+      }
+      resolveOutput(output);
     });
   });
-  logger.debug("agent finished.", {
-    durationMs: Math.round(performance.now() - startedAt),
-  });
+}
+
+/** Runs an `omp` invocation asynchronously and returns its buffered stdout text. */
+export async function runOmpText(
+  arguments_: readonly string[],
+  telemetry: OmpRunTelemetryOptions,
+): Promise<string> {
+  const startedAt = performance.now();
+  const telemetryEnvironment = prepareOmpTelemetryEnvironment(telemetry);
+  logger.debug("starting a text omp invocation.", { role: telemetry.role });
+
+  try {
+    const stdout = await collectOmpTextOutput(
+      arguments_,
+      { ...process.env, ...telemetryEnvironment.env },
+      telemetry.role,
+      startedAt,
+    );
+    logger.debug("text omp invocation finished.", {
+      role: telemetry.role,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+    return stdout;
+  } finally {
+    telemetryEnvironment.release();
+  }
 }
 
 export function buildJobListingsExtractorPrompt(task: JobListingsExtractorTask): string {
@@ -222,6 +329,11 @@ export async function runJobListingsExtractor(task: JobListingsExtractorTask): P
     DEFAULT_AGENT_THINKING,
     APPLICATION_CONFIG.agents.jobListingsExtractorMaxTimeSeconds,
     buildJobListingsExtractorPrompt(task),
+    {
+      role: OMP_AGENT_ROLES.jobListingsExtractor,
+      traceName: POLL_TRACE_NAME,
+      metadata: { reason: task.reason, url: task.url },
+    },
   );
   logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
 }
@@ -231,6 +343,7 @@ type AgentResultRunOptions<T> = Readonly<{
   resultEnvironmentVariable: string;
   maxTimeSeconds: string;
   prompt: string;
+  telemetry: OmpRunTelemetryOptions;
   readResult: (resultPath: string) => Promise<T>;
   onFinally?: () => Promise<void>;
 }>;
@@ -244,6 +357,7 @@ async function runAgentWithResultFile<T>(options: AgentResultRunOptions<T>): Pro
       DEFAULT_AGENT_THINKING,
       options.maxTimeSeconds,
       options.prompt,
+      options.telemetry,
       { [options.resultEnvironmentVariable]: resultPath },
     );
 
@@ -274,6 +388,11 @@ export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise
     resultEnvironmentVariable: JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE,
     maxTimeSeconds: APPLICATION_CONFIG.agents.judgeMaxTimeSeconds,
     prompt: buildZeroJobInspectionPrompt(task),
+    telemetry: {
+      role: OMP_AGENT_ROLES.zeroJobInspector,
+      traceName: POLL_TRACE_NAME,
+      metadata: { url: task.url, organization: task.organizationName },
+    },
     readResult: async (resultPath): Promise<JudgmentResult> => {
       try {
         const judgment = await readJudgmentResult(resultPath);
@@ -334,6 +453,15 @@ export async function runJobDescriptionExtractor(
       resultEnvironmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
       maxTimeSeconds: APPLICATION_CONFIG.jobDescriptions.maxTimeSeconds,
       prompt: buildJobDescriptionExtractorPrompt(task, session),
+      telemetry: {
+        role: OMP_AGENT_ROLES.jobDescriptionExtractor,
+        traceName: POLL_TRACE_NAME,
+        metadata: {
+          url: task.url,
+          title: task.title,
+          ...(task.organizationName !== null ? { organization: task.organizationName } : {}),
+        },
+      },
       readResult: async (resultPath): Promise<JobDescriptionExtractionResult> => {
         const result = await readJobDescriptionExtractionResult(resultPath);
         logger.info("the job description extraction is ready.", {

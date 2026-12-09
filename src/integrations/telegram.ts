@@ -4,6 +4,7 @@ import type { BookmarkStore } from "../bookmarks/store.ts";
 import { createJobDescriptionStore, type JobDescriptionStore } from "../job-descriptions/store.ts";
 import type { JobIdentity } from "../page-watch/jobs.ts";
 import { errorDetail, logger } from "../logger.ts";
+import { getActiveTraceId } from "./telemetry.ts";
 import {
   Bot,
   MediaUpload,
@@ -205,7 +206,7 @@ export function createJobFeedTelegramNotifier(
 
   return {
     sendJob: async (job, options = {}): Promise<void> => {
-      const token = await store.register(job);
+      const token = await store.register(job, getActiveTraceId());
       const hasJobDescription = await jobDescriptions.exists(token);
       const replyMarkup = buildJobCardMarkup(token, {
         bookmark: "unsaved",

@@ -3,6 +3,7 @@ import { logger } from "../logger.ts";
 import type { JudgmentResult } from "../page-watch/judgment.ts";
 import type { ChangeJudgeTask } from "../page-watch/context.ts";
 import { createDecisionModel } from "./ai.ts";
+import { withGenerationSpan } from "./telemetry.ts";
 
 export const EXTRACTION_FAILURE_THRESHOLD = 0.7;
 export const TRIGGER_MATCH_THRESHOLD = 0.5;
@@ -75,10 +76,28 @@ export async function runChangeJudge(
     differenceBytes: Buffer.byteLength(task.comparison.diff),
   });
 
-  const decision = await experimental_decide({
-    model,
-    state,
-    questions: CHANGE_JUDGE_QUESTIONS,
+  const decision = await withGenerationSpan("decide", async (generation) => {
+    const modelId = typeof model === "string" ? model : model.modelId;
+    generation.update({
+      model: modelId,
+      input: { state, questions: CHANGE_JUDGE_QUESTIONS },
+    });
+
+    const result = await experimental_decide({
+      model,
+      state,
+      questions: CHANGE_JUDGE_QUESTIONS,
+      telemetry: { isEnabled: false },
+    });
+
+    generation.update({
+      output: result.answers,
+      usageDetails: {
+        input: result.usage.inputTokens ?? 0,
+        output: result.usage.outputTokens ?? 0,
+      },
+    });
+    return result;
   });
 
   const matchProbability = decision.answers.matches_trigger.probability;

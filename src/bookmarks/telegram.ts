@@ -3,6 +3,12 @@
 import { pathToFileURL } from "node:url";
 import { createJobSummarizer, type JobSummarizer } from "../chat/summarize-job.ts";
 import {
+  initializeTelemetry,
+  propagateAttributes,
+  shutdownTelemetry,
+  startActiveObservation,
+} from "../integrations/telemetry.ts";
+import {
   Bot,
   type BookmarkCallback,
   type CallbackMessage,
@@ -44,10 +50,17 @@ const REMOVE_MESSAGES = {
 
 type CallbackAction = "save" | "unsave" | "summarize" | "summarizing";
 
+const CALLBACK_TRACE_NAMES: Readonly<Record<CallbackAction, string>> = {
+  save: "bookmark-save",
+  unsave: "bookmark-remove",
+  summarize: "summarize-job",
+  summarizing: "summarize-job",
+};
+
 export type BotReplySender = (parameters: TelegramSendMessageParams) => Promise<unknown>;
 
 export type CallbackHandlerDependencies = Readonly<{
-  store: Pick<BookmarkStore, "save" | "remove" | "lookup">;
+  store: Pick<BookmarkStore, "save" | "remove" | "lookup"> & Partial<Pick<BookmarkStore, "lookupPollTraceId">>;
   allowedChatIds: readonly string[];
   summarizer: JobSummarizer;
   sendReply: BotReplySender;
@@ -213,6 +226,24 @@ async function handleSummarizeCallback(
   }
 }
 
+async function lookupCallbackSessionId(
+  store: CallbackHandlerDependencies["store"],
+  token: string,
+): Promise<string | undefined> {
+  if (store.lookupPollTraceId === undefined) return undefined;
+
+  try {
+    const pollTraceId = await store.lookupPollTraceId(token);
+    return pollTraceId ?? undefined;
+  } catch (error: unknown) {
+    logger.warn("could not look up the originating poll trace ID for callback tracing.", {
+      token,
+      error: errorDetail(error),
+    });
+    return undefined;
+  }
+}
+
 export function createBookmarkCallbackHandler(
   dependencies: CallbackHandlerDependencies,
 ): (context: BookmarkCallback) => Promise<void> {
@@ -233,13 +264,35 @@ export function createBookmarkCallbackHandler(
 
     const action = match[1] as CallbackAction;
     const token = match[2]!;
+    const traceName = CALLBACK_TRACE_NAMES[action];
+    const sessionId = await lookupCallbackSessionId(dependencies.store, token);
 
-    if (action === "save" || action === "unsave") {
-      await handleBookmarkToggle(context, action, token, dependencies.store, stateMap);
-      return;
-    }
+    await startActiveObservation(traceName, async (span): Promise<void> => {
+      span.update({ input: { action, token, chatId: context.chatId } });
 
-    await handleSummarizeCallback(context, token, dependencies, inFlightSummaries, stateMap);
+      await propagateAttributes(
+        {
+          traceName,
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          metadata: { action, token },
+        },
+        async (): Promise<void> => {
+          try {
+            if (action === "save" || action === "unsave") {
+              await handleBookmarkToggle(context, action, token, dependencies.store, stateMap);
+              span.update({ output: { action, token } });
+              return;
+            }
+
+            await handleSummarizeCallback(context, token, dependencies, inFlightSummaries, stateMap);
+            span.update({ output: { action, token } });
+          } catch (error: unknown) {
+            span.update({ level: "ERROR", statusMessage: errorDetail(error) });
+            throw error;
+          }
+        },
+      );
+    });
   };
 }
 
@@ -263,6 +316,7 @@ export async function runBookmarkBot(): Promise<void> {
   const debugJobChatId = process.env.TELEGRAM_DEBUG_JOB_CHAT_ID;
   const allowedChatIds = buildAllowedChatIds(adminChatId, jobChatId, debugJobChatId);
 
+  await initializeTelemetry();
   const store = createBookmarkStore();
   await store.initialize();
   const summarizer = createJobSummarizer();
@@ -283,10 +337,17 @@ export async function runBookmarkBot(): Promise<void> {
       });
     });
 
-  const stop = (): void => { bot.stop().catch(fail); };
+  const stop = (): void => {
+    void bot.stop().finally((): Promise<void> => shutdownTelemetry()).catch(fail);
+  };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
-  await bot.start({ allowedUpdates: ["callback_query"], dropPendingUpdates: false });
+
+  try {
+    await bot.start({ allowedUpdates: ["callback_query"], dropPendingUpdates: false });
+  } finally {
+    await shutdownTelemetry();
+  }
 }
 
 const entryPath = process.argv[1];
