@@ -10,7 +10,7 @@ DigonIO `scheduler`, and supervises the Telegram bookmark bot.
 Use a Linux Docker Engine host with Docker Compose v2. The published image
 targets `linux/amd64`; other architectures need emulation. No special container
 privileges or inbound network ports are needed; outbound HTTPS must reach the
-LLM provider, Google Sheets, Telegram, and watched sites.
+LLM provider, Google Sheets, Telegram, Langfuse, and watched sites.
 
 ## Configure
 
@@ -30,6 +30,11 @@ TELEGRAM_CHAT_ID=replace-with-chat-id
 TELEGRAM_JOB_CHAT_ID=replace-with-job-chat-id
 # Optional: mirror every job-feed poll notification to a debug chat.
 # TELEGRAM_DEBUG_JOB_CHAT_ID=replace-with-debug-job-chat-id
+LANGFUSE_BASE_URL=https://langfuse.example/
+LANGFUSE_PUBLIC_KEY=pk-lf-replace-with-public-key
+LANGFUSE_SECRET_KEY=sk-lf-replace-with-secret-key
+# Optional: defaults to production in compose.yml.
+# LANGFUSE_TRACING_ENVIRONMENT=production
 GOOGLE_SERVICE_ACCOUNT_PATH=/etc/linkus-dinkus/google-service-account.json
 # Optional: pin an immutable GitHub-built image rather than latest.
 # LINKUS_IMAGE=ghcr.io/shyndman/linkus-dinkus:sha-FULL_COMMIT_SHA
@@ -48,6 +53,12 @@ text generation and tool-result round trips work through the compatible API.
 
 Never bake credentials into the image or commit this environment file.
 Docker administrators can inspect container environment variables.
+
+The container deployment requires `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, and
+`LANGFUSE_SECRET_KEY` (with `LANGFUSE_TRACING_ENVIRONMENT` defaulting to
+`production`; `--dry-run` overrides the tracing environment to `dry-run`). When
+all three Langfuse credential variables are unset during local CLI runs or
+tests, tracing is a no-op; setting only a subset fails fast.
 
 Place the Google service-account JSON at the configured absolute host path.
 Its parent directories must be traversable and the file readable by container
