@@ -1,5 +1,6 @@
 """Exercise durable removal rules without a live spreadsheet."""
 
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -125,6 +126,50 @@ class BookmarkRulesTest(unittest.TestCase):
         self.assertEqual(self.operations.remove("token"), "not-saved")
         self.assertEqual(self.operations.save("token"), "saved")
         self.assertEqual(self.operations.remove("unknown"), "unavailable")
+
+    def test_poll_trace_id_persistence_preservation_and_schema_migration(self) -> None:
+        self.assertIsNone(self.operations.lookup_poll_trace_id("token"))
+        self.assertIsNone(self.operations.lookup_poll_trace_id("missing"))
+
+        trace_job: Job = {**self.job, "link": "https://example.com/jobs/traced"}
+        self.operations.register("traced", trace_job, "0af7651916cd43dd8448eb211c80319c")
+        self.assertEqual(
+            self.operations.execute({"action": "lookup-poll-trace-id", "token": "traced"}),
+            "0af7651916cd43dd8448eb211c80319c",
+        )
+
+        # Re-registering without a trace ID preserves the existing poll_trace_id.
+        self.operations.register("traced", trace_job, None)
+        self.assertEqual(self.operations.lookup_poll_trace_id("traced"), "0af7651916cd43dd8448eb211c80319c")
+
+        # Existing SQLite databases created before poll_trace_id existed are migrated on open.
+        legacy_path = Path(self.directory.name) / "legacy.sqlite"
+        legacy_db = sqlite3.connect(legacy_path)
+        legacy_db.execute("""
+            CREATE TABLE jobs (
+                token TEXT PRIMARY KEY, job TEXT NOT NULL, page_url TEXT NOT NULL,
+                missing INTEGER NOT NULL DEFAULT 0, last_extraction TEXT NOT NULL DEFAULT '',
+                retired INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        legacy_db.execute(
+            "INSERT INTO jobs(token, job, page_url) VALUES (?, ?, ?)",
+            ("legacy", '{"organizationName":"Org","title":"Role","link":"https://example.com/1","pageUrl":"https://example.com"}', "https://example.com"),
+        )
+        legacy_db.commit()
+        legacy_db.close()
+
+        migrated = open_database(legacy_path)
+        try:
+            migrated_ops = BookmarkOperations(migrated, "test")
+            self.assertIsNone(migrated_ops.lookup_poll_trace_id("legacy"))
+            migrated_ops.register("new-after-migration", trace_job, "abcdef1234567890abcdef1234567890")
+            self.assertEqual(
+                migrated_ops.lookup_poll_trace_id("new-after-migration"),
+                "abcdef1234567890abcdef1234567890",
+            )
+        finally:
+            migrated.close()
 
 
 if __name__ == "__main__":
