@@ -7,9 +7,9 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { gunzipSync } from "node:zlib";
-import { closeServer, listenOnLoopback, readRequestBody } from "../foundation/http.ts";
-import { raceWithTimeout } from "../foundation/promises.ts";
-import { errorDetail, logger } from "../logger.ts";
+import { closeServer, listenOnLoopback, readRequestBody } from "../../foundation/http.ts";
+import { raceWithTimeout } from "../../foundation/promises.ts";
+import { errorDetail, logger } from "../../logger.ts";
 import { decorateOtlpTraceRequest, type OmpSpanDecoration } from "./otlp-protobuf.ts";
 
 const PROXY_HOST = "127.0.0.1";
