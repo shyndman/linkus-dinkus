@@ -1,4 +1,7 @@
+/** CLI entry point (`bin/run-page-watch`) that initializes telemetry and runs one poll. */
+
 import { pathToFileURL } from "node:url";
+import { DRY_RUN_TRACING_ENVIRONMENT, withTelemetry } from "../integrations/telemetry/index.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { runPageWatch, type PageWatchRunOptions } from "./run.ts";
 
@@ -14,7 +17,10 @@ export function parsePageWatchArguments(arguments_: readonly string[]): PageWatc
 async function main(): Promise<void> {
   try {
     const options = parsePageWatchArguments(process.argv.slice(2));
-    await runPageWatch(options);
+    await withTelemetry(
+      { environment: options.dryRun ? DRY_RUN_TRACING_ENVIRONMENT : undefined },
+      () => runPageWatch(options),
+    );
   } catch (error: unknown) {
     logger.fatal("application stopped.", { error: errorDetail(error) });
     process.exitCode = 1;
