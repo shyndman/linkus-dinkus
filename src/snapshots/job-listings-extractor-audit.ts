@@ -24,7 +24,7 @@ function auditPath(snapshotDirectory: string): string {
   return join(resolveSnapshotDirectory(snapshotDirectory), EXTRACTOR_AUDITED_AT_FILE);
 }
 
-/** Computes the deterministic next audit timestamp (ms) within the configured 11–15 day window for one audit cycle. */
+/** Computes the deterministic next audit timestamp (ms) within the configured interval window for one audit cycle. */
 export function nextJobListingsExtractorAuditAt(snapshotDirectory: string, auditedAt: string): number {
   const siteKey = basename(resolveSnapshotDirectory(snapshotDirectory));
   const digest = createHash(AUDIT_INTERVAL_HASH_ALGORITHM)
