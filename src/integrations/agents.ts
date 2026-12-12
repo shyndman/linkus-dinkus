@@ -1,8 +1,12 @@
+/**
+ * High-level `omp` agent role definitions, prompt builders, and result-file runners
+ * (`job-listings-extractor`, `zero-job-inspector`, and `job-description-extractor`).
+ */
+
 import { randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { APPLICATION_CONFIG } from "../config.ts";
 import {
   JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
@@ -10,18 +14,20 @@ import {
   type JobDescriptionExtractionResult,
 } from "../job-descriptions/schema.ts";
 import { errorDetail, logger } from "../logger.ts";
-import { PROJECT_ROOT, runTool } from "../runtime.ts";
+import type { JobListingsExtractorTask, ZeroJobInspectionTask } from "../page-watch/context.ts";
 import {
   JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE,
   readJudgmentResult,
   type JudgmentResult,
 } from "../page-watch/judgment.ts";
-import type { JobListingsExtractorTask, ZeroJobInspectionTask } from "../page-watch/context.ts";
+import { runTool } from "../runtime.ts";
+import { DEFAULT_AGENT_THINKING, runOmpAgent } from "./omp-runner.ts";
+import { OMP_AGENT_ROLES, type OmpRunTelemetryOptions } from "./telemetry/omp.ts";
 
-const STYLED_OMP_RUNNER_PATH = resolve(PROJECT_ROOT, "src", "integrations", "run-omp-with-styled-output.ts");
+const POLL_TRACE_NAME = "poll";
 const AGENT_RESULT_FILENAME = "result.json";
-const DEFAULT_AGENT_THINKING = "high";
 const ZERO_JOB_INSPECTION_TEMP_PREFIX = "page-watch-judgment-";
+const SHARED_BROWSER_NAME = "linkus-dinkus";
 const JOB_DESCRIPTION_SESSION_PREFIX = "job-description-";
 const JOB_DESCRIPTION_SESSION_BYTES = 4;
 const JOB_DESCRIPTION_TEMP_PREFIX = "page-watch-job-description-";
@@ -33,9 +39,11 @@ export type JobDescriptionExtractionTask = Readonly<{
   startsOnCareersPage: boolean;
 }>;
 
-type JobListingsExtractorReason = JobListingsExtractorTask["reason"];
+// ---------------------------------------------------------------------------
+// Job listings extractor
+// ---------------------------------------------------------------------------
 
-const SHARED_BROWSER_NAME = "linkus-dinkus";
+type JobListingsExtractorReason = JobListingsExtractorTask["reason"];
 
 const JOB_LISTINGS_EXTRACTOR_RUN_MESSAGES = {
   setup: {
@@ -131,6 +139,37 @@ The poll cycle then deletes each HTML object without a timestamped link.
 \`bin/extract-snapshot <snapshot.html>\` runs the saved job listings extractor and creates canonical Markdown.
 \`bin/compare-snapshots <snapshot-directory>\` compares the two newest canonical Markdown files.`;
 
+export async function runJobListingsExtractor(task: JobListingsExtractorTask): Promise<void> {
+  const startedAt = performance.now();
+  const messages = JOB_LISTINGS_EXTRACTOR_RUN_MESSAGES[task.reason];
+
+  logger.info(messages.start, { snapshot: basename(task.currentSnapshot) });
+  await runOmpAgent(
+    DEFAULT_AGENT_THINKING,
+    APPLICATION_CONFIG.agents.jobListingsExtractorMaxTimeSeconds,
+    buildJobListingsExtractorPrompt(task),
+    {
+      role: OMP_AGENT_ROLES.jobListingsExtractor,
+      traceName: POLL_TRACE_NAME,
+      metadata: { reason: task.reason, url: task.url },
+    },
+  );
+  logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
+}
+
+export function buildJobListingsExtractorPrompt(task: JobListingsExtractorTask): string {
+  const contract = task.reason === "organization-name" ? "" : `
+${JOB_LISTINGS_EXTRACTOR_CONTRACT_INSTRUCTIONS}`;
+
+  return `${JOB_LISTINGS_EXTRACTOR_COMMON_INSTRUCTIONS}
+${JOB_LISTINGS_EXTRACTOR_REASON_INSTRUCTIONS[task.reason]}${contract}
+Task: ${JSON.stringify(task)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Zero-job inspector
+// ---------------------------------------------------------------------------
+
 const ZERO_JOB_INSPECTION_INSTRUCTIONS = `You are the zero-job inspector. Do only this role.
 Run all commands from the project root.
 The task supplies the URL, snapshot directory, current HTML, previous canonical Markdown, previous job count, and organization name.
@@ -151,119 +190,6 @@ The workflow logs the failure text and saves it with the incident.
 Call \`submit-judgment\` exactly once.
 Do not change the canonical Markdown.`;
 
-async function runOmpAgent(
-  thinking: typeof DEFAULT_AGENT_THINKING,
-  maxTime: string,
-  prompt: string,
-  environment: Readonly<Record<string, string>> = {},
-): Promise<void> {
-  const startedAt = performance.now();
-  logger.debug("starting an agent.", {
-    timeLimitSeconds: Number(maxTime),
-  });
-  await new Promise<void>((resolveAgent, rejectAgent): void => {
-    const child = spawn(process.execPath, [
-      "--import",
-      "tsx",
-      STYLED_OMP_RUNNER_PATH,
-      `--thinking=${thinking}`,
-      `--max-time=${maxTime}`,
-      "--print",
-      "--mode=text",
-      "--no-session",
-      "--config",
-      "./omp.yml",
-      prompt,
-    ], {
-      cwd: PROJECT_ROOT,
-      env: { ...process.env, ...environment },
-      stdio: ["ignore", "inherit", "inherit"],
-    });
-    let startFailed = false;
-    child.once("error", (error: Error): void => {
-      startFailed = true;
-      logger.error("agent could not start.", { error: error.message });
-      rejectAgent(new Error(`omp failed to start: ${error.message}`));
-    });
-    child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
-      if (startFailed) return;
-      if (status !== 0) {
-        logger.error("agent failed.", {
-          durationMs: Math.round(performance.now() - startedAt),
-          status,
-          signal,
-        });
-        rejectAgent(new Error(signal === null ? `omp failed with exit status ${status}` : `omp stopped with signal ${signal}`));
-        return;
-      }
-      resolveAgent();
-    });
-  });
-  logger.debug("agent finished.", {
-    durationMs: Math.round(performance.now() - startedAt),
-  });
-}
-
-export function buildJobListingsExtractorPrompt(task: JobListingsExtractorTask): string {
-  const contract = task.reason === "organization-name" ? "" : `
-${JOB_LISTINGS_EXTRACTOR_CONTRACT_INSTRUCTIONS}`;
-
-  return `${JOB_LISTINGS_EXTRACTOR_COMMON_INSTRUCTIONS}
-${JOB_LISTINGS_EXTRACTOR_REASON_INSTRUCTIONS[task.reason]}${contract}
-Task: ${JSON.stringify(task)}`;
-}
-
-export async function runJobListingsExtractor(task: JobListingsExtractorTask): Promise<void> {
-  const startedAt = performance.now();
-  const messages = JOB_LISTINGS_EXTRACTOR_RUN_MESSAGES[task.reason];
-
-  logger.info(messages.start, { snapshot: basename(task.currentSnapshot) });
-  await runOmpAgent(
-    DEFAULT_AGENT_THINKING,
-    APPLICATION_CONFIG.agents.jobListingsExtractorMaxTimeSeconds,
-    buildJobListingsExtractorPrompt(task),
-  );
-  logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
-}
-
-type AgentResultRunOptions<T> = Readonly<{
-  tempPrefix: string;
-  resultEnvironmentVariable: string;
-  maxTimeSeconds: string;
-  prompt: string;
-  readResult: (resultPath: string) => Promise<T>;
-  onFinally?: () => Promise<void>;
-}>;
-
-async function runAgentWithResultFile<T>(options: AgentResultRunOptions<T>): Promise<T> {
-  const resultDirectory = await mkdtemp(join(tmpdir(), options.tempPrefix));
-  const resultPath = join(resultDirectory, AGENT_RESULT_FILENAME);
-
-  try {
-    await runOmpAgent(
-      DEFAULT_AGENT_THINKING,
-      options.maxTimeSeconds,
-      options.prompt,
-      { [options.resultEnvironmentVariable]: resultPath },
-    );
-
-    return await options.readResult(resultPath);
-  } finally {
-    try {
-      if (options.onFinally !== undefined) {
-        await options.onFinally();
-      }
-    } finally {
-      await rm(resultDirectory, { recursive: true, force: true });
-    }
-  }
-}
-
-export function buildZeroJobInspectionPrompt(task: ZeroJobInspectionTask): string {
-  return `${ZERO_JOB_INSPECTION_INSTRUCTIONS}
-Task: ${JSON.stringify(task)}`;
-}
-
 export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise<JudgmentResult> {
   logger.info("starting the zero-job inspector.", { snapshot: basename(task.currentSnapshot) });
 
@@ -274,6 +200,11 @@ export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise
     resultEnvironmentVariable: JUDGMENT_RESULT_PATH_ENVIRONMENT_VARIABLE,
     maxTimeSeconds: APPLICATION_CONFIG.agents.judgeMaxTimeSeconds,
     prompt: buildZeroJobInspectionPrompt(task),
+    telemetry: {
+      role: OMP_AGENT_ROLES.zeroJobInspector,
+      traceName: POLL_TRACE_NAME,
+      metadata: { url: task.url, organization: task.organizationName },
+    },
     readResult: async (resultPath): Promise<JudgmentResult> => {
       try {
         const judgment = await readJudgmentResult(resultPath);
@@ -290,6 +221,55 @@ export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise
       }
     },
   });
+}
+
+export function buildZeroJobInspectionPrompt(task: ZeroJobInspectionTask): string {
+  return `${ZERO_JOB_INSPECTION_INSTRUCTIONS}
+Task: ${JSON.stringify(task)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Job description extractor
+// ---------------------------------------------------------------------------
+
+export async function runJobDescriptionExtractor(
+  task: JobDescriptionExtractionTask,
+): Promise<JobDescriptionExtractionResult> {
+  const session = `${JOB_DESCRIPTION_SESSION_PREFIX}${randomBytes(JOB_DESCRIPTION_SESSION_BYTES).toString("hex")}`;
+  const startedAt = performance.now();
+  const metadata = {
+    url: task.url,
+    title: task.title,
+    ...(task.organizationName !== null ? { organization: task.organizationName } : {}),
+  };
+
+  logger.info("starting the job description extractor.", { ...metadata, session });
+
+  try {
+    return await runAgentWithResultFile({
+      tempPrefix: JOB_DESCRIPTION_TEMP_PREFIX,
+      resultEnvironmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
+      maxTimeSeconds: APPLICATION_CONFIG.jobDescriptions.maxTimeSeconds,
+      prompt: buildJobDescriptionExtractorPrompt(task, session),
+      telemetry: { role: OMP_AGENT_ROLES.jobDescriptionExtractor, traceName: POLL_TRACE_NAME, metadata },
+      readResult: async (resultPath): Promise<JobDescriptionExtractionResult> => {
+        const result = await readJobDescriptionExtractionResult(resultPath);
+        logger.info("the job description extraction is ready.", {
+          title: task.title, status: result.status, durationMs: Math.round(performance.now() - startedAt),
+        });
+        return result;
+      },
+      onFinally: async (): Promise<void> => {
+        await runTool("bin/camou", ["--session", session, "close"]).catch((error: unknown): void => {
+          logger.warn("could not close the job description browser session.", { session, error: errorDetail(error) });
+        });
+      },
+    });
+  } catch (error: unknown) {
+    const detail = errorDetail(error);
+    logger.error("could not extract the job description.", { title: task.title, url: task.url, error: detail });
+    throw new Error(`Could not extract the job description for "${task.title}": ${detail}`);
+  }
 }
 
 export function buildJobDescriptionExtractorPrompt(
@@ -315,51 +295,45 @@ Call \`submit-job-description\` exactly once with \`status: "extracted"\` or \`s
 Task: ${JSON.stringify(task)}`;
 }
 
-export async function runJobDescriptionExtractor(
-  task: JobDescriptionExtractionTask,
-): Promise<JobDescriptionExtractionResult> {
-  const session = `${JOB_DESCRIPTION_SESSION_PREFIX}${randomBytes(JOB_DESCRIPTION_SESSION_BYTES).toString("hex")}`;
-  const startedAt = performance.now();
+// ---------------------------------------------------------------------------
+// Shared agent execution helper
+// ---------------------------------------------------------------------------
 
-  logger.info("starting the job description extractor.", {
-    title: task.title,
-    organization: task.organizationName,
-    url: task.url,
-    session,
-  });
+type AgentResultRunOptions<T> = Readonly<{
+  tempPrefix: string;
+  resultEnvironmentVariable: string;
+  maxTimeSeconds: string;
+  prompt: string;
+  telemetry: OmpRunTelemetryOptions;
+  readResult: (resultPath: string) => Promise<T>;
+  onFinally?: () => Promise<void>;
+}>;
+
+/**
+ * Runs an `omp` agent inside an isolated temporary directory, passing `result.json` via
+ * `resultEnvironmentVariable`, reading the structured result, and cleaning up the directory.
+ */
+async function runAgentWithResultFile<T>(options: AgentResultRunOptions<T>): Promise<T> {
+  const resultDirectory = await mkdtemp(join(tmpdir(), options.tempPrefix));
+  const resultPath = join(resultDirectory, AGENT_RESULT_FILENAME);
 
   try {
-    return await runAgentWithResultFile({
-      tempPrefix: JOB_DESCRIPTION_TEMP_PREFIX,
-      resultEnvironmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
-      maxTimeSeconds: APPLICATION_CONFIG.jobDescriptions.maxTimeSeconds,
-      prompt: buildJobDescriptionExtractorPrompt(task, session),
-      readResult: async (resultPath): Promise<JobDescriptionExtractionResult> => {
-        const result = await readJobDescriptionExtractionResult(resultPath);
-        logger.info("the job description extraction is ready.", {
-          title: task.title,
-          status: result.status,
-          durationMs: Math.round(performance.now() - startedAt),
-        });
+    await runOmpAgent(
+      DEFAULT_AGENT_THINKING,
+      options.maxTimeSeconds,
+      options.prompt,
+      options.telemetry,
+      { [options.resultEnvironmentVariable]: resultPath },
+    );
 
-        return result;
-      },
-      onFinally: async (): Promise<void> => {
-        await runTool("bin/camou", ["--session", session, "close"]).catch((error: unknown): void => {
-          logger.warn("could not close the job description browser session.", {
-            session,
-            error: errorDetail(error),
-          });
-        });
-      },
-    });
-  } catch (error: unknown) {
-    const detail = errorDetail(error);
-    logger.error("could not extract the job description.", {
-      title: task.title,
-      url: task.url,
-      error: detail,
-    });
-    throw new Error(`Could not extract the job description for "${task.title}": ${detail}`);
+    return await options.readResult(resultPath);
+  } finally {
+    try {
+      if (options.onFinally !== undefined) {
+        await options.onFinally();
+      }
+    } finally {
+      await rm(resultDirectory, { recursive: true, force: true });
+    }
   }
 }

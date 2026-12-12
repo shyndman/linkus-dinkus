@@ -18,8 +18,16 @@ import {
   decodeOtlpTraceRequest,
   decorateOtlpTraceRequest,
   encodeOtlpTraceRequest,
-} from "../src/integrations/otlp-protobuf.ts";
-import { OtlpProxy } from "../src/integrations/otlp-proxy.ts";
+} from "../src/integrations/telemetry/otlp-protobuf.ts";
+import { OtlpProxy } from "../src/integrations/telemetry/otlp-proxy.ts";
+import {
+  DEFAULT_TRACING_ENVIRONMENT,
+  DRY_RUN_TRACING_ENVIRONMENT,
+  readLangfuseConfig,
+} from "../src/integrations/telemetry/config.ts";
+import { withTelemetry } from "../src/integrations/telemetry/runtime.ts";
+import { getActiveTraceId, withRootTrace } from "../src/integrations/telemetry/spans.ts";
+import { withEnv } from "./env.ts";
 
 const TRACE_ID = Buffer.from("0af7651916cd43dd8448eb211c80319c", "hex");
 const PARENT_SPAN_ID = Buffer.from("b7ad6b7169203331", "hex");
@@ -27,6 +35,62 @@ const ROOT_SPAN_ID = Buffer.from("1111111111111111", "hex");
 const SUBAGENT_SPAN_ID = Buffer.from("2222222222222222", "hex");
 const CHAT_SPAN_ID = Buffer.from("3333333333333333", "hex");
 const TOOL_SPAN_ID = Buffer.from("4444444444444444", "hex");
+
+test("readLangfuseConfig returns null when all credentials are unset and fails on partial config", async (): Promise<void> => {
+  await withEnv(
+    {
+      LANGFUSE_BASE_URL: undefined,
+      LANGFUSE_PUBLIC_KEY: undefined,
+      LANGFUSE_SECRET_KEY: undefined,
+      LANGFUSE_TRACING_ENVIRONMENT: undefined,
+    },
+    (): void => {
+      assert.equal(readLangfuseConfig(), null);
+    },
+  );
+
+  await withEnv(
+    {
+      LANGFUSE_BASE_URL: "https://langfuse.example/",
+      LANGFUSE_PUBLIC_KEY: "pk-lf-123",
+      LANGFUSE_SECRET_KEY: undefined,
+    },
+    (): void => {
+      assert.throws(() => readLangfuseConfig(), /LANGFUSE_SECRET_KEY/);
+    },
+  );
+
+  await withEnv(
+    {
+      LANGFUSE_BASE_URL: "https://langfuse.example/",
+      LANGFUSE_PUBLIC_KEY: "pk-lf-123",
+      LANGFUSE_SECRET_KEY: "sk-lf-456",
+      LANGFUSE_TRACING_ENVIRONMENT: undefined,
+    },
+    (): void => {
+      assert.deepEqual(readLangfuseConfig(), {
+        baseUrl: "https://langfuse.example/",
+        publicKey: "pk-lf-123",
+        secretKey: "sk-lf-456",
+        environment: DEFAULT_TRACING_ENVIRONMENT,
+      });
+      assert.equal(readLangfuseConfig(DRY_RUN_TRACING_ENVIRONMENT)?.environment, DRY_RUN_TRACING_ENVIRONMENT);
+    },
+  );
+
+  await withEnv(
+    {
+      LANGFUSE_BASE_URL: "https://langfuse.example/",
+      LANGFUSE_PUBLIC_KEY: "pk-lf-123",
+      LANGFUSE_SECRET_KEY: "sk-lf-456",
+      LANGFUSE_TRACING_ENVIRONMENT: "staging",
+    },
+    (): void => {
+      assert.equal(readLangfuseConfig()?.environment, "staging");
+      assert.equal(readLangfuseConfig(DRY_RUN_TRACING_ENVIRONMENT)?.environment, DRY_RUN_TRACING_ENVIRONMENT);
+    },
+  );
+});
 
 test("decorateOtlpTraceRequest decorates omp spans and preserves 64-bit timestamps and subagent identities", (): void => {
   const startNano = 1796800000123456789n;
@@ -245,6 +309,25 @@ test("OtlpProxy routes concurrent runs, supports gzip, drains forwards, and fail
   } finally {
     await closeServer(mockLangfuse);
   }
+});
+
+test("getActiveTraceId returns undefined when telemetry is inactive and withTelemetry fails open on invalid URL", async (): Promise<void> => {
+  await withRootTrace({ traceName: "disabled-poll", useTraceIdAsSessionId: true }, async (): Promise<void> => {
+    assert.equal(getActiveTraceId(), undefined);
+  });
+
+  await withEnv(
+    {
+      LANGFUSE_BASE_URL: "not-a-valid-url",
+      LANGFUSE_PUBLIC_KEY: "pk-lf-123",
+      LANGFUSE_SECRET_KEY: "sk-lf-456",
+    },
+    async (): Promise<void> => {
+      await withTelemetry({}, async (): Promise<void> => {
+        assert.equal(getActiveTraceId(), undefined);
+      });
+    },
+  );
 });
 
 function stringKv(key: string, value: string): KeyValue {
