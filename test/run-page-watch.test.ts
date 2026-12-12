@@ -211,13 +211,13 @@ test("rejects schedules the scheduler cannot register", (): void => {
   }
 });
 
-test("does no schedule work when the spreadsheet text matches", (): void => {
+test("does no schedule work when the spreadsheet text matches", async (): Promise<void> => {
   const calls: string[] = [];
 
-  const changed = syncPollFrequency("every 15 minutes", {
+  const changed = await syncPollFrequency("every 15 minutes", {
     readCachedText: (): string => "every 15 minutes",
     scheduleExists: (): boolean => true,
-    requestSchedule: (): string => {
+    requestSchedule: async (): Promise<string> => {
       calls.push("ask");
       return JSON.stringify(EVERY_FIFTEEN_MINUTES);
     },
@@ -233,13 +233,13 @@ test("does no schedule work when the spreadsheet text matches", (): void => {
   assert.deepEqual(calls, []);
 });
 
-test("caches changed text only after the schedule update succeeds", (): void => {
+test("caches changed text only after the schedule update succeeds", async (): Promise<void> => {
   const calls: string[] = [];
 
-  const changed = syncPollFrequency("every 15 minutes", {
+  const changed = await syncPollFrequency("every 15 minutes", {
     readCachedText: (): string => "every hour",
     scheduleExists: (): boolean => true,
-    requestSchedule: (text: string, validationError: string | null): string => {
+    requestSchedule: async (text: string, validationError: string | null): Promise<string> => {
       calls.push(`ask:${text}:${validationError ?? "none"}`);
       return JSON.stringify(EVERY_FIFTEEN_MINUTES);
     },
@@ -259,14 +259,14 @@ test("caches changed text only after the schedule update succeeds", (): void => 
   ]);
 });
 
-test("does not cache changed text when saving the schedule fails", (): void => {
+test("does not cache changed text when saving the schedule fails", async (): Promise<void> => {
   let wroteCache = false;
 
-  assert.throws((): void => {
-    syncPollFrequency("every 15 minutes", {
+  await assert.rejects(async (): Promise<void> => {
+    await syncPollFrequency("every 15 minutes", {
       readCachedText: (): string => "every hour",
       scheduleExists: (): boolean => true,
-      requestSchedule: (): string => JSON.stringify(EVERY_FIFTEEN_MINUTES),
+      requestSchedule: async (): Promise<string> => JSON.stringify(EVERY_FIFTEEN_MINUTES),
       installSchedule: (): never => {
         throw new Error("schedule file is not writable");
       },
@@ -278,14 +278,14 @@ test("does not cache changed text when saving the schedule fails", (): void => {
   assert.equal(wroteCache, false);
 });
 
-test("asks the model to correct an invalid schedule with the validation error", (): void => {
+test("asks the model to correct an invalid schedule with the validation error", async (): Promise<void> => {
   const calls: string[] = [];
   const validationErrors: (string | null)[] = [];
 
-  const changed = syncPollFrequency("business hours", {
+  const changed = await syncPollFrequency("business hours", {
     readCachedText: (): string => "all day",
     scheduleExists: (): boolean => true,
-    requestSchedule: (_text: string, validationError: string | null): string => {
+    requestSchedule: async (_text: string, validationError: string | null): Promise<string> => {
       validationErrors.push(validationError);
       return validationError === null
         ? '{"jobs":[{"kind":"daily","times":["9am"]}]}'
@@ -305,13 +305,13 @@ test("asks the model to correct an invalid schedule with the validation error", 
   assert.deepEqual(calls, [`install:${JSON.stringify(WEEKDAY_BUSINESS_HOURS)}`, "write:business hours"]);
 });
 
-test("converts previously cached poll frequency when schedule.json is absent", (): void => {
+test("converts previously cached poll frequency when schedule.json is absent", async (): Promise<void> => {
   const calls: string[] = [];
 
-  const changed = syncPollFrequency("every 15 minutes", {
+  const changed = await syncPollFrequency("every 15 minutes", {
     readCachedText: (): string => "every 15 minutes",
     scheduleExists: (): boolean => false,
-    requestSchedule: (): string => {
+    requestSchedule: async (): Promise<string> => {
       calls.push("convert");
       return JSON.stringify(EVERY_FIFTEEN_MINUTES);
     },
@@ -327,14 +327,14 @@ test("converts previously cached poll frequency when schedule.json is absent", (
   assert.deepEqual(calls, ["convert", "install", "cache"]);
 });
 
-test("does not save a schedule or cache text when the corrected schedule is still invalid", (): void => {
+test("does not save a schedule or cache text when the corrected schedule is still invalid", async (): Promise<void> => {
   let saved = false;
 
-  assert.throws((): void => {
-    syncPollFrequency("every hour", {
+  await assert.rejects(async (): Promise<void> => {
+    await syncPollFrequency("every hour", {
       readCachedText: (): null => null,
       scheduleExists: (): boolean => false,
-      requestSchedule: (): string => '{"jobs":[{"kind":"hourly"}]}',
+      requestSchedule: async (): Promise<string> => '{"jobs":[{"kind":"hourly"}]}',
       installSchedule: (): void => {
         saved = true;
       },
