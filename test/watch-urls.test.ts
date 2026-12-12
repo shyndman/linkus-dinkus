@@ -229,6 +229,7 @@ function makeDependencies(
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => null,
+      lookupPollTraceId: async () => null,
       observe: async () => {},
       pendingRemovals: async () => [],
       acknowledgeRemoval: async () => {},

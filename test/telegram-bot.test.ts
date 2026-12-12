@@ -62,6 +62,7 @@ test("toggles bookmark state in place while preserving the summarize button", as
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => DIRECT_JOB,
+      lookupPollTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: { summarize: async () => ({ state: "ok", bullets: [] }) },
@@ -97,6 +98,7 @@ test("lazily clears retired bookmark buttons and rejects unauthorized chats", as
       save: async () => "unavailable",
       remove: async () => "unavailable",
       lookup: async () => null,
+      lookupPollTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: { summarize: async () => ({ state: "ok", bullets: [] }) },
@@ -139,6 +141,7 @@ test("runs summarize lifecycle, preserves concurrent bookmark toggles, and handl
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => DIRECT_JOB,
+      lookupPollTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: {
@@ -237,6 +240,7 @@ test("summarizes careers-page fallback listings and removes button when stored d
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => fallbackJob,
+      lookupPollTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: {
@@ -284,4 +288,44 @@ test("buildAllowedChatIds includes optional debug chat ID and deduplicates entri
   assert.deepEqual(buildAllowedChatIds("admin", "job", "debug"), ["admin", "job", "debug"]);
   assert.deepEqual(buildAllowedChatIds("admin", "job", "admin"), ["admin", "job"]);
   assert.deepEqual(buildAllowedChatIds("admin", "job", "job"), ["admin", "job"]);
+});
+
+test("consults lookupPollTraceId across callbacks and fails open when lookup throws", async (): Promise<void> => {
+  const lookedUpTokens: string[] = [];
+  const answers: Array<Readonly<{ text: string; show_alert: boolean }>> = [];
+  const edits: TelegramInlineKeyboardMarkup[] = [];
+  let shouldThrow = false;
+
+  const handler = createBookmarkCallbackHandler({
+    store: {
+      save: async () => "saved",
+      remove: async () => "removed",
+      lookup: async () => DIRECT_JOB,
+      lookupPollTraceId: async (token) => {
+        lookedUpTokens.push(token);
+        if (shouldThrow) throw new Error("sqlite busy");
+        return "0af7651916cd43dd8448eb211c80319c";
+      },
+    },
+    allowedChatIds: ["200"],
+    summarizer: { summarize: async () => ({ state: "ok", bullets: [] }) },
+    sendReply: async () => undefined,
+  });
+
+  const initial: TelegramInlineKeyboardMarkup = {
+    inline_keyboard: [[
+      { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${TOKEN}` },
+      { text: SUMMARIZE_BUTTON_LABEL, callback_data: `summarize:${TOKEN}` },
+    ]],
+  };
+
+  await handler(makeContext(200, `save:${TOKEN}`, initial, answers, edits));
+  await handler(makeContext(200, `unsave:${TOKEN}`, edits[0]!, answers, edits));
+  shouldThrow = true;
+  await handler(makeContext(200, `summarize:${TOKEN}`, initial, answers, edits));
+
+  assert.deepEqual(lookedUpTokens, [TOKEN, TOKEN, TOKEN]);
+  assert.equal(answers[0]?.text, "Bookmarked in the spreadsheet.");
+  assert.equal(answers[1]?.text, "Removed from bookmarks.");
+  assert.equal(answers[2]?.text, "Summarizing job description…");
 });
