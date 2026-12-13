@@ -11,6 +11,7 @@
     "@ai-sdk/typesafe-ai": "^3.0.46",
     "@buf/opentelemetry_opentelemetry.bufbuild_es": "2.17.0-20261204210820-a6bc4f0ffb5b.1",
     "@bufbuild/protobuf": "^2.17.0",
+    "@langfuse/client": "^6.2.0",
     "@langfuse/otel": "^6.2.0",
     "@langfuse/tracing": "^6.2.0",
     "@langfuse/vercel-ai-sdk": "^6.2.0",

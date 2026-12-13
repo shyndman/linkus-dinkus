@@ -10,7 +10,12 @@ import { gunzipSync } from "node:zlib";
 import { closeServer, listenOnLoopback, readRequestBody } from "../../foundation/http.ts";
 import { raceWithTimeout } from "../../foundation/promises.ts";
 import { errorDetail, logger } from "../../logger.ts";
-import { decorateOtlpTraceRequest, type OmpSpanDecoration } from "./otlp-protobuf.ts";
+import {
+  createOmpRunCaptureState,
+  decorateOtlpTraceRequest,
+  type OmpRunCaptureState,
+  type OmpSpanDecoration,
+} from "./otlp-protobuf.ts";
 
 const PROXY_HOST = "127.0.0.1";
 const RUN_PATH_PREFIX = "/runs/";
@@ -39,7 +44,13 @@ export type OtlpProxyConfig = Readonly<{
 export type OtlpRunRegistration = Readonly<{
   runId: string;
   endpointUrl: string;
+  getRootSpanId: () => string | undefined;
   release: () => void;
+}>;
+
+type RegisteredRun = Readonly<{
+  decoration: OmpSpanDecoration;
+  capture: OmpRunCaptureState;
 }>;
 
 /** Receives OTLP trace batches from `omp` on loopback, decorates spans per run, and forwards asynchronously to Langfuse. */
@@ -49,7 +60,7 @@ export class OtlpProxy {
   private readonly targetUrl: string;
   private readonly authorizationHeader: string;
   private readonly drainTimeoutMs: number;
-  private readonly runs = new Map<string, OmpSpanDecoration>();
+  private readonly runs = new Map<string, RegisteredRun>();
   private readonly inFlight = new Set<Promise<void>>();
 
   /** Starts the local OTLP HTTP proxy on loopback and returns a ready `OtlpProxy` instance. */
@@ -79,7 +90,8 @@ export class OtlpProxy {
   /** Registers an `omp` run route so incoming OTLP batches receive the run's Langfuse and role decorations. */
   public registerRun(decoration: OmpSpanDecoration): OtlpRunRegistration {
     const runId = randomBytes(RUN_ID_BYTES).toString("hex");
-    this.runs.set(runId, decoration);
+    const entry: RegisteredRun = { decoration, capture: createOmpRunCaptureState() };
+    this.runs.set(runId, entry);
     const endpointUrl = `http://${PROXY_HOST}:${this.port}${RUN_PATH_PREFIX}${runId}`;
 
     logger.debug("registered an omp run with the local OTLP proxy.", {
@@ -91,6 +103,7 @@ export class OtlpProxy {
     return {
       runId,
       endpointUrl,
+      getRootSpanId: (): string | undefined => entry.capture.rootSpanId,
       release: (): void => {
         this.runs.delete(runId);
       },
@@ -112,9 +125,9 @@ export class OtlpProxy {
     }
 
     const runId = parseRunId(request.url);
-    const decoration = runId === null ? undefined : this.runs.get(runId);
+    const registeredRun = runId === null ? undefined : this.runs.get(runId);
 
-    if (runId === null || decoration === undefined) {
+    if (runId === null || registeredRun === undefined) {
       logger.warn("received an OTLP batch for an unknown or expired run.", { url: request.url ?? null });
       response.writeHead(HTTP_NOT_FOUND).end();
       return;
@@ -122,7 +135,7 @@ export class OtlpProxy {
 
     let decorated: Uint8Array;
     try {
-      decorated = await decodeAndDecorateRequest(request, decoration);
+      decorated = await decodeAndDecorateRequest(request, registeredRun);
     } catch (error: unknown) {
       logger.error("could not decode an incoming OTLP trace batch from omp.", { runId, error: errorDetail(error) });
       response.writeHead(HTTP_BAD_REQUEST).end();
@@ -183,12 +196,12 @@ export class OtlpProxy {
 
 async function decodeAndDecorateRequest(
   request: IncomingMessage,
-  decoration: OmpSpanDecoration,
+  registeredRun: RegisteredRun,
 ): Promise<Uint8Array> {
   const rawBody = await readRequestBody(request, MAX_REQUEST_BYTES);
   const isGzip = request.headers["content-encoding"]?.toLowerCase().includes(GZIP_ENCODING) ?? false;
   const payload = isGzip ? gunzipSync(rawBody) : rawBody;
-  return decorateOtlpTraceRequest(payload, decoration);
+  return decorateOtlpTraceRequest(payload, registeredRun.decoration, registeredRun.capture);
 }
 
 function parseRunId(urlPath: string | undefined): string | null {

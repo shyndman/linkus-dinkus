@@ -1,6 +1,6 @@
 /**
  * Public API for Linkus Dinkus Langfuse OpenTelemetry tracing: scoped runtime
- * setup, trace/span wrappers, and `omp` subprocess telemetry propagation.
+ * setup, trace/span wrappers, score recording, and `omp` subprocess telemetry propagation.
  */
 
 export {
@@ -20,11 +20,27 @@ export {
   type TelemetryOptions,
 } from "./runtime.ts";
 export {
+  flushScores,
+  recordScore,
+  type LangfuseScoreInput,
+  type ScoreDataType,
+} from "./scores.ts";
+export {
+  buildActiveTraceContextMeta,
+  getActiveObservationId,
   getActiveTraceId,
+  setActiveObservationOutput,
+  setActiveObservationOutputIfUnset,
+  withChainSpan,
   withEvaluatorSpan,
   withGenerationSpan,
+  withPropagatedMetadata,
+  withRetrieverSpan,
   withRootTrace,
   withSpan,
+  withToolSpan,
+  type ActiveTraceContextMeta,
+  type ObservationLevel,
   type RootTraceOptions,
   type SpanRunOptions,
 } from "./spans.ts";

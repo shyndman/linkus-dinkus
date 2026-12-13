@@ -1,3 +1,5 @@
+/** Concurrent watched-page check runner with per-URL log tagging and failure isolation. */
+
 import { APPLICATION_CONFIG } from "../config.ts";
 import { createHash } from "node:crypto";
 import { errorDetail, logger, withSiteLogTag } from "../logger.ts";
@@ -24,11 +26,17 @@ export type UrlCheckResult =
   | Readonly<{ state: "unresolved"; error: string }>
   | Readonly<{ state: "failure"; error: string; recordError: string | null }>;
 export type UrlCheckRunner = (input: UrlCheckInput) => Promise<UrlCheckResult>;
+export type PageFailureDetail = Readonly<{
+  url: string;
+  error: string;
+}>;
 export type ConcurrentPageCheckResult = Readonly<{
   results: readonly UrlWatchResult[];
   failures: readonly string[];
   unresolvedPageCount: number;
   failedPageCount: number;
+  unresolvedPages: readonly PageFailureDetail[];
+  failedPages: readonly PageFailureDetail[];
 }>;
 type ConcurrentPageCheckInput = Readonly<{
   notificationTrigger: string;
@@ -84,6 +92,8 @@ export async function runConcurrentPageChecks(
 
   const results: UrlWatchResult[] = [];
   const failures: string[] = [];
+  const unresolvedPages: PageFailureDetail[] = [];
+  const failedPages: PageFailureDetail[] = [];
   let unresolvedPageCount = 0;
   let failedPageCount = 0;
   for (const [index, outcome] of outcomes.entries()) {
@@ -93,11 +103,13 @@ export async function runConcurrentPageChecks(
       results.push(outcome.result);
     } else if (outcome.state === "unresolved") {
       unresolvedPageCount += 1;
+      unresolvedPages.push({ url, error: outcome.error });
     } else {
       failedPageCount += 1;
+      failedPages.push({ url, error: outcome.error });
       failures.push(`${url}: ${outcome.error}`);
       if (outcome.recordError !== null) failures.push(`${url}: could not record failure: ${outcome.recordError}`);
     }
   }
-  return { results, failures, unresolvedPageCount, failedPageCount };
+  return { results, failures, unresolvedPageCount, failedPageCount, unresolvedPages, failedPages };
 }

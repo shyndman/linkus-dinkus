@@ -2,7 +2,13 @@
 
 import { pathToFileURL } from "node:url";
 import { createJobSummarizer, type JobSummarizer } from "../chat/summarize-job.ts";
-import { withRootTrace, withTelemetry } from "../integrations/telemetry/index.ts";
+import {
+  flushScores,
+  recordScore,
+  withPropagatedMetadata,
+  withRootTrace,
+  withTelemetry,
+} from "../integrations/telemetry/index.ts";
 import {
   Bot,
   type BookmarkCallback,
@@ -107,13 +113,41 @@ async function applyCardMarkup(
   }
 }
 
+type BookmarkToggleOutcome = Readonly<{
+  action: "save" | "unsave";
+  outcome: "saved" | "already-saved" | "removed" | "not-saved" | "unavailable" | "error";
+  organization?: string;
+  title?: string;
+  error?: string;
+}>;
+
+type SummarizeCallbackOutcome = Readonly<{
+  state: "ok" | "unavailable" | "error" | "in-flight";
+  organization?: string;
+  title?: string;
+  bulletCount?: number;
+  reason?: string;
+}>;
+
+async function lookupBookmarkIdentitySafely(
+  store: Pick<BookmarkStore, "lookup">,
+  token: string,
+): Promise<JobIdentity | null> {
+  try {
+    return await store.lookup(token);
+  } catch (error: unknown) {
+    logger.warn("could not look up bookmark metadata for telemetry.", { token, error: errorDetail(error) });
+    return null;
+  }
+}
+
 async function handleBookmarkToggle(
   context: BookmarkCallback,
   action: "save" | "unsave",
   token: string,
-  store: Pick<BookmarkStore, "save" | "remove">,
+  store: Pick<BookmarkStore, "save" | "remove" | "lookup">,
   stateMap: Map<string, JobCardButtonState>,
-): Promise<void> {
+): Promise<BookmarkToggleOutcome> {
   try {
     if (action === "save") {
       const outcome = await store.save(token);
@@ -122,7 +156,12 @@ async function handleBookmarkToggle(
         bookmark: outcome === "unavailable" ? "none" : "saved",
       });
       logger.info("handled a bookmark save callback.", { token, outcome });
-      return;
+      const job = outcome === "saved" ? await lookupBookmarkIdentitySafely(store, token) : null;
+      return {
+        action,
+        outcome,
+        ...(job !== null ? { organization: job.organizationName, title: job.title } : {}),
+      };
     }
 
     const outcome = await store.remove(token);
@@ -131,14 +170,22 @@ async function handleBookmarkToggle(
       bookmark: outcome === "unavailable" ? "none" : "unsaved",
     });
     logger.info("handled a bookmark removal callback.", { token, outcome });
+    const job = outcome === "removed" ? await lookupBookmarkIdentitySafely(store, token) : null;
+    return {
+      action,
+      outcome,
+      ...(job !== null ? { organization: job.organizationName, title: job.title } : {}),
+    };
   } catch (error: unknown) {
-    logger.error("could not update the Telegram bookmark.", { action, token, error: errorDetail(error) });
+    const detail = errorDetail(error);
+    logger.error("could not update the Telegram bookmark.", { action, token, error: detail });
     await context.answer({
       text: action === "save"
         ? "Could not save this bookmark. Please try again."
         : "Could not remove this bookmark. Please try again.",
       show_alert: true,
     });
+    return { action, outcome: "error", error: detail };
   }
 }
 
@@ -148,7 +195,7 @@ async function deliverSummaryOutcome(
   job: JobIdentity,
   dependencies: CallbackHandlerDependencies,
   stateMap: Map<string, JobCardButtonState>,
-): Promise<void> {
+): Promise<SummarizeCallbackOutcome> {
   const result = await dependencies.summarizer.summarize(job);
   const chatId = context.chatId!;
   const replyParameters = context.message !== undefined ? { message_id: context.message.id } : undefined;
@@ -167,17 +214,33 @@ async function deliverSummaryOutcome(
   if (result.state === "ok") {
     await applyCardMarkup(context, token, stateMap, { summarize: "none" });
     logger.info("sent the job summary reply.", { organization: job.organizationName, title: job.title });
-    return;
+    return {
+      state: "ok",
+      organization: job.organizationName,
+      title: job.title,
+      bulletCount: result.bullets.length,
+    };
   }
 
   if (result.state === "unavailable") {
     await applyCardMarkup(context, token, stateMap, { summarize: "none" });
     logger.warn("removed summarize button for unavailable job description.", { title: job.title });
-    return;
+    return {
+      state: "unavailable",
+      organization: job.organizationName,
+      title: job.title,
+      reason: result.reason,
+    };
   }
 
   await applyCardMarkup(context, token, stateMap, { summarize: "retry" });
   logger.warn("replied with a job summary error.", { title: job.title, state: result.state });
+  return {
+    state: "error",
+    organization: job.organizationName,
+    title: job.title,
+    reason: result.reason,
+  };
 }
 
 async function handleSummarizeCallback(
@@ -186,36 +249,49 @@ async function handleSummarizeCallback(
   dependencies: CallbackHandlerDependencies,
   inFlightSummaries: Set<string>,
   stateMap: Map<string, JobCardButtonState>,
-): Promise<void> {
+): Promise<SummarizeCallbackOutcome> {
   if (inFlightSummaries.has(token)) {
     await context.answer({ text: "Already summarizing job description…", show_alert: false });
-    return;
+    return { state: "in-flight", reason: "Summarization already in flight." };
   }
 
-  let job;
+  let job: JobIdentity | null;
   try {
     job = await dependencies.store.lookup(token);
   } catch (error: unknown) {
-    logger.error("could not look up the job for summarization.", { token, error: errorDetail(error) });
+    const detail = errorDetail(error);
+    logger.error("could not look up the job for summarization.", { token, error: detail });
     await context.answer({ text: "Could not load this posting. Please try again.", show_alert: true });
-    return;
+    return { state: "error", reason: detail };
   }
 
   if (job === null) {
-    await context.answer({ text: "This job listing is not available to summarize.", show_alert: true });
+    const reason = "This job listing is not available to summarize.";
+    await context.answer({ text: reason, show_alert: true });
     await applyCardMarkup(context, token, stateMap, { summarize: "none" });
-    return;
+    return { state: "unavailable", reason };
   }
 
+  const resolvedJob = job;
   inFlightSummaries.add(token);
   await context.answer({ text: "Summarizing job description…", show_alert: false });
   await applyCardMarkup(context, token, stateMap, { summarize: "running" });
 
   try {
-    await deliverSummaryOutcome(context, token, job, dependencies, stateMap);
+    return await withPropagatedMetadata(
+      { organization: resolvedJob.organizationName, title: resolvedJob.title, url: resolvedJob.link },
+      () => deliverSummaryOutcome(context, token, resolvedJob, dependencies, stateMap),
+    );
   } catch (error: unknown) {
-    logger.error("could not deliver the job summary reply.", { token, error: errorDetail(error) });
+    const detail = errorDetail(error);
+    logger.error("could not deliver the job summary reply.", { token, error: detail });
     await applyCardMarkup(context, token, stateMap, { summarize: "retry" });
+    return {
+      state: "error",
+      organization: resolvedJob.organizationName,
+      title: resolvedJob.title,
+      reason: detail,
+    };
   } finally {
     inFlightSummaries.delete(token);
   }
@@ -269,13 +345,46 @@ export function createBookmarkCallbackHandler(
       },
       async (span): Promise<void> => {
         if (action === "save" || action === "unsave") {
-          await handleBookmarkToggle(context, action, token, dependencies.store, stateMap);
-          span.update({ output: { action, token } });
+          const toggleOutcome = await handleBookmarkToggle(context, action, token, dependencies.store, stateMap);
+          span.update({
+            output: toggleOutcome,
+            ...(toggleOutcome.outcome === "error"
+              ? { level: "ERROR", statusMessage: toggleOutcome.error }
+              : toggleOutcome.outcome === "unavailable"
+                ? { level: "WARNING", statusMessage: "This posting is no longer tracked." }
+                : {}),
+          });
+
+          if (
+            sessionId !== undefined
+            && ((action === "save" && toggleOutcome.outcome === "saved")
+              || (action === "unsave" && toggleOutcome.outcome === "removed"))
+          ) {
+            const comment = toggleOutcome.organization !== undefined && toggleOutcome.title !== undefined
+              ? `${toggleOutcome.organization}: ${toggleOutcome.title}`
+              : undefined;
+            recordScore({
+              id: `bookmark:${token}`,
+              traceId: sessionId,
+              name: "bookmark-interest",
+              dataType: "BOOLEAN",
+              value: action === "save" ? 1 : 0,
+              ...(comment !== undefined ? { comment } : {}),
+            });
+            await flushScores();
+          }
           return;
         }
 
-        await handleSummarizeCallback(context, token, dependencies, inFlightSummaries, stateMap);
-        span.update({ output: { action, token } });
+        const summaryOutcome = await handleSummarizeCallback(context, token, dependencies, inFlightSummaries, stateMap);
+        span.update({
+          output: summaryOutcome,
+          ...(summaryOutcome.state === "error"
+            ? { level: "ERROR", statusMessage: summaryOutcome.reason }
+            : summaryOutcome.state === "unavailable" || summaryOutcome.state === "in-flight"
+              ? { level: "WARNING", statusMessage: summaryOutcome.reason ?? "Summarization already in flight." }
+              : {}),
+        });
       },
     );
   };
