@@ -33,8 +33,7 @@ export async function runTool(
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  attachSubprocessListeners({
-    child,
+  attachSubprocessListeners(child, {
     relativePath,
     arguments_,
     acceptedStatuses,
@@ -117,8 +116,7 @@ export function fail(error: unknown): never {
   process.exit(1);
 }
 
-type SubprocessListenerOptions = Readonly<{
-  child: ChildProcessByStdio<null, Readable, Readable>;
+type ToolInvocation = Readonly<{
   relativePath: string;
   arguments_: readonly string[];
   acceptedStatuses: readonly number[];
@@ -127,8 +125,18 @@ type SubprocessListenerOptions = Readonly<{
   rejectOutput: (error: Error) => void;
 }>;
 
+type ToolOutcome = Readonly<{
+  status: number | null;
+  signal: NodeJS.Signals | null;
+  stdoutChunks: readonly Buffer[];
+  stderrChunks: readonly Buffer[];
+}>;
+
 /** Attaches bounded stdout/stderr collection, error, and close handlers to a spawned tool process. */
-function attachSubprocessListeners(options: SubprocessListenerOptions): void {
+function attachSubprocessListeners(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+  invocation: ToolInvocation,
+): void {
   const stdoutChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];
   let outputBytes = 0;
@@ -140,83 +148,61 @@ function attachSubprocessListeners(options: SubprocessListenerOptions): void {
     if (outputBytes > MAX_TOOL_OUTPUT_BYTES) {
       failed = true;
       logger.error("subprocess output exceeded its limit.", {
-        command: options.relativePath,
-        arguments: options.arguments_.join(" "),
+        command: invocation.relativePath,
+        arguments: invocation.arguments_.join(" "),
         outputBytes,
         limitBytes: MAX_TOOL_OUTPUT_BYTES,
       });
-      options.child.kill();
-      options.rejectOutput(
-        new Error(`${options.relativePath} produced more than ${MAX_TOOL_OUTPUT_BYTES} bytes`),
+      child.kill();
+      invocation.rejectOutput(
+        new Error(`${invocation.relativePath} produced more than ${MAX_TOOL_OUTPUT_BYTES} bytes`),
       );
       return;
     }
     chunks.push(chunk);
   }
 
-  options.child.stdout.on("data", (chunk: Buffer): void => captureOutput(stdoutChunks, chunk));
-  options.child.stderr.on("data", (chunk: Buffer): void => captureOutput(stderrChunks, chunk));
-  options.child.once("error", (error: Error): void => {
+  child.stdout.on("data", (chunk: Buffer): void => captureOutput(stdoutChunks, chunk));
+  child.stderr.on("data", (chunk: Buffer): void => captureOutput(stderrChunks, chunk));
+  child.once("error", (error: Error): void => {
     failed = true;
     logger.error("a subprocess could not start.", {
-      command: options.relativePath,
-      arguments: options.arguments_.join(" "),
+      command: invocation.relativePath,
+      arguments: invocation.arguments_.join(" "),
       error: error.message,
     });
-    options.rejectOutput(new Error(`${options.relativePath} failed to start: ${error.message}`));
+    invocation.rejectOutput(
+      new Error(`${invocation.relativePath} failed to start: ${error.message}`),
+    );
   });
-  options.child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
+  child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
     if (failed) return;
-    resolveToolClose({
-      relativePath: options.relativePath,
-      arguments_: options.arguments_,
-      acceptedStatuses: options.acceptedStatuses,
-      startedAt: options.startedAt,
-      status,
-      signal,
-      stdoutChunks,
-      stderrChunks,
-      resolveOutput: options.resolveOutput,
-      rejectOutput: options.rejectOutput,
-    });
+    resolveToolClose(invocation, { status, signal, stdoutChunks, stderrChunks });
   });
 }
 
-type ToolCloseOptions = Readonly<{
-  relativePath: string;
-  arguments_: readonly string[];
-  acceptedStatuses: readonly number[];
-  startedAt: number;
-  status: number | null;
-  signal: NodeJS.Signals | null;
-  stdoutChunks: readonly Buffer[];
-  stderrChunks: readonly Buffer[];
-  resolveOutput: (stdout: string) => void;
-  rejectOutput: (error: Error) => void;
-}>;
-
 /** Validates subprocess exit status and resolves stdout or rejects with captured output. */
-function resolveToolClose(options: ToolCloseOptions): void {
-  const stdout = Buffer.concat(options.stdoutChunks).toString("utf8");
-  const stderr = Buffer.concat(options.stderrChunks).toString("utf8");
-  if (options.status === null || !options.acceptedStatuses.includes(options.status)) {
+function resolveToolClose(invocation: ToolInvocation, outcome: ToolOutcome): void {
+  const stdout = Buffer.concat(outcome.stdoutChunks).toString("utf8");
+  const stderr = Buffer.concat(outcome.stderrChunks).toString("utf8");
+  if (outcome.status === null || !invocation.acceptedStatuses.includes(outcome.status)) {
     const detail =
       stderr.trim() ||
       stdout.trim() ||
-      (options.signal === null ? `exit status ${options.status}` : `signal ${options.signal}`);
+      (outcome.signal === null ? `exit status ${outcome.status}` : `signal ${outcome.signal}`);
     logger.error("a subprocess failed.", {
-      command: options.relativePath,
-      arguments: options.arguments_.join(" "),
-      durationMs: Math.round(performance.now() - options.startedAt),
-      status: options.status,
-      signal: options.signal,
+      command: invocation.relativePath,
+      arguments: invocation.arguments_.join(" "),
+      durationMs: Math.round(performance.now() - invocation.startedAt),
+      status: outcome.status,
+      signal: outcome.signal,
       error: detail,
     });
-    options.rejectOutput(
-      new Error(`${options.relativePath} ${options.arguments_.join(" ")} failed: ${detail}`),
+    invocation.rejectOutput(
+      new Error(`${invocation.relativePath} ${invocation.arguments_.join(" ")} failed: ${detail}`),
     );
     return;
   }
   if (stderr.length > 0) process.stderr.write(stderr);
-  options.resolveOutput(stdout);
+  invocation.resolveOutput(stdout);
 }
