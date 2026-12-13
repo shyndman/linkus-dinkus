@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import test from "node:test";
+import { gunzipSync } from "node:zlib";
 import type { Experimental_DecisionModel } from "ai";
+import { closeServer, listenOnLoopback } from "../src/foundation/http.ts";
 import { readDecisionModelConfig } from "../src/integrations/ai.ts";
 import {
   EXTRACTION_FAILURE_THRESHOLD,
@@ -9,6 +12,11 @@ import {
   classifyChangeJudgment,
   runChangeJudge,
 } from "../src/integrations/change-judge.ts";
+import {
+  withEvaluatorSpan,
+  withRootTrace,
+  withTelemetry,
+} from "../src/integrations/telemetry/index.ts";
 import {
   CanonicalSnapshotPathSchema,
   NotificationTriggerSchema,
@@ -108,4 +116,123 @@ test("readDecisionModelConfig requires all three DECISION_MODEL_* variables", as
       assert.throws(() => readDecisionModelConfig(), /DECISION_MODEL_ID/);
     },
   );
+});
+
+test("runChangeJudge records resolved model, threshold parameters, evaluator output, and scores when telemetry is active", async (): Promise<void> => {
+  type JsonSpan = Readonly<{
+    name: string;
+    attributes: ReadonlyArray<
+      Readonly<{ key: string; value?: Readonly<{ stringValue?: string }> }>
+    >;
+  }>;
+  const otlpSpans: JsonSpan[] = [];
+  const scoreBatches: Array<Array<Record<string, unknown>>> = [];
+
+  const mockServer = createServer((request: IncomingMessage, response: ServerResponse): void => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer): void => {
+      chunks.push(chunk);
+    });
+    request.once("end", (): void => {
+      const rawBody = Buffer.concat(chunks);
+      const isGzip = request.headers["content-encoding"]?.toLowerCase().includes("gzip") ?? false;
+      const body = isGzip ? gunzipSync(rawBody) : rawBody;
+
+      if (request.url?.startsWith("/api/public/otel/v1/traces")) {
+        const jsonPayload = JSON.parse(body.toString("utf8")) as {
+          resourceSpans?: Array<{ scopeSpans?: Array<{ spans?: JsonSpan[] }> }>;
+        };
+        for (const rs of jsonPayload.resourceSpans ?? []) {
+          for (const ss of rs.scopeSpans ?? []) {
+            otlpSpans.push(...(ss.spans ?? []));
+          }
+        }
+        response.writeHead(200, { "content-type": "application/json" }).end("{}");
+        return;
+      }
+
+      if (request.url?.startsWith("/api/public/scores")) {
+        const parsed = JSON.parse(body.toString("utf8")) as unknown;
+        scoreBatches.push(
+          Array.isArray(parsed)
+            ? (parsed as Array<Record<string, unknown>>)
+            : [parsed as Record<string, unknown>],
+        );
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end('{"created":3,"rejected":0,"errors":[]}');
+        return;
+      }
+
+      response.writeHead(404).end();
+    });
+  });
+
+  const port = await listenOnLoopback(mockServer);
+  const resolvedModel: Experimental_DecisionModel = {
+    specificationVersion: "v4",
+    provider: "typesafe-ai",
+    modelId: "elephant_alias",
+    supportedQuestionTypes: ["boolean"],
+    doDecide: async () => ({
+      answers: {
+        matches_trigger: { type: "boolean", probability: 0.88 },
+        looks_like_extraction_failure: { type: "boolean", probability: 0.04 },
+      },
+      usage: { inputTokens: 100, outputTokens: 12, totalTokens: 112 },
+      warnings: [],
+      response: { timestamp: new Date("2026-12-13T00:00:00Z"), modelId: "elephant_1.2" },
+    }),
+  };
+
+  try {
+    await withEnv(
+      {
+        LANGFUSE_BASE_URL: `http://127.0.0.1:${port}`,
+        LANGFUSE_PUBLIC_KEY: "pk-test",
+        LANGFUSE_SECRET_KEY: "sk-test",
+        LANGFUSE_TRACING_ENVIRONMENT: "dry-run",
+      },
+      async (): Promise<void> => {
+        await withTelemetry({}, () =>
+          withRootTrace({ traceName: "poll" }, async () => {
+            await withEvaluatorSpan("judge-change", {}, () =>
+              runChangeJudge(SAMPLE_TASK, resolvedModel),
+            );
+          }),
+        );
+      },
+    );
+
+    const stringAttr = (span: JsonSpan, key: string): string | undefined =>
+      span.attributes.find((attribute) => attribute.key === key)?.value?.stringValue;
+    const judgeSpan = otlpSpans.find((span) => span.name === "judge-change");
+    const decideSpan = otlpSpans.find((span) => span.name === "decide");
+    assert.ok(judgeSpan !== undefined && decideSpan !== undefined);
+    assert.deepEqual(JSON.parse(stringAttr(judgeSpan, "langfuse.observation.output") ?? "{}"), {
+      state: "matched",
+      matchProbability: 0.88,
+      failureProbability: 0.04,
+    });
+    assert.equal(stringAttr(decideSpan, "langfuse.observation.model.name"), "elephant_1.2");
+    assert.deepEqual(
+      JSON.parse(stringAttr(decideSpan, "langfuse.observation.model.parameters") ?? "{}"),
+      {
+        matchThreshold: TRIGGER_MATCH_THRESHOLD,
+        failureThreshold: EXTRACTION_FAILURE_THRESHOLD,
+      },
+    );
+
+    const scores = scoreBatches.flat();
+    assert.deepEqual(
+      scores.map((score) => ({ name: score.name, dataType: score.dataType, value: score.value })),
+      [
+        { name: "change-match", dataType: "NUMERIC", value: 0.88 },
+        { name: "extraction-failure", dataType: "NUMERIC", value: 0.04 },
+        { name: "change-judgment", dataType: "CATEGORICAL", value: "matched" },
+      ],
+    );
+  } finally {
+    await closeServer(mockServer);
+  }
 });

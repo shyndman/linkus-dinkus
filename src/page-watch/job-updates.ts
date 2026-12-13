@@ -29,6 +29,41 @@ type DeliveryState = {
   removedBookmarks: JobIdentity[];
 };
 
+/** Delivers matched job cards, bookmark observations, removal notices, and the trailing wrap-up for a poll. */
+export async function deliverJobUpdates(
+  results: readonly UrlWatchResult[],
+  context: PollContext,
+): Promise<readonly string[]> {
+  const failures: string[] = [];
+  const state: DeliveryState = {
+    sentCount: 0,
+    addedJobs: [],
+    removedBookmarks: [],
+  };
+
+  await extractJobDescriptionsForMatches(results, context);
+
+  for (const result of results) {
+    try {
+      await observeJobBookmarks(result, context);
+      await sendJobCards(result, context, state);
+    } catch (error: unknown) {
+      const detail = errorDetail(error);
+      logger.error("could not process the accepted job update.", {
+        url: result.url,
+        error: detail,
+      });
+      failures.push(`job update for ${result.url}: ${detail}`);
+    }
+  }
+
+  await sendBookmarkRemovalsSpan(context, state, failures);
+  await sendDailyWrapUp(context, state, failures);
+
+  return failures;
+}
+
+/** Reads current snapshot jobs and computes newly added jobs when a watched page changed. */
 export async function readJobUpdate(
   pageUrl: string,
   organizationName: string,
@@ -58,21 +93,81 @@ export async function readJobUpdate(
   return { extractionId: comparison.current, jobs, addedJobs };
 }
 
-async function removeStaleJobDescription(
-  job: JobIdentity,
-  token: string,
-  jobDescriptions: Pick<JobDescriptionStore, "remove">,
+async function observeJobBookmarks(result: UrlWatchResult, context: PollContext): Promise<void> {
+  await withToolSpan(
+    "observe-bookmarks",
+    {
+      level: "DEBUG",
+      input: {
+        organization: result.organizationName,
+        url: result.url,
+        jobCount: result.jobUpdate.jobs.length,
+      },
+      metadata: { organization: result.organizationName, url: result.url },
+    },
+    async (tool): Promise<void> => {
+      await context.bookmarks.observe({
+        pageUrl: result.url,
+        organizationName: result.organizationName,
+        jobs: result.jobUpdate.jobs,
+        extractionId: result.jobUpdate.extractionId,
+      });
+      tool.update({ output: { observed: true } });
+    },
+  );
+}
+
+async function sendBookmarkRemovalsSpan(
+  context: PollContext,
+  state: DeliveryState,
+  failures: string[],
 ): Promise<void> {
-  try {
-    await jobDescriptions.remove(token);
-  } catch (error: unknown) {
-    logger.error("could not remove the stale job description.", {
-      organization: job.organizationName,
-      title: job.title,
-      token,
-      error: errorDetail(error),
-    });
+  await withToolSpan(
+    "send-bookmark-removals",
+    { level: "DEBUG", input: {} },
+    async (tool): Promise<void> => {
+      const failureCountBefore = failures.length;
+      const removedCount = await sendPendingBookmarkRemovals(context, state, failures);
+      const removalFailed = failures.length > failureCountBefore;
+      tool.update({
+        output: { removedCount },
+        ...(removalFailed
+          ? { level: "ERROR", statusMessage: failures.slice(failureCountBefore).join("; ") }
+          : removedCount > 0
+            ? { level: "DEFAULT" }
+            : {}),
+      });
+    },
+  );
+}
+
+async function extractJobDescriptionsForMatches(
+  results: readonly UrlWatchResult[],
+  context: PollContext,
+): Promise<void> {
+  const jobs = results.flatMap((result) =>
+    result.judgment?.state === "matched" ? result.jobUpdate.addedJobs : [],
+  );
+  if (jobs.length === 0) return;
+
+  const concurrency = Math.min(APPLICATION_CONFIG.jobDescriptions.concurrency, jobs.length);
+  logger.info("extracting job descriptions for newly matched listings.", {
+    jobCount: jobs.length,
+    concurrency,
+  });
+
+  let nextIndex = 0;
+  async function runWorker(): Promise<void> {
+    while (nextIndex < jobs.length) {
+      const job = jobs[nextIndex];
+      nextIndex += 1;
+      if (job !== undefined) {
+        await extractOneJobDescription(job, context);
+      }
+    }
   }
+
+  await Promise.all(Array.from({ length: concurrency }, runWorker));
 }
 
 async function extractOneJobDescription(job: JobIdentity, context: PollContext): Promise<void> {
@@ -114,33 +209,21 @@ async function extractOneJobDescription(job: JobIdentity, context: PollContext):
   }
 }
 
-async function extractJobDescriptionsForMatches(
-  results: readonly UrlWatchResult[],
-  context: PollContext,
+async function removeStaleJobDescription(
+  job: JobIdentity,
+  token: string,
+  jobDescriptions: Pick<JobDescriptionStore, "remove">,
 ): Promise<void> {
-  const jobs = results.flatMap((result) =>
-    result.judgment?.state === "matched" ? result.jobUpdate.addedJobs : [],
-  );
-  if (jobs.length === 0) return;
-
-  const concurrency = Math.min(APPLICATION_CONFIG.jobDescriptions.concurrency, jobs.length);
-  logger.info("extracting job descriptions for newly matched listings.", {
-    jobCount: jobs.length,
-    concurrency,
-  });
-
-  let nextIndex = 0;
-  async function runWorker(): Promise<void> {
-    while (nextIndex < jobs.length) {
-      const job = jobs[nextIndex];
-      nextIndex += 1;
-      if (job !== undefined) {
-        await extractOneJobDescription(job, context);
-      }
-    }
+  try {
+    await jobDescriptions.remove(token);
+  } catch (error: unknown) {
+    logger.error("could not remove the stale job description.", {
+      organization: job.organizationName,
+      title: job.title,
+      token,
+      error: errorDetail(error),
+    });
   }
-
-  await Promise.all(Array.from({ length: concurrency }, runWorker));
 }
 
 async function sendJobCards(
@@ -229,80 +312,4 @@ async function sendDailyWrapUp(
     logger.error("could not deliver the poll wrap-up.", { error: detail });
     failures.push(`poll wrap-up: ${detail}`);
   }
-}
-
-async function observeBookmarksForResult(
-  result: UrlWatchResult,
-  context: PollContext,
-): Promise<void> {
-  await withToolSpan(
-    "observe-bookmarks",
-    {
-      level: "DEBUG",
-      input: {
-        organization: result.organizationName,
-        url: result.url,
-        jobCount: result.jobUpdate.jobs.length,
-      },
-      metadata: { organization: result.organizationName, url: result.url },
-    },
-    async (tool): Promise<void> => {
-      await context.bookmarks.observe({
-        pageUrl: result.url,
-        organizationName: result.organizationName,
-        jobs: result.jobUpdate.jobs,
-        extractionId: result.jobUpdate.extractionId,
-      });
-      tool.update({ output: { observed: true } });
-    },
-  );
-}
-
-export async function deliverJobUpdates(
-  results: readonly UrlWatchResult[],
-  context: PollContext,
-): Promise<readonly string[]> {
-  const failures: string[] = [];
-  const state: DeliveryState = {
-    sentCount: 0,
-    addedJobs: [],
-    removedBookmarks: [],
-  };
-
-  await extractJobDescriptionsForMatches(results, context);
-
-  for (const result of results) {
-    try {
-      await observeBookmarksForResult(result, context);
-      await sendJobCards(result, context, state);
-    } catch (error: unknown) {
-      const detail = errorDetail(error);
-      logger.error("could not process the accepted job update.", {
-        url: result.url,
-        error: detail,
-      });
-      failures.push(`job update for ${result.url}: ${detail}`);
-    }
-  }
-
-  await withToolSpan(
-    "send-bookmark-removals",
-    { level: "DEBUG", input: {} },
-    async (tool): Promise<void> => {
-      const failureCountBefore = failures.length;
-      const removedCount = await sendPendingBookmarkRemovals(context, state, failures);
-      const removalFailed = failures.length > failureCountBefore;
-      tool.update({
-        output: { removedCount },
-        ...(removalFailed
-          ? { level: "ERROR", statusMessage: failures.slice(failureCountBefore).join("; ") }
-          : removedCount > 0
-            ? { level: "DEFAULT" }
-            : {}),
-      });
-    },
-  );
-  await sendDailyWrapUp(context, state, failures);
-
-  return failures;
 }

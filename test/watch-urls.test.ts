@@ -2,11 +2,15 @@
 
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
+import { gunzipSync } from "node:zlib";
 import { APPLICATION_CONFIG } from "../src/config.ts";
+import { closeServer, listenOnLoopback } from "../src/foundation/http.ts";
+import { withRootTrace, withTelemetry } from "../src/integrations/telemetry/index.ts";
 import { compareSnapshots, type SnapshotComparison } from "../src/snapshots/compare.ts";
 import {
   extractSnapshot,
@@ -50,7 +54,7 @@ import {
   createJobDescriptionStore,
   type JobDescriptionStore,
 } from "../src/job-descriptions/store.ts";
-import { watchUrl, watchUrls } from "../src/page-watch/watch-urls.ts";
+import { watchUrl, watchUrls, type WatchSummary } from "../src/page-watch/watch-urls.ts";
 import { runConcurrentPageChecks, urlLogTag } from "../src/page-watch/concurrent-page-checks.ts";
 import type { UrlState } from "../src/page-watch/url-state.ts";
 import { jobToken, type ExtractedJob, type JobIdentity } from "../src/page-watch/jobs.ts";
@@ -1284,5 +1288,108 @@ test("removes stale stored job descriptions on failed or unavailable re-extracti
     });
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("judge-change records full raw JSON input, propagated organization metadata, and watchUrls summary details", async (): Promise<void> => {
+  type JsonSpan = Readonly<{
+    name: string;
+    attributes: ReadonlyArray<
+      Readonly<{ key: string; value?: Readonly<{ stringValue?: string }> }>
+    >;
+  }>;
+  const otlpSpans: JsonSpan[] = [];
+  const mockServer = createServer((request: IncomingMessage, response: ServerResponse): void => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer): void => {
+      chunks.push(chunk);
+    });
+    request.once("end", (): void => {
+      const rawBody = Buffer.concat(chunks);
+      const isGzip = request.headers["content-encoding"]?.toLowerCase().includes("gzip") ?? false;
+      const body = isGzip ? gunzipSync(rawBody) : rawBody;
+      if (request.url?.startsWith("/api/public/otel/v1/traces")) {
+        const jsonPayload = JSON.parse(body.toString("utf8")) as {
+          resourceSpans?: Array<{ scopeSpans?: Array<{ spans?: JsonSpan[] }> }>;
+        };
+        for (const rs of jsonPayload.resourceSpans ?? []) {
+          for (const ss of rs.scopeSpans ?? []) {
+            otlpSpans.push(...(ss.spans ?? []));
+          }
+        }
+        response.writeHead(200, { "content-type": "application/json" }).end("{}");
+        return;
+      }
+      response.writeHead(404).end();
+    });
+  });
+
+  const port = await listenOnLoopback(mockServer);
+  const calls: string[] = [];
+  let capturedSummary: WatchSummary | undefined;
+
+  try {
+    await withEnv(
+      {
+        LANGFUSE_BASE_URL: `http://127.0.0.1:${port}`,
+        LANGFUSE_PUBLIC_KEY: "pk-test",
+        LANGFUSE_SECRET_KEY: "sk-test",
+        LANGFUSE_TRACING_ENVIRONMENT: "dry-run",
+      },
+      async (): Promise<void> => {
+        const deps = makeDependencies(calls, {
+          compareSnapshots: async () => CHANGED_COMPARISON,
+          runJudgeAgent: async () => ({ state: "matched" }),
+          readJobs: async () => [{ title: "Engineer", link: "https://example.com/jobs/1" }],
+        });
+
+        await withTelemetry({}, () =>
+          withRootTrace({ traceName: "poll" }, async () => {
+            await watchUrls(
+              {
+                urls: [URL],
+                notificationTrigger: "new jobs",
+                onSummary: (summary) => {
+                  capturedSummary = summary;
+                },
+              },
+              deps,
+            );
+          }),
+        );
+      },
+    );
+
+    const stringAttr = (span: JsonSpan, key: string): string | undefined =>
+      span.attributes.find((attribute) => attribute.key === key)?.value?.stringValue;
+    const judgeSpan = otlpSpans.find((span) => span.name === "judge-change");
+    assert.ok(judgeSpan !== undefined);
+    assert.deepEqual(JSON.parse(stringAttr(judgeSpan, "langfuse.observation.input") ?? "{}"), {
+      organization: "Example Company",
+      url: URL,
+      notificationTrigger: "new jobs",
+      diff: CHANGED_COMPARISON.diff,
+    });
+    assert.equal(
+      stringAttr(judgeSpan, "langfuse.observation.output"),
+      JSON.stringify({ state: "matched" }),
+    );
+    assert.equal(
+      stringAttr(judgeSpan, "langfuse.trace.metadata.organization"),
+      '"Example Company"',
+    );
+
+    assert.deepEqual(capturedSummary, {
+      acceptedCount: 1,
+      matchedCount: 1,
+      unresolvedCount: 0,
+      failedCount: 0,
+      matchedOrganizations: ["Example Company"],
+      unresolvedPages: [],
+      failedPages: [],
+      failures: [],
+    });
+  } finally {
+    await closeServer(mockServer);
   }
 });
