@@ -126,7 +126,9 @@ async function auditJobListingsExtractorIfDue(
   context: PollContext,
 ): Promise<boolean> {
   const auditDue = await context.jobListingsExtractorAudits.isDue(urlState.snapshotDirectory);
-  if (!auditDue) return false;
+  if (!auditDue) {
+    return false;
+  }
 
   logger.info("the scheduled job listings extractor audit is due.", {
     auditIntervalDays: APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditIntervalDays,
@@ -154,7 +156,9 @@ async function getOrganizationName(
   context: PollContext,
 ): Promise<OrganizationNameResult> {
   const savedName = await context.organizations.read(urlState.snapshotDirectory);
-  if (savedName !== null) return { name: savedName, extractorRan: false };
+  if (savedName !== null) {
+    return { name: savedName, extractorRan: false };
+  }
 
   await withSpan("capture-organization-name", { metadata: { url } }, () => (
     context.jobListingsExtractor.run({
@@ -213,11 +217,15 @@ async function inspectJobCount(
     CanonicalSnapshotPathSchema.parse(page.comparison.current),
   );
   logger.debug("read the snapshot job count.", { jobCount: currentJobCount });
-  if (page.comparison.state === "baseline" || currentJobCount !== 0) return null;
+  if (page.comparison.state === "baseline" || currentJobCount !== 0) {
+    return null;
+  }
 
   const previousSnapshot = CanonicalSnapshotPathSchema.parse(page.comparison.previous);
   const previousJobCount = await context.snapshots.jobCount(previousSnapshot);
-  if (previousJobCount === 0) return null;
+  if (previousJobCount === 0) {
+    return null;
+  }
 
   logger.info("the job count dropped to zero. Inspecting the capture.", { previousJobCount, currentJobCount });
 
@@ -449,7 +457,9 @@ async function runUrlCheck(
     }
 
     const recordFailure = await recordSuccessfulPageCheck(input, result, context, progress.attempts, startedAt);
-    if (recordFailure !== null) return recordFailure;
+    if (recordFailure !== null) {
+      return recordFailure;
+    }
 
     const pageMetadata = {
       organization: result.organizationName,
