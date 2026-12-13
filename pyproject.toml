@@ -1,0 +1,34 @@
+[project]
+name = "linkus-dinkus"
+version = "0.1.0"
+description = "Development tooling for Linkus Dinkus Python modules."
+requires-python = ">=3.14"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "basedpyright==1.40.2",
+  "pytest==9.2.0",
+  "ruff==0.17.6",
+  "spreadsheet-mcp @ git+https://github.com/shyndman/spreadsheet-mcp.git@598f4f53febe8ff4466b2babb582eaa9ef803745",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 105
+target-version = "py314"
+indent-width = 2
+extend-exclude = ["scripts", "service/.venv", ".venv", ".tools"]
+
+[tool.ruff.lint]
+extend-select = ["ANN", "PYI", "TID251"]
+
+[tool.basedpyright]
+pythonVersion = "3.14"
+typeCheckingMode = "recommended"
+extraPaths = ["src/bookmarks"]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]

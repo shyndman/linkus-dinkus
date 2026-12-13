@@ -69,6 +69,37 @@ tasks:
     desc: Run Python unit tests
     cmds:
       - python3 -m unittest discover --start-directory test --pattern '*_test.py'
+
+  python:format:
+    desc: Format Python files
+    cmds:
+      - uv run ruff format
+
+  python:format:check:
+    desc: Check Python formatting
+    cmds:
+      - uv run ruff format --check
+
+  python:lint:
+    desc: Lint Python files
+    cmds:
+      - uv run ruff check
+
+  python:lint:fix:
+    desc: Lint and fix Python files
+    cmds:
+      - uv run ruff check --fix
+
+  python:typecheck:
+    desc: Type-check Python modules
+    cmds:
+      - uv run --directory service basedpyright
+      - uv run basedpyright src test
+
+  python:test:
+    desc: Run Python tests
+    cmds:
+      - uv run pytest
   run:
     desc: Run all page checks once
     cmds:

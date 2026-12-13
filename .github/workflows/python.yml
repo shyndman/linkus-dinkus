@@ -1,0 +1,47 @@
+name: Python
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Format, lint, type-check, and test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.11.16"
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Set up Task
+        uses: arduino/setup-task@v3.0.0
+        with:
+          version: "3.x"
+
+      - name: Sync root dependencies
+        run: uv sync --frozen
+
+      - name: Sync service dependencies
+        run: uv sync --directory service --frozen
+
+      - name: Check formatting
+        run: task python:format:check
+
+      - name: Lint
+        run: task python:lint
+
+      - name: Type-check
+        run: task python:typecheck
+
+      - name: Run tests
+        run: task python:test
