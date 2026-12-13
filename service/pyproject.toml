@@ -19,6 +19,7 @@ dev = [
 [tool.basedpyright]
 pythonVersion = "3.14"
 typeCheckingMode = "recommended"
+reportAny = false
 
 [tool.uv]
 package = false
