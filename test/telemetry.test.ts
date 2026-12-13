@@ -32,6 +32,7 @@ import {
   flushScores,
   getActiveObservationId,
   getActiveTraceId,
+  getActiveTraceMetadata,
   recordScore,
   setActiveObservationOutput,
   setActiveObservationOutputIfUnset,
@@ -440,14 +441,15 @@ test("decorateOtlpTraceRequest stamps traceMetadata, input, and captured submit-
     }),
   );
 
+  const longOrg = `Org-${"x".repeat(250)}`;
   const decoration = {
     role: "job-description-extractor",
     traceName: "poll",
     sessionId: "poll-trace-123",
     environment: "dry-run",
     input: { url: "https://ecoworks.example/jobs/1", title: "Director" },
-    metadata: { organization: "ECOWorks" },
-    traceMetadata: { dryRun: "true" },
+    metadata: { organization: longOrg },
+    traceMetadata: { dryRun: "true", url: `https://example.com/${"u".repeat(250)}` },
   };
 
   decorateOtlpTraceRequest(toolBatch, decoration, captureState);
@@ -462,6 +464,18 @@ test("decorateOtlpTraceRequest stamps traceMetadata, input, and captured submit-
     case: "stringValue",
     value: "true",
   });
+  const clampedOrgAttr = attrValue(
+    agentSpan.attributes,
+    "langfuse.observation.metadata.organization",
+  );
+  assert.ok(
+    clampedOrgAttr?.case === "stringValue" && JSON.stringify(clampedOrgAttr.value).length <= 200,
+  );
+  const clampedTraceUrlAttr = attrValue(agentSpan.attributes, "langfuse.trace.metadata.url");
+  assert.ok(
+    clampedTraceUrlAttr?.case === "stringValue" &&
+      JSON.stringify(clampedTraceUrlAttr.value).length <= 200,
+  );
   assert.deepEqual(attrValue(agentSpan.attributes, "langfuse.observation.input"), {
     case: "stringValue",
     value: JSON.stringify(decoration.input),
@@ -471,7 +485,14 @@ test("decorateOtlpTraceRequest stamps traceMetadata, input, and captured submit-
     value: JSON.stringify({ status: "extracted", employer: "ECOWorks" }),
   });
 
-  // Fallback to chat text when no submit-* tool was invoked.
+  // Fallback to raw gen_ai.output.messages JSON when no submit-* tool was invoked.
+  const chatOutputMessages = JSON.stringify([
+    {
+      role: "assistant",
+      parts: [{ type: "text", content: "Extractor setup completed." }],
+      finish_reason: "stop",
+    },
+  ]);
   const chatOnlyCapture = createOmpRunCaptureState();
   const chatOnlyBatch = encodeOtlpTraceRequest(
     create(ExportTraceServiceRequestSchema, {
@@ -490,7 +511,7 @@ test("decorateOtlpTraceRequest stamps traceMetadata, input, and captured submit-
                   endTimeUnixNano: endNano,
                   attributes: [
                     stringKv("gen_ai.operation.name", "chat"),
-                    stringKv("omp.gen_ai.response.text", "Extractor setup completed."),
+                    stringKv("gen_ai.output.messages", chatOutputMessages),
                   ],
                 },
                 {
@@ -517,7 +538,7 @@ test("decorateOtlpTraceRequest stamps traceMetadata, input, and captured submit-
   assert.ok(chatOnlyAgent !== undefined);
   assert.deepEqual(attrValue(chatOnlyAgent.attributes, "langfuse.observation.output"), {
     case: "stringValue",
-    value: "Extractor setup completed.",
+    value: chatOutputMessages,
   });
 });
 
@@ -616,6 +637,13 @@ test("withTelemetry emits typed observations, levels, clamped metadata, W3C _met
                 await withPropagatedMetadata(
                   { organization: "MOSAIC", url: longUrl, empty: "" },
                   async () => {
+                    const activeTraceMeta = getActiveTraceMetadata();
+                    assert.equal(activeTraceMeta?.dryRun, "true");
+                    assert.equal(activeTraceMeta?.organization, "MOSAIC");
+                    assert.ok(
+                      activeTraceMeta?.url !== undefined &&
+                        JSON.stringify(activeTraceMeta.url).length <= 200,
+                    );
                     await withRetrieverSpan(
                       "capture-snapshot",
                       { level: "DEBUG", input: { url: longUrl } },

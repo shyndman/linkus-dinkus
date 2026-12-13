@@ -46,6 +46,45 @@ export type ChangeJudgeState = Readonly<{
   canonical_markdown_diff: string;
 }>;
 
+/** Runs the decision model against a changed-page diff, tracing the `decide` generation and recording Langfuse scores. */
+export async function runChangeJudge(
+  task: ChangeJudgeTask,
+  model: Experimental_DecisionModel = createDecisionModel(),
+): Promise<JudgmentResult> {
+  const startedAt = Date.now();
+  const state = buildChangeJudgeState(task);
+  const parentObservationId = getActiveObservationId();
+
+  logger.info("running the change judge decision model.", {
+    url: task.url,
+    organization: task.organizationName,
+    differenceBytes: Buffer.byteLength(task.comparison.diff),
+  });
+
+  const decision = await runDecideGeneration(model, state);
+  const matchProbability = decision.answers.matches_trigger.probability;
+  const failureProbability = decision.answers.looks_like_extraction_failure.probability;
+  const judgment = classifyChangeJudgment(matchProbability, failureProbability);
+
+  setActiveObservationOutput({
+    ...judgment,
+    matchProbability,
+    failureProbability,
+  });
+  recordChangeJudgeScores(parentObservationId, judgment, matchProbability, failureProbability);
+
+  logger.info("the judgment is ready.", {
+    judgment: judgment.state,
+    matchProbability: Number(matchProbability.toFixed(4)),
+    failureProbability: Number(failureProbability.toFixed(4)),
+    inputTokens: decision.usage.inputTokens ?? null,
+    outputTokens: decision.usage.outputTokens ?? null,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return judgment;
+}
+
 /** Builds the decision model state object from a changed-page task. */
 export function buildChangeJudgeState(task: ChangeJudgeTask): ChangeJudgeState {
   return {
@@ -75,10 +114,8 @@ export function classifyChangeJudgment(
   return { state: "not-matched" };
 }
 
-async function executeDecisionGeneration(
-  model: Experimental_DecisionModel,
-  state: ChangeJudgeState,
-) {
+/** Wraps `experimental_decide` in a `decide` generation span with thresholds and resolved model metadata. */
+async function runDecideGeneration(model: Experimental_DecisionModel, state: ChangeJudgeState) {
   return withGenerationSpan(DECIDE_SPAN_NAME, async (generation) => {
     const requestedModelId = typeof model === "string" ? model : model.modelId;
     generation.update({
@@ -112,46 +149,7 @@ async function executeDecisionGeneration(
   });
 }
 
-/** Runs the decision model against a changed-page diff, tracing the `decide` generation and recording Langfuse scores. */
-export async function runChangeJudge(
-  task: ChangeJudgeTask,
-  model: Experimental_DecisionModel = createDecisionModel(),
-): Promise<JudgmentResult> {
-  const startedAt = Date.now();
-  const state = buildChangeJudgeState(task);
-  const parentObservationId = getActiveObservationId();
-
-  logger.info("running the change judge decision model.", {
-    url: task.url,
-    organization: task.organizationName,
-    differenceBytes: Buffer.byteLength(task.comparison.diff),
-  });
-
-  const decision = await executeDecisionGeneration(model, state);
-
-  const matchProbability = decision.answers.matches_trigger.probability;
-  const failureProbability = decision.answers.looks_like_extraction_failure.probability;
-  const judgment = classifyChangeJudgment(matchProbability, failureProbability);
-
-  setActiveObservationOutput({
-    ...judgment,
-    matchProbability,
-    failureProbability,
-  });
-  recordChangeJudgeScores(parentObservationId, judgment, matchProbability, failureProbability);
-
-  logger.info("the judgment is ready.", {
-    judgment: judgment.state,
-    matchProbability: Number(matchProbability.toFixed(4)),
-    failureProbability: Number(failureProbability.toFixed(4)),
-    inputTokens: decision.usage.inputTokens ?? null,
-    outputTokens: decision.usage.outputTokens ?? null,
-    durationMs: Date.now() - startedAt,
-  });
-
-  return judgment;
-}
-
+/** Emits Langfuse scores for change match probability, extraction failure probability, and final judgment. */
 function recordChangeJudgeScores(
   observationId: string | undefined,
   judgment: JudgmentResult,

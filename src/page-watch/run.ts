@@ -18,7 +18,6 @@ import {
 } from "../integrations/telemetry/index.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT } from "../runtime.ts";
-import type { PageFailureDetail } from "./concurrent-page-checks.ts";
 import { createDefaultPollContext } from "./default-context.ts";
 import {
   createDryRunPollContext,
@@ -545,16 +544,88 @@ function createGoogleSheetsConfigurationSource(
   };
 }
 
-type PollSummaryOutput = Readonly<{
-  pageCount: number;
-  acceptedCount: number;
-  matchedCount: number;
-  unresolvedCount: number;
-  failedCount: number;
-  matchedOrganizations: readonly string[];
-  unresolvedPages: readonly PageFailureDetail[];
-  failedPages: readonly PageFailureDetail[];
-}>;
+type PollSummaryOutput = Readonly<{ pageCount: number } & Omit<WatchSummary, "failures">>;
+
+/** Runs one complete page-watch poll inside a `poll` root trace, updating summary output and warning status. */
+export async function runPageWatch(
+  options: PageWatchRunOptions = { dryRun: false },
+): Promise<void> {
+  logger.info(
+    options.dryRun
+      ? "starting the page-watch application in dry-run mode."
+      : "starting the page-watch application.",
+  );
+
+  await withRootTrace(
+    {
+      traceName: POLL_TRACE_NAME,
+      useTraceIdAsSessionId: true,
+      input: { dryRun: options.dryRun },
+      metadata: { dryRun: String(options.dryRun) },
+    },
+    async (pollSpan): Promise<void> => {
+      const summary = await executeTracedPageWatch(options, (partialSummary): void => {
+        pollSpan.update({ output: partialSummary });
+      });
+      pollSpan.update({
+        output: summary,
+        ...(summary.failedCount === 0 && summary.unresolvedCount > 0
+          ? {
+              level: "WARNING",
+              statusMessage: `${summary.unresolvedCount} unresolved page(s): ${summary.unresolvedPages.map((p) => p.url).join(", ")}`,
+            }
+          : {}),
+      });
+    },
+  );
+}
+
+/** Orchestrates one poll: prepares dry-run state if requested, loads configuration, syncs schedule, and checks pages. */
+async function executeTracedPageWatch(
+  options: PageWatchRunOptions,
+  onSummary?: (summary: PollSummaryOutput) => void,
+): Promise<PollSummaryOutput> {
+  const dryRunWorkspace: DryRunWorkspace | null = options.dryRun
+    ? await prepareDryRunWorkspace()
+    : null;
+  if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
+
+  try {
+    const configuration = await loadPollConfiguration(options.dryRun);
+    const snapshotRoot = dryRunWorkspace?.snapshotRoot ?? DEFAULT_SNAPSHOTS_ROOT;
+    await syncPollSchedule(configuration.pollFrequency, snapshotRoot);
+
+    const pollContext =
+      dryRunWorkspace === null
+        ? createDefaultPollContext()
+        : createDryRunPollContext(dryRunWorkspace.snapshotRoot);
+
+    let capturedWatchSummary: WatchSummary | undefined;
+    await watchUrls(
+      {
+        notificationTrigger: configuration.notificationTrigger,
+        urls: configuration.urls,
+        onSummary: (watchSummary): void => {
+          capturedWatchSummary = watchSummary;
+          onSummary?.(buildPollSummaryOutput(configuration.urls.length, watchSummary));
+        },
+      },
+      pollContext,
+    );
+
+    if (capturedWatchSummary === undefined) {
+      throw new Error("watchUrls completed without reporting a poll summary.");
+    }
+    return buildPollSummaryOutput(configuration.urls.length, capturedWatchSummary);
+  } finally {
+    if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
+  }
+}
+
+function buildPollSummaryOutput(pageCount: number, watchSummary: WatchSummary): PollSummaryOutput {
+  const { failures: _, ...summary } = watchSummary;
+  return { pageCount, ...summary };
+}
 
 /** Opens the Google Sheets MCP client, loads poll configuration under a `load-configuration` retriever span, and closes cleanly. */
 async function loadPollConfiguration(dryRun: boolean): Promise<PageWatchConfiguration> {
@@ -641,94 +712,6 @@ async function syncPollSchedule(pollFrequency: string, snapshotRoot: string): Pr
       span.update({
         output: { changed },
         ...(changed ? { level: "DEFAULT" } : {}),
-      });
-    },
-  );
-}
-
-/** Orchestrates one poll: prepares dry-run state if requested, loads configuration, syncs schedule, and checks pages. */
-async function executeTracedPageWatch(
-  options: PageWatchRunOptions,
-  onSummary?: (summary: PollSummaryOutput) => void,
-): Promise<PollSummaryOutput> {
-  const dryRunWorkspace: DryRunWorkspace | null = options.dryRun
-    ? await prepareDryRunWorkspace()
-    : null;
-  if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
-
-  try {
-    const configuration = await loadPollConfiguration(options.dryRun);
-    const snapshotRoot = dryRunWorkspace?.snapshotRoot ?? DEFAULT_SNAPSHOTS_ROOT;
-    await syncPollSchedule(configuration.pollFrequency, snapshotRoot);
-
-    const pollContext =
-      dryRunWorkspace === null
-        ? createDefaultPollContext()
-        : createDryRunPollContext(dryRunWorkspace.snapshotRoot);
-
-    let capturedWatchSummary: WatchSummary | undefined;
-    await watchUrls(
-      {
-        notificationTrigger: configuration.notificationTrigger,
-        urls: configuration.urls,
-        onSummary: (watchSummary): void => {
-          capturedWatchSummary = watchSummary;
-          onSummary?.(buildPollSummaryOutput(configuration.urls.length, watchSummary));
-        },
-      },
-      pollContext,
-    );
-
-    if (capturedWatchSummary === undefined) {
-      throw new Error("watchUrls completed without reporting a poll summary.");
-    }
-    return buildPollSummaryOutput(configuration.urls.length, capturedWatchSummary);
-  } finally {
-    if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
-  }
-}
-
-function buildPollSummaryOutput(pageCount: number, watchSummary: WatchSummary): PollSummaryOutput {
-  return {
-    pageCount,
-    acceptedCount: watchSummary.acceptedCount,
-    matchedCount: watchSummary.matchedCount,
-    unresolvedCount: watchSummary.unresolvedCount,
-    failedCount: watchSummary.failedCount,
-    matchedOrganizations: watchSummary.matchedOrganizations,
-    unresolvedPages: watchSummary.unresolvedPages,
-    failedPages: watchSummary.failedPages,
-  };
-}
-
-export async function runPageWatch(
-  options: PageWatchRunOptions = { dryRun: false },
-): Promise<void> {
-  logger.info(
-    options.dryRun
-      ? "starting the page-watch application in dry-run mode."
-      : "starting the page-watch application.",
-  );
-
-  await withRootTrace(
-    {
-      traceName: POLL_TRACE_NAME,
-      useTraceIdAsSessionId: true,
-      input: { dryRun: options.dryRun },
-      metadata: { dryRun: String(options.dryRun) },
-    },
-    async (pollSpan): Promise<void> => {
-      const summary = await executeTracedPageWatch(options, (partialSummary): void => {
-        pollSpan.update({ output: partialSummary });
-      });
-      pollSpan.update({
-        output: summary,
-        ...(summary.failedCount === 0 && summary.unresolvedCount > 0
-          ? {
-              level: "WARNING",
-              statusMessage: `${summary.unresolvedCount} unresolved page(s): ${summary.unresolvedPages.map((p) => p.url).join(", ")}`,
-            }
-          : {}),
       });
     },
   );

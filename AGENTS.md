@@ -19,3 +19,7 @@ Default canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `read
 ### Domain docs
 
 Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+## Telemetry verification
+
+When modifying Langfuse telemetry, verify live `dry-run` trace and score rendering with the `langfuse` CLI using `docs/telemetry-verification.md`.

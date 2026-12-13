@@ -25,7 +25,7 @@ const PROPAGATED_METADATA_JSON_MAX_CHARS = 200;
 const W3C_TRACEPARENT_VERSION = "00";
 const W3C_TRACEPARENT_SAMPLED_FLAGS = "01";
 
-export type { ObservationLevel };
+export type { LangfuseChain, LangfuseSpan, ObservationLevel };
 
 export type SpanRunOptions = Readonly<{
   metadata?: Record<string, unknown>;
@@ -56,7 +56,7 @@ type UpdatableObservation = Readonly<{
   }) => unknown;
 }>;
 
-const rootTraceMetadataStorage = new AsyncLocalStorage<Readonly<Record<string, string>>>();
+const propagatedMetadataStorage = new AsyncLocalStorage<Readonly<Record<string, string>>>();
 const spansWithOutput = new WeakSet<Span>();
 
 /** Runs a root traced operation with propagated trace name, optional session ID, metadata, and error capture. */
@@ -69,13 +69,17 @@ export async function withRootTrace<T>(
     const sessionId =
       options.sessionId ??
       (options.useTraceIdAsSessionId === true ? getActiveTraceId() : undefined);
+    const sanitizedMetadata =
+      options.metadata !== undefined ? sanitizePropagatedMetadata(options.metadata) : undefined;
+    const hasMetadata =
+      sanitizedMetadata !== undefined && Object.keys(sanitizedMetadata).length > 0;
 
     const runBody = (): Promise<T> =>
       propagateAttributes(
         {
           traceName: options.traceName,
           ...(sessionId !== undefined ? { sessionId } : {}),
-          ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
+          ...(hasMetadata ? { metadata: sanitizedMetadata } : {}),
         },
         async (): Promise<T> => {
           try {
@@ -87,8 +91,9 @@ export async function withRootTrace<T>(
         },
       );
 
-    if (options.metadata === undefined) return runBody();
-    return rootTraceMetadataStorage.run(options.metadata, runBody);
+    if (!hasMetadata) return runBody();
+    const merged = { ...propagatedMetadataStorage.getStore(), ...sanitizedMetadata };
+    return propagatedMetadataStorage.run(merged, runBody);
   });
 }
 
@@ -161,19 +166,18 @@ export async function withGenerationSpan<T>(
   );
 }
 
-/** Propagates non-empty metadata keys down to child observations while keeping each JSON-encoded value ≤200 chars. */
+/** Propagates non-empty metadata keys down to child observations and `omp` subprocesses, clamped to ≤200 JSON chars. */
 export async function withPropagatedMetadata<T>(
   metadata: Readonly<Record<string, string | undefined>>,
   fn: () => Promise<T>,
 ): Promise<T> {
-  const sanitized: Record<string, string> = {};
-  for (const [key, rawValue] of Object.entries(metadata)) {
-    if (rawValue === undefined || rawValue.length === 0) continue;
-    sanitized[key] = clampPropagatedMetadataValue(rawValue);
-  }
-
+  const sanitized = sanitizePropagatedMetadata(metadata);
   if (Object.keys(sanitized).length === 0) return fn();
-  return propagateAttributes({ metadata: sanitized }, fn);
+
+  const merged = { ...propagatedMetadataStorage.getStore(), ...sanitized };
+  return propagatedMetadataStorage.run(merged, () =>
+    propagateAttributes({ metadata: sanitized }, fn),
+  );
 }
 
 /** Updates the active observation's `output` when telemetry is active, skipping no-op warnings when inactive. */
@@ -202,9 +206,9 @@ export function getActiveObservationId(): string | undefined {
   return getActiveValidSpanContext()?.spanId;
 }
 
-/** Returns metadata attached to the enclosing `withRootTrace`, or `undefined` outside a root trace. */
+/** Returns metadata propagated from enclosing `withRootTrace` and `withPropagatedMetadata` scopes, or `undefined` outside them. */
 export function getActiveTraceMetadata(): Readonly<Record<string, string>> | undefined {
-  return rootTraceMetadataStorage.getStore();
+  return propagatedMetadataStorage.getStore();
 }
 
 /** Builds W3C trace context fields for MCP `_meta` propagation when telemetry is active. */
@@ -217,6 +221,20 @@ export function buildActiveTraceContextMeta(): ActiveTraceContextMeta | undefine
     traceparent: `${W3C_TRACEPARENT_VERSION}-${spanContext.traceId}-${spanContext.spanId}-${W3C_TRACEPARENT_SAMPLED_FLAGS}`,
     ...(tracestate !== undefined && tracestate.length > 0 ? { tracestate } : {}),
   };
+}
+
+/** Clamps a metadata string so its JSON-encoded representation fits within Langfuse's 200-character limit. */
+export function clampPropagatedMetadataValue(value: string): string {
+  if (JSON.stringify(value).length <= PROPAGATED_METADATA_JSON_MAX_CHARS) return value;
+
+  let end = Math.min(value.length, PROPAGATED_METADATA_JSON_MAX_CHARS - 2);
+  while (
+    end > 0 &&
+    JSON.stringify(value.slice(0, end)).length > PROPAGATED_METADATA_JSON_MAX_CHARS
+  ) {
+    end -= 1;
+  }
+  return value.slice(0, end);
 }
 
 /** Applies initial observation attributes and promotes any thrown error to `ERROR` with `statusMessage`. */
@@ -247,6 +265,18 @@ async function runWithObservationLifecycle<TObs extends UpdatableObservation, TR
   }
 }
 
+/** Filters empty metadata entries and clamps retained values to Langfuse's JSON-encoded length limit. */
+function sanitizePropagatedMetadata(
+  metadata: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const sanitized: Record<string, string> = {};
+  for (const [key, rawValue] of Object.entries(metadata)) {
+    if (rawValue === undefined || rawValue.length === 0) continue;
+    sanitized[key] = clampPropagatedMetadataValue(rawValue);
+  }
+  return sanitized;
+}
+
 function getActiveValidSpan(): Span | undefined {
   if (getActiveTelemetryRuntime() === undefined) return undefined;
   const active = trace.getActiveSpan();
@@ -256,17 +286,4 @@ function getActiveValidSpan(): Span | undefined {
 
 function getActiveValidSpanContext(): SpanContext | undefined {
   return getActiveValidSpan()?.spanContext();
-}
-
-function clampPropagatedMetadataValue(value: string): string {
-  if (JSON.stringify(value).length <= PROPAGATED_METADATA_JSON_MAX_CHARS) return value;
-
-  let end = Math.min(value.length, PROPAGATED_METADATA_JSON_MAX_CHARS - 2);
-  while (
-    end > 0 &&
-    JSON.stringify(value.slice(0, end)).length > PROPAGATED_METADATA_JSON_MAX_CHARS
-  ) {
-    end -= 1;
-  }
-  return value.slice(0, end);
 }

@@ -1,9 +1,14 @@
 /** Verifies Telegram bookmark/summarize callback handling and allowed chat ID resolution. */
 
 import assert from "node:assert/strict";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { gunzipSync } from "node:zlib";
+import { closeServer, listenOnLoopback } from "../src/foundation/http.ts";
+import { withTelemetry } from "../src/integrations/telemetry/index.ts";
 import { buildAllowedChatIds, createBookmarkCallbackHandler } from "../src/bookmarks/telegram.ts";
+import { withEnv } from "./env.ts";
 import type {
   BookmarkCallback,
   TelegramInlineKeyboardMarkup,
@@ -355,4 +360,145 @@ test("consults lookupPollTraceId across callbacks and fails open when lookup thr
   assert.equal(answers[0]?.text, "Bookmarked in the spreadsheet.");
   assert.equal(answers[1]?.text, "Removed from bookmarks.");
   assert.equal(answers[2]?.text, "Summarizing job description…");
+});
+
+test("records bookmark-interest scores on save/unsave and ERROR status when store.save throws", async (): Promise<void> => {
+  type JsonSpan = Readonly<{
+    name: string;
+    attributes: ReadonlyArray<
+      Readonly<{ key: string; value?: Readonly<{ stringValue?: string }> }>
+    >;
+  }>;
+  const otlpSpans: JsonSpan[] = [];
+  const scoreBatches: Array<Array<Record<string, unknown>>> = [];
+
+  const mockServer = createServer((request: IncomingMessage, response: ServerResponse): void => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer): void => {
+      chunks.push(chunk);
+    });
+    request.once("end", (): void => {
+      const rawBody = Buffer.concat(chunks);
+      const isGzip = request.headers["content-encoding"]?.toLowerCase().includes("gzip") ?? false;
+      const body = isGzip ? gunzipSync(rawBody) : rawBody;
+
+      if (request.url?.startsWith("/api/public/otel/v1/traces")) {
+        const jsonPayload = JSON.parse(body.toString("utf8")) as {
+          resourceSpans?: Array<{ scopeSpans?: Array<{ spans?: JsonSpan[] }> }>;
+        };
+        for (const rs of jsonPayload.resourceSpans ?? []) {
+          for (const ss of rs.scopeSpans ?? []) {
+            otlpSpans.push(...(ss.spans ?? []));
+          }
+        }
+        response.writeHead(200, { "content-type": "application/json" }).end("{}");
+        return;
+      }
+
+      if (request.url?.startsWith("/api/public/scores")) {
+        const parsed = JSON.parse(body.toString("utf8")) as unknown;
+        scoreBatches.push(
+          Array.isArray(parsed)
+            ? (parsed as Array<Record<string, unknown>>)
+            : [parsed as Record<string, unknown>],
+        );
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end('{"created":1,"rejected":0,"errors":[]}');
+        return;
+      }
+
+      response.writeHead(404).end();
+    });
+  });
+
+  const port = await listenOnLoopback(mockServer);
+  const pollTraceId = "0af7651916cd43dd8448eb211c80319c";
+  let failSave = false;
+
+  const handler = createBookmarkCallbackHandler({
+    store: {
+      save: async () => {
+        if (failSave) throw new Error("sheet write denied");
+        return "saved";
+      },
+      remove: async () => "removed",
+      lookup: async () => DIRECT_JOB,
+      lookupPollTraceId: async () => pollTraceId,
+    },
+    allowedChatIds: ["200"],
+    summarizer: { summarize: async () => ({ state: "ok", bullets: [] }) },
+    sendReply: async () => undefined,
+  });
+
+  const answers: Array<Readonly<{ text: string; show_alert: boolean }>> = [];
+  const edits: TelegramInlineKeyboardMarkup[] = [];
+  const initial: TelegramInlineKeyboardMarkup = {
+    inline_keyboard: [[{ text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${TOKEN}` }]],
+  };
+
+  try {
+    await withEnv(
+      {
+        LANGFUSE_BASE_URL: `http://127.0.0.1:${port}`,
+        LANGFUSE_PUBLIC_KEY: "pk-test",
+        LANGFUSE_SECRET_KEY: "sk-test",
+        LANGFUSE_TRACING_ENVIRONMENT: "dry-run",
+      },
+      async (): Promise<void> => {
+        await withTelemetry({}, async () => {
+          await handler(makeContext(200, `save:${TOKEN}`, initial, answers, edits));
+          const firstEdit = edits[0];
+          assert.ok(firstEdit !== undefined);
+          await handler(makeContext(200, `unsave:${TOKEN}`, firstEdit, answers, edits));
+          failSave = true;
+          await handler(makeContext(200, `save:${TOKEN}`, initial, answers, edits));
+        });
+      },
+    );
+
+    const scores = scoreBatches.flat();
+    assert.deepEqual(
+      scores.map((score) => ({
+        id: score.id,
+        traceId: score.traceId,
+        name: score.name,
+        dataType: score.dataType,
+        value: score.value,
+        comment: score.comment,
+      })),
+      [
+        {
+          id: `bookmark:${TOKEN}`,
+          traceId: pollTraceId,
+          name: "bookmark-interest",
+          dataType: "BOOLEAN",
+          value: 1,
+          comment: "Veritree: Restoration Coordinator",
+        },
+        {
+          id: `bookmark:${TOKEN}`,
+          traceId: pollTraceId,
+          name: "bookmark-interest",
+          dataType: "BOOLEAN",
+          value: 0,
+          comment: "Veritree: Restoration Coordinator",
+        },
+      ],
+    );
+
+    const stringAttr = (span: JsonSpan, key: string): string | undefined =>
+      span.attributes.find((attribute) => attribute.key === key)?.value?.stringValue;
+    const failedSaveSpan = otlpSpans.find(
+      (span) =>
+        span.name === "bookmark-save" && stringAttr(span, "langfuse.observation.level") === "ERROR",
+    );
+    assert.ok(failedSaveSpan !== undefined);
+    assert.equal(
+      stringAttr(failedSaveSpan, "langfuse.observation.status_message"),
+      "sheet write denied",
+    );
+  } finally {
+    await closeServer(mockServer);
+  }
 });
