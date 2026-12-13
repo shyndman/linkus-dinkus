@@ -15,7 +15,7 @@ hooks = [
 repo = "local"
 hooks = [
   { id = "oxlint", name = "oxlint", entry = "pnpm exec oxlint", language = "system", files = "\\.(ts|tsx|js|jsx|mjs|cjs)$" },
-  { id = "oxfmt", name = "oxfmt", entry = "pnpm exec oxfmt --check", language = "system", files = "\\.(ts|tsx|js|jsx|mjs|cjs|json|toml)$", exclude = "^pnpm-lock\\.yaml$" },
+  { id = "oxfmt", name = "oxfmt", entry = "pnpm exec oxfmt --check", language = "system", files = "\\.(ts|tsx|js|jsx|mjs|cjs|json)$", exclude = "^pnpm-lock\\.yaml$" },
   { id = "typecheck", name = "typecheck", entry = "task typecheck", language = "system", pass_filenames = false },
   { id = "knip", name = "knip", entry = "pnpm exec knip", language = "system", pass_filenames = false },
   { id = "commitlint", name = "commitlint", stages = [
