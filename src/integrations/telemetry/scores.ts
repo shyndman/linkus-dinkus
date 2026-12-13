@@ -20,11 +20,12 @@ type ScoreBase = Readonly<{
   environment?: string;
 }>;
 
-export type LangfuseScoreInput = ScoreBase & (
-  | Readonly<{ dataType: "NUMERIC"; value: number }>
-  | Readonly<{ dataType: "CATEGORICAL"; value: string }>
-  | Readonly<{ dataType: "BOOLEAN"; value: 0 | 1 }>
-);
+export type LangfuseScoreInput = ScoreBase &
+  (
+    | Readonly<{ dataType: "NUMERIC"; value: number }>
+    | Readonly<{ dataType: "CATEGORICAL"; value: string }>
+    | Readonly<{ dataType: "BOOLEAN"; value: 0 | 1 }>
+  );
 
 /** Queues a Langfuse score on the active telemetry client, failing open if tracing is inactive or ingestion errors. */
 export function recordScore(score: LangfuseScoreInput): void {

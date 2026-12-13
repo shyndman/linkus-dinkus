@@ -45,7 +45,7 @@ type ConcurrentPageCheckInput = Readonly<{
 
 export function urlLogTag(url: string): string {
   const digest = createHash("sha256").update(url).digest();
-  let value = digest.readUInt32BE(0) % (URL_LOG_TAG_RADIX ** URL_LOG_TAG_LENGTH);
+  let value = digest.readUInt32BE(0) % URL_LOG_TAG_RADIX ** URL_LOG_TAG_LENGTH;
   const letters = Array.from({ length: URL_LOG_TAG_LENGTH }, (): string => {
     const letter = String.fromCodePoint(LOWERCASE_A_CODE_POINT + (value % URL_LOG_TAG_RADIX));
     value = Math.floor(value / URL_LOG_TAG_RADIX);
@@ -54,7 +54,10 @@ export function urlLogTag(url: string): string {
   return letters.reverse().join("");
 }
 
-async function runPageCheck(input: UrlCheckInput, checkRunner: UrlCheckRunner): Promise<UrlCheckResult> {
+async function runPageCheck(
+  input: UrlCheckInput,
+  checkRunner: UrlCheckRunner,
+): Promise<UrlCheckResult> {
   const site = urlLogTag(input.url);
   try {
     return await withSiteLogTag(site, async (): Promise<UrlCheckResult> => checkRunner(input));
@@ -69,7 +72,7 @@ export async function runConcurrentPageChecks(
   input: ConcurrentPageCheckInput,
   checkRunner: UrlCheckRunner,
 ): Promise<ConcurrentPageCheckResult> {
-  const outcomes: Array<UrlCheckResult | undefined> = new Array(input.urls.length);
+  const outcomes = Array.from<UrlCheckResult | undefined>({ length: input.urls.length });
   const notificationTrigger = NotificationTriggerSchema.parse(input.notificationTrigger);
   let nextIndex = 0;
   async function runNext(): Promise<void> {
@@ -98,7 +101,8 @@ export async function runConcurrentPageChecks(
   let failedPageCount = 0;
   for (const [index, outcome] of outcomes.entries()) {
     const url = input.urls[index];
-    if (url === undefined || outcome === undefined) throw new Error(`No page-check result exists at page index ${index}`);
+    if (url === undefined || outcome === undefined)
+      throw new Error(`No page-check result exists at page index ${index}`);
     if (outcome.state === "success") {
       results.push(outcome.result);
     } else if (outcome.state === "unresolved") {
@@ -108,7 +112,8 @@ export async function runConcurrentPageChecks(
       failedPageCount += 1;
       failedPages.push({ url, error: outcome.error });
       failures.push(`${url}: ${outcome.error}`);
-      if (outcome.recordError !== null) failures.push(`${url}: could not record failure: ${outcome.recordError}`);
+      if (outcome.recordError !== null)
+        failures.push(`${url}: could not record failure: ${outcome.recordError}`);
     }
   }
   return { results, failures, unresolvedPageCount, failedPageCount, unresolvedPages, failedPages };

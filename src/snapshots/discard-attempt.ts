@@ -12,7 +12,10 @@ export async function discardSnapshotAttempt(snapshot: HtmlSnapshotPath): Promis
     `${base}.inspection.json`,
   ];
   try {
-    await Promise.all([rm(snapshot, { force: true }), ...sidecars.map((path) => rm(path, { force: true }))]);
+    await Promise.all([
+      rm(snapshot, { force: true }),
+      ...sidecars.map((path) => rm(path, { force: true })),
+    ]);
   } catch (error: unknown) {
     logger.error("could not discard a failed page-check attempt.", {
       snapshot: basename(snapshot),

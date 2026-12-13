@@ -23,12 +23,23 @@ export const JobIdentitySchema = z.strictObject({
 });
 export type JobIdentity = Readonly<z.infer<typeof JobIdentitySchema>>;
 
-export function identifyJob(organizationName: string, pageUrl: string, job: ExtractedJob): JobIdentity {
-  return JobIdentitySchema.parse({ organizationName, title: job.title, link: job.link ?? pageUrl, pageUrl });
+export function identifyJob(
+  organizationName: string,
+  pageUrl: string,
+  job: ExtractedJob,
+): JobIdentity {
+  return JobIdentitySchema.parse({
+    organizationName,
+    title: job.title,
+    link: job.link ?? pageUrl,
+    pageUrl,
+  });
 }
 
 export function jobIdentityKey(job: JobIdentity): string {
-  return createHash("sha256").update(JSON.stringify([job.organizationName, job.title, job.link])).digest("hex");
+  return createHash("sha256")
+    .update(JSON.stringify([job.organizationName, job.title, job.link]))
+    .digest("hex");
 }
 
 /**

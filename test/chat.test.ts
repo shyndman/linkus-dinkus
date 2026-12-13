@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { createJobSummarizer, parseSummaryBullets } from "../src/chat/summarize-job.ts";
 import { buildJobDescriptionDocument } from "../src/job-descriptions/schema.ts";
 import { jobToken } from "../src/page-watch/jobs.ts";
@@ -78,7 +79,9 @@ test("generates at most one wrap-up quip per local calendar day and falls back o
 
 test("parses Style B bullets and rejects UNAVAILABLE or malformed model output", (): void => {
   assert.deepEqual(
-    parseSummaryBullets("- Location: Vancouver, BC\n- **Compensation**: $80,000 CAD\n• Focus: Field work."),
+    parseSummaryBullets(
+      "- Location: Vancouver, BC\n- **Compensation**: $80,000 CAD\n• Focus: Field work.",
+    ),
     [
       { label: "Location", value: "Vancouver, BC" },
       { label: "Compensation", value: "$80,000 CAD" },
@@ -96,9 +99,21 @@ test("serializes concurrent job summaries from stored descriptions and handles m
 
   const base = { organizationName: "Veritree", pageUrl: "https://apply.workable.com/veritree/" };
   const role1 = { ...base, title: "Role 1", link: "https://apply.workable.com/veritree/j/1" };
-  const missingRole = { ...base, title: "Missing", link: "https://apply.workable.com/veritree/j/missing" };
-  const unavailableRole = { ...base, title: "Unavailable", link: "https://apply.workable.com/veritree/j/3" };
-  const errorRole = { ...base, title: "Role 4", link: "https://apply.workable.com/veritree/j/boom" };
+  const missingRole = {
+    ...base,
+    title: "Missing",
+    link: "https://apply.workable.com/veritree/j/missing",
+  };
+  const unavailableRole = {
+    ...base,
+    title: "Unavailable",
+    link: "https://apply.workable.com/veritree/j/3",
+  };
+  const errorRole = {
+    ...base,
+    title: "Role 4",
+    link: "https://apply.workable.com/veritree/j/boom",
+  };
 
   const stored = new Map([
     [
@@ -168,7 +183,7 @@ test("serializes concurrent job summaries from stored descriptions and handles m
       active += 1;
       maxActive = Math.max(maxActive, active);
       prompts.push(prompt);
-      await new Promise((resolve) => setTimeout(resolve, 15));
+      await delay(15);
       active -= 1;
 
       if (prompt.includes("Trigger LLM error.")) throw new Error("LLM timeout");

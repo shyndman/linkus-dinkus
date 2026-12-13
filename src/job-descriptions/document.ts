@@ -38,12 +38,14 @@ export function serializeJobDescription(document: JobDescriptionDocument): strin
 
 export function parseJobDescription(content: string): JobDescriptionDocument {
   const match = FRONTMATTER_DOCUMENT_PATTERN.exec(content);
-  if (match === null) {
+  const rawFrontmatter = match?.[1];
+  const rawMarkdown = match?.[2];
+  if (rawFrontmatter === undefined || rawMarkdown === undefined) {
     throw new Error("Job description document is missing valid YAML frontmatter.");
   }
 
-  const frontmatter = parse(match[1]!) as unknown;
-  const markdown = match[2]!.trim();
+  const frontmatter = parse(rawFrontmatter) as unknown;
+  const markdown = rawMarkdown.trim();
 
   return JobDescriptionDocumentSchema.parse({ frontmatter, markdown });
 }

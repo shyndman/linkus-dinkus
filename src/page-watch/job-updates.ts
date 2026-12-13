@@ -7,7 +7,13 @@ import type { JobDescriptionStore } from "../job-descriptions/store.ts";
 import type { SnapshotComparison } from "../snapshots/compare.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { CanonicalSnapshotPathSchema } from "./domain.ts";
-import { identifyJob, jobIdentityKey, jobToken, type ExtractedJob, type JobIdentity } from "./jobs.ts";
+import {
+  identifyJob,
+  jobIdentityKey,
+  jobToken,
+  type ExtractedJob,
+  type JobIdentity,
+} from "./jobs.ts";
 import type { PollContext } from "./context.ts";
 import type { UrlWatchResult } from "./watch-urls.ts";
 
@@ -30,10 +36,15 @@ export async function readJobUpdate(
   context: PollContext,
 ): Promise<JobUpdate> {
   const jobs = await context.snapshots.jobs(CanonicalSnapshotPathSchema.parse(comparison.current));
-  if (comparison.state !== "changed") return { extractionId: comparison.current, jobs, addedJobs: [] };
+  if (comparison.state !== "changed")
+    return { extractionId: comparison.current, jobs, addedJobs: [] };
 
-  const previous = await context.snapshots.jobs(CanonicalSnapshotPathSchema.parse(comparison.previous));
-  const known = new Set(previous.map((job) => jobIdentityKey(identifyJob(organizationName, pageUrl, job))));
+  const previous = await context.snapshots.jobs(
+    CanonicalSnapshotPathSchema.parse(comparison.previous),
+  );
+  const known = new Set(
+    previous.map((job) => jobIdentityKey(identifyJob(organizationName, pageUrl, job))),
+  );
   const addedJobs: JobIdentity[] = [];
 
   for (const extracted of jobs) {
@@ -64,21 +75,19 @@ async function removeStaleJobDescription(
   }
 }
 
-async function extractOneJobDescription(
-  job: JobIdentity,
-  context: PollContext,
-): Promise<void> {
+async function extractOneJobDescription(job: JobIdentity, context: PollContext): Promise<void> {
   const token = jobToken(job);
 
   try {
     const result = await withPropagatedMetadata(
       { organization: job.organizationName, title: job.title, url: job.link },
-      () => context.jobDescriptionExtractor.run({
-        url: job.link,
-        title: job.title,
-        organizationName: job.organizationName,
-        startsOnCareersPage: job.link === job.pageUrl,
-      }),
+      () =>
+        context.jobDescriptionExtractor.run({
+          url: job.link,
+          title: job.title,
+          organizationName: job.organizationName,
+          startsOnCareersPage: job.link === job.pageUrl,
+        }),
     );
 
     if (result.status === "unavailable") {
@@ -109,9 +118,9 @@ async function extractJobDescriptionsForMatches(
   results: readonly UrlWatchResult[],
   context: PollContext,
 ): Promise<void> {
-  const jobs = results.flatMap((result) => (
-    result.judgment?.state === "matched" ? result.jobUpdate.addedJobs : []
-  ));
+  const jobs = results.flatMap((result) =>
+    result.judgment?.state === "matched" ? result.jobUpdate.addedJobs : [],
+  );
   if (jobs.length === 0) return;
 
   const concurrency = Math.min(APPLICATION_CONFIG.jobDescriptions.concurrency, jobs.length);
@@ -260,7 +269,10 @@ export async function deliverJobUpdates(
       await sendJobCards(result, context, state);
     } catch (error: unknown) {
       const detail = errorDetail(error);
-      logger.error("could not process the accepted job update.", { url: result.url, error: detail });
+      logger.error("could not process the accepted job update.", {
+        url: result.url,
+        error: detail,
+      });
       failures.push(`job update for ${result.url}: ${detail}`);
     }
   }

@@ -2,8 +2,6 @@
 
 from typing import TypedDict, cast
 
-from spreadsheet_mcp.sheets_client import SheetsClient
-
 
 class SheetProperties(TypedDict):
     sheetId: int
@@ -30,6 +28,8 @@ HEADERS = ["Organization", "Job title", "Link"]
 
 class SavedJobsSheet:
     def __init__(self, spreadsheet_id: str) -> None:
+        from spreadsheet_mcp.sheets_client import SheetsClient
+
         self.spreadsheet_id = spreadsheet_id
         self.client = SheetsClient()
         metadata = cast(Metadata, self.client.spreadsheets.get(

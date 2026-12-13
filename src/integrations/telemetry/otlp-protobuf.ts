@@ -130,13 +130,33 @@ function decorateSpan(
 ): void {
   const attributes = span.attributes;
 
-  upsertAttribute(attributes, LangfuseOtelSpanAttributes.TRACE_COMPAT_SESSION_ID, stringAnyValue(decoration.sessionId));
-  upsertAttribute(attributes, LangfuseOtelSpanAttributes.ENVIRONMENT, stringAnyValue(decoration.environment));
-  upsertAttribute(attributes, LangfuseOtelSpanAttributes.TRACE_NAME, stringAnyValue(decoration.traceName));
+  upsertAttribute(
+    attributes,
+    LangfuseOtelSpanAttributes.TRACE_COMPAT_SESSION_ID,
+    stringAnyValue(decoration.sessionId),
+  );
+  upsertAttribute(
+    attributes,
+    LangfuseOtelSpanAttributes.ENVIRONMENT,
+    stringAnyValue(decoration.environment),
+  );
+  upsertAttribute(
+    attributes,
+    LangfuseOtelSpanAttributes.TRACE_NAME,
+    stringAnyValue(decoration.traceName),
+  );
   upsertAttribute(attributes, GEN_AI_CONVERSATION_ID, stringAnyValue(decoration.sessionId));
 
-  stampPrefixedMetadata(attributes, LangfuseOtelSpanAttributes.OBSERVATION_METADATA, decoration.metadata);
-  stampPrefixedMetadata(attributes, LangfuseOtelSpanAttributes.TRACE_METADATA, decoration.traceMetadata);
+  stampPrefixedMetadata(
+    attributes,
+    LangfuseOtelSpanAttributes.OBSERVATION_METADATA,
+    decoration.metadata,
+  );
+  stampPrefixedMetadata(
+    attributes,
+    LangfuseOtelSpanAttributes.TRACE_METADATA,
+    decoration.traceMetadata,
+  );
 
   const operation = readStringAttribute(attributes, GEN_AI_OPERATION_NAME);
   const agentName = readStringAttribute(attributes, GEN_AI_AGENT_NAME);
@@ -149,27 +169,40 @@ function decorateSpan(
       captureState.rootSpanId = Buffer.from(span.spanId).toString("hex");
     }
 
-    if (decoration.input !== undefined && findAttribute(attributes, LangfuseOtelSpanAttributes.OBSERVATION_INPUT) === undefined) {
-      attributes.push(create(KeyValueSchema, {
-        key: LangfuseOtelSpanAttributes.OBSERVATION_INPUT,
-        value: stringAnyValue(serializeObservationValue(decoration.input)),
-      }));
+    if (
+      decoration.input !== undefined &&
+      findAttribute(attributes, LangfuseOtelSpanAttributes.OBSERVATION_INPUT) === undefined
+    ) {
+      attributes.push(
+        create(KeyValueSchema, {
+          key: LangfuseOtelSpanAttributes.OBSERVATION_INPUT,
+          value: stringAnyValue(serializeObservationValue(decoration.input)),
+        }),
+      );
     }
 
     if (
-      captureState?.capturedOutput !== undefined
-      && findAttribute(attributes, LangfuseOtelSpanAttributes.OBSERVATION_OUTPUT) === undefined
+      captureState?.capturedOutput !== undefined &&
+      findAttribute(attributes, LangfuseOtelSpanAttributes.OBSERVATION_OUTPUT) === undefined
     ) {
-      attributes.push(create(KeyValueSchema, {
-        key: LangfuseOtelSpanAttributes.OBSERVATION_OUTPUT,
-        value: stringAnyValue(serializeObservationValue(captureState.capturedOutput)),
-      }));
+      attributes.push(
+        create(KeyValueSchema, {
+          key: LangfuseOtelSpanAttributes.OBSERVATION_OUTPUT,
+          value: stringAnyValue(serializeObservationValue(captureState.capturedOutput)),
+        }),
+      );
     }
   }
 
   const estimatedCost = readNumericAttribute(attributes, OMP_ESTIMATED_COST_USD);
-  if (estimatedCost !== undefined && estimatedCost > 0 && findAttribute(attributes, GEN_AI_USAGE_COST) === undefined) {
-    attributes.push(create(KeyValueSchema, { key: GEN_AI_USAGE_COST, value: doubleAnyValue(estimatedCost) }));
+  if (
+    estimatedCost !== undefined &&
+    estimatedCost > 0 &&
+    findAttribute(attributes, GEN_AI_USAGE_COST) === undefined
+  ) {
+    attributes.push(
+      create(KeyValueSchema, { key: GEN_AI_USAGE_COST, value: doubleAnyValue(estimatedCost) }),
+    );
   }
 }
 
@@ -202,7 +235,11 @@ function extractChatOutputText(attributes: readonly KeyValue[]): string | undefi
       for (const part of parts) {
         if (typeof part !== "object" || part === null) continue;
         const typedPart = part as { type?: unknown; content?: unknown };
-        if (typedPart.type === "text" && typeof typedPart.content === "string" && typedPart.content.length > 0) {
+        if (
+          typedPart.type === "text" &&
+          typeof typedPart.content === "string" &&
+          typedPart.content.length > 0
+        ) {
           chunks.push(typedPart.content);
         }
       }

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { createBookmarkStore } from "../bookmarks/store.ts";
 import { createWrapUpBuilder } from "../chat/wrap-up.ts";
 import {
@@ -16,7 +17,12 @@ import {
 import { collectExpiredSnapshots } from "../snapshots/collect.ts";
 import { compareSnapshots } from "../snapshots/compare.ts";
 import { discardSnapshotAttempt } from "../snapshots/discard-attempt.ts";
-import { extractSnapshot, readSnapshotJobCount, readSnapshotJobs, recordSnapshotInspection } from "../snapshots/extract.ts";
+import {
+  extractSnapshot,
+  readSnapshotJobCount,
+  readSnapshotJobs,
+  recordSnapshotInspection,
+} from "../snapshots/extract.ts";
 import {
   CanonicalSnapshotPathSchema,
   HtmlSnapshotPathSchema,
@@ -38,8 +44,10 @@ export function createDefaultPollContext(): PollContext {
       },
     },
     snapshots: {
-      capture: async (url, renderSettleMs) => HtmlSnapshotPathSchema.parse(await capturePage(url, renderSettleMs)),
-      extract: async (snapshot) => CanonicalSnapshotPathSchema.parse(await extractSnapshot(snapshot)),
+      capture: async (url, renderSettleMs) =>
+        HtmlSnapshotPathSchema.parse(await capturePage(url, renderSettleMs)),
+      extract: async (snapshot) =>
+        CanonicalSnapshotPathSchema.parse(await extractSnapshot(snapshot)),
       jobCount: readSnapshotJobCount,
       jobs: readSnapshotJobs,
       recordInspection: recordSnapshotInspection,
@@ -69,9 +77,7 @@ export function createDefaultPollContext(): PollContext {
     bookmarks,
     retryClock: {
       wait: async (milliseconds: number): Promise<void> => {
-        await new Promise<void>((resolveWait): void => {
-          setTimeout(resolveWait, milliseconds);
-        });
+        await delay(milliseconds);
       },
     },
   };

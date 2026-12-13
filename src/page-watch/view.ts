@@ -16,7 +16,10 @@ type EventCounts = {
 };
 
 const useColor = process.stdout.isTTY && process.env.NO_COLOR === undefined;
-const paint = (code: number): Color => (text: string): string => useColor ? `\u001b[${code}m${text}\u001b[0m` : text;
+const paint =
+  (code: number): Color =>
+  (text: string): string =>
+    useColor ? `\u001b[${code}m${text}\u001b[0m` : text;
 const cyan = paint(36);
 const green = paint(32);
 const red = paint(31);
@@ -25,11 +28,16 @@ const MAX_DETAIL_CHARACTERS = 2_000;
 
 const thinking: StreamState = { started: false, content: "" };
 const text: StreamState = { started: false, content: "" };
-const eventCounts: EventCounts = { inputLines: 0, invalidLines: 0, messageUpdates: 0, toolResults: 0 };
+const eventCounts: EventCounts = {
+  inputLines: 0,
+  invalidLines: 0,
+  messageUpdates: 0,
+  toolResults: 0,
+};
 
 function object(value: unknown): JsonObject | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value as JsonObject
+    ? (value as JsonObject)
     : null;
 }
 
@@ -67,14 +75,14 @@ function selectedArguments(name: string, arguments_: JsonObject): JsonObject {
 function printToolCall(toolCall: JsonObject): void {
   const name = string(toolCall.name) ?? "unknown tool";
   const arguments_ = argumentsObject(toolCall.arguments);
-  const intent = string(toolCall.intent)
-    ?? (arguments_ === null ? null : string(arguments_.i) ?? string(arguments_.title));
+  const intent =
+    string(toolCall.intent) ??
+    (arguments_ === null ? null : (string(arguments_.i) ?? string(arguments_.title)));
   process.stdout.write(`${cyan("Tool")} ${name}${intent === null ? "" : ` — ${intent}`}\n`);
   if (arguments_ === null) return;
   const details = JSON.stringify(selectedArguments(name, arguments_), null, 2);
   process.stdout.write(`${dim("Details")}\n${truncate(details)}\n`);
 }
-
 
 function printBlock(label: string, body: string, color: Color): void {
   const content = body.trim();
@@ -91,7 +99,12 @@ function writeDelta(state: StreamState, label: string, delta: string, color: Col
   process.stdout.write(delta);
 }
 
-function finishStream(state: StreamState, label: string, complete: string | null, color: Color): void {
+function finishStream(
+  state: StreamState,
+  label: string,
+  complete: string | null,
+  color: Color,
+): void {
   if (state.started) {
     process.stdout.write("\n\n");
   } else {
@@ -100,7 +113,6 @@ function finishStream(state: StreamState, label: string, complete: string | null
   state.started = false;
   state.content = "";
 }
-
 
 function contentText(value: unknown): string | null {
   if (!Array.isArray(value)) return null;
@@ -119,7 +131,6 @@ function toolResult(event: JsonObject): Readonly<{ output: string | null; failed
   const failed = result.isError === true || output?.startsWith("Error:") === true;
   return { output, failed };
 }
-
 
 function handleMessageUpdate(event: JsonObject): void {
   const update = object(event.assistantMessageEvent);

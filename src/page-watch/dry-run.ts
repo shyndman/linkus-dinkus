@@ -3,6 +3,7 @@
 import { cp, mkdir, mkdtemp, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { BookmarkStore, JobObservation } from "../bookmarks/store.ts";
 import { formatFactualSummary } from "../chat/wrap-up.ts";
 import {
@@ -81,10 +82,9 @@ export async function prepareDryRunWorkspace(
     await cp(sourceSnapshotsRoot, snapshotRoot, {
       recursive: true,
       verbatimSymlinks: true,
-      filter: (sourcePath: string): boolean => (
-        dirname(sourcePath) !== sourceSnapshotsRoot
-        || !EXCLUDED_SNAPSHOT_ENTRIES.has(basename(sourcePath))
-      ),
+      filter: (sourcePath: string): boolean =>
+        dirname(sourcePath) !== sourceSnapshotsRoot ||
+        !EXCLUDED_SNAPSHOT_ENTRIES.has(basename(sourcePath)),
     });
   } else {
     await mkdir(snapshotRoot, { recursive: true });
@@ -137,9 +137,8 @@ export function printDryRunDirectory(snapshotRoot: string): void {
 
 function createDryRunSnapshotStore(snapshotRoot: string): SnapshotStore {
   return {
-    capture: async (url, renderSettleMs) => (
-      HtmlSnapshotPathSchema.parse(await capturePage(url, renderSettleMs, snapshotRoot))
-    ),
+    capture: async (url, renderSettleMs) =>
+      HtmlSnapshotPathSchema.parse(await capturePage(url, renderSettleMs, snapshotRoot)),
     extract: async (snapshot) => CanonicalSnapshotPathSchema.parse(await extractSnapshot(snapshot)),
     jobCount: readSnapshotJobCount,
     jobs: readSnapshotJobs,
@@ -206,9 +205,8 @@ function createDryRunJobFeedNotifier(
 }
 
 export function createDryRunPollContext(snapshotRoot: string): PollContext {
-  const resolveSnapshotDirectory = (url: string): Promise<string> => (
-    getUrlSnapshotDirectory(url, snapshotRoot)
-  );
+  const resolveSnapshotDirectory = (url: string): Promise<string> =>
+    getUrlSnapshotDirectory(url, snapshotRoot);
   const dryRunAdminNotifier = createDryRunAdminNotifier();
   const jobDescriptions = createJobDescriptionStore(snapshotRoot);
 
@@ -237,9 +235,7 @@ export function createDryRunPollContext(snapshotRoot: string): PollContext {
     bookmarks: createDryRunBookmarkStore(),
     retryClock: {
       wait: async (milliseconds: number): Promise<void> => {
-        await new Promise<void>((resolveWait): void => {
-          setTimeout(resolveWait, milliseconds);
-        });
+        await delay(milliseconds);
       },
     },
   };

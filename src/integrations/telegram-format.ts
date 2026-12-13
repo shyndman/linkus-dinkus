@@ -66,7 +66,7 @@ export type PageRecoveryAlert = Readonly<{
   previousConsecutiveFailures: number;
 }>;
 
-export type InvalidUrlAlertEntry = Readonly<{
+type InvalidUrlAlertEntry = Readonly<{
   row: number;
   column: number;
   value: unknown;
@@ -116,7 +116,11 @@ class TelegramMessageBuilder {
 
   expandableBlockquote(value: string): this {
     if (value.length === 0) return this;
-    this.entities.push({ type: "expandable_blockquote", offset: this.text.length, length: value.length });
+    this.entities.push({
+      type: "expandable_blockquote",
+      offset: this.text.length,
+      length: value.length,
+    });
     this.text += value;
     return this;
   }
@@ -268,12 +272,12 @@ export function formatProcessFailureMessage(alert: ProcessFailureAlert): Telegra
 
 export function formatPageIncidentMessage(alert: PageIncidentAlert): TelegramMessage {
   const builder = new TelegramMessageBuilder();
-  const heading = alert.organizationName === null
-    ? "Page incident"
-    : `Page incident — ${alert.organizationName}`;
-  const reason = alert.detail === null || alert.detail.trim().length === 0
-    ? "no failure detail was reported"
-    : alert.detail.trim();
+  const heading =
+    alert.organizationName === null ? "Page incident" : `Page incident — ${alert.organizationName}`;
+  const reason =
+    alert.detail === null || alert.detail.trim().length === 0
+      ? "no failure detail was reported"
+      : alert.detail.trim();
 
   builder
     .append("⚠️ ")
@@ -289,9 +293,8 @@ export function formatPageIncidentMessage(alert: PageIncidentAlert): TelegramMes
 
 export function formatPageRecoveryMessage(alert: PageRecoveryAlert): TelegramMessage {
   const builder = new TelegramMessageBuilder();
-  const heading = alert.organizationName === null
-    ? "Page recovered"
-    : `Recovered — ${alert.organizationName}`;
+  const heading =
+    alert.organizationName === null ? "Page recovered" : `Recovered — ${alert.organizationName}`;
   const failureWord = alert.previousConsecutiveFailures === 1 ? "failure" : "failures";
 
   builder
@@ -299,16 +302,19 @@ export function formatPageRecoveryMessage(alert: PageRecoveryAlert): TelegramMes
     .bold(heading)
     .append("\n")
     .link(alert.url, alert.url)
-    .append(`\nPage check succeeded after ${alert.previousConsecutiveFailures} consecutive ${failureWord}.`);
+    .append(
+      `\nPage check succeeded after ${alert.previousConsecutiveFailures} consecutive ${failureWord}.`,
+    );
 
   return builder.build();
 }
 
 export function formatInvalidUrlsMessage(alert: InvalidUrlsAlert): TelegramMessage {
   const builder = new TelegramMessageBuilder();
-  const continuation = alert.validUrlCount === 0
-    ? "No pages will be checked."
-    : `${alert.validUrlCount} valid URLs will still be checked.`;
+  const continuation =
+    alert.validUrlCount === 0
+      ? "No pages will be checked."
+      : `${alert.validUrlCount} valid URLs will still be checked.`;
 
   builder
     .append("⚠️ ")
@@ -319,9 +325,7 @@ export function formatInvalidUrlsMessage(alert: InvalidUrlsAlert): TelegramMessa
     builder.append(`\n• row ${entry.row}, column ${entry.column}: ${JSON.stringify(entry.value)}`);
   }
 
-  builder
-    .append(`\n${continuation}\n`)
-    .link("Open spreadsheet", alert.spreadsheetUrl);
+  builder.append(`\n${continuation}\n`).link("Open spreadsheet", alert.spreadsheetUrl);
 
   return builder.build();
 }

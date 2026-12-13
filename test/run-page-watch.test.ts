@@ -8,7 +8,10 @@ import {
   type PageWatchSchedule,
 } from "../src/page-watch/run.ts";
 import type { InvalidUrlCellOffset } from "../src/integrations/style-invalid-urls.ts";
-import { formatInvalidUrlsMessage, type InvalidUrlsAlert } from "../src/integrations/telegram-format.ts";
+import {
+  formatInvalidUrlsMessage,
+  type InvalidUrlsAlert,
+} from "../src/integrations/telegram-format.ts";
 import type { InvalidUrlsNotifier } from "../src/page-watch/context.ts";
 
 type ToolRequest = Readonly<{
@@ -22,7 +25,10 @@ function textResult(value: unknown): Readonly<{
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
 
-function collectingNotifier(): Readonly<{ notifier: InvalidUrlsNotifier; notifications: string[] }> {
+function collectingNotifier(): Readonly<{
+  notifier: InvalidUrlsNotifier;
+  notifications: string[];
+}> {
   const notifications: string[] = [];
   return {
     notifications,
@@ -54,7 +60,8 @@ test("accepts valid URL entries without error notifications or error styling", a
       const rangeName = request.arguments.range_notation;
       if (rangeName === "notificationTrigger") return textResult([["new job"]]);
       if (rangeName === "pollFrequency") return textResult([["every 15 minutes"]]);
-      if (rangeName === "urls") return textResult([["https://one.example"], ["https://two.example"]]);
+      if (rangeName === "urls")
+        return textResult([["https://one.example"], ["https://two.example"]]);
       throw new Error(`Unexpected range: ${rangeName}`);
     },
   };
@@ -62,7 +69,11 @@ test("accepts valid URL entries without error notifications or error styling", a
   const { notifier, notifications } = collectingNotifier();
   const { styleInvalidCells, styledCells } = collectingStyler();
 
-  const configuration = await readConfigurationAndWriteTimestamp(client, notifier, styleInvalidCells);
+  const configuration = await readConfigurationAndWriteTimestamp(
+    client,
+    notifier,
+    styleInvalidCells,
+  );
 
   assert.deepEqual(configuration, {
     notificationTrigger: "new job",
@@ -89,7 +100,11 @@ test("skips invalid URL entries and notifies the admin with their locations", as
   const { notifier, notifications } = collectingNotifier();
   const { styleInvalidCells, styledCells } = collectingStyler();
 
-  const configuration = await readConfigurationAndWriteTimestamp(client, notifier, styleInvalidCells);
+  const configuration = await readConfigurationAndWriteTimestamp(
+    client,
+    notifier,
+    styleInvalidCells,
+  );
 
   assert.deepEqual(configuration.urls, ["https://one.example", "https://two.example"]);
   assert.equal(notifications.length, 1);
@@ -114,7 +129,11 @@ test("reports that no pages will be checked when every URL entry is invalid", as
   const { notifier, notifications } = collectingNotifier();
   const { styleInvalidCells, styledCells } = collectingStyler();
 
-  const configuration = await readConfigurationAndWriteTimestamp(client, notifier, styleInvalidCells);
+  const configuration = await readConfigurationAndWriteTimestamp(
+    client,
+    notifier,
+    styleInvalidCells,
+  );
 
   assert.deepEqual(configuration.urls, []);
   assert.equal(notifications.length, 1);
@@ -175,9 +194,17 @@ test("notifies even when marking the invalid cells fails, then propagates the st
   assert.match(notifications[0], /not a url/);
 });
 
-const EVERY_FIFTEEN_MINUTES: PageWatchSchedule = { jobs: [{ kind: "cyclic", intervalMinutes: 15 }] };
+const EVERY_FIFTEEN_MINUTES: PageWatchSchedule = {
+  jobs: [{ kind: "cyclic", intervalMinutes: 15 }],
+};
 const WEEKDAY_BUSINESS_HOURS: PageWatchSchedule = {
-  jobs: [{ kind: "weekly", days: ["monday", "tuesday", "wednesday", "thursday", "friday"], times: ["09:00", "13:00"] }],
+  jobs: [
+    {
+      kind: "weekly",
+      days: ["monday", "tuesday", "wednesday", "thursday", "friday"],
+      times: ["09:00", "13:00"],
+    },
+  ],
 };
 
 test("includes the scheduler timezone in the schedule prompt", (): void => {
@@ -302,7 +329,10 @@ test("asks the model to correct an invalid schedule with the validation error", 
   assert.equal(changed, true);
   assert.equal(validationErrors[0], null);
   assert.match(validationErrors[1] ?? "", /HH:MM/);
-  assert.deepEqual(calls, [`install:${JSON.stringify(WEEKDAY_BUSINESS_HOURS)}`, "write:business hours"]);
+  assert.deepEqual(calls, [
+    `install:${JSON.stringify(WEEKDAY_BUSINESS_HOURS)}`,
+    "write:business hours",
+  ]);
 });
 
 test("converts previously cached poll frequency when schedule.json is absent", async (): Promise<void> => {

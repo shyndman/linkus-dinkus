@@ -16,7 +16,7 @@ import {
 const failure: ProcessFailureContext = {
   name: "Linkus Dinkus",
   exitStatus: "1",
-  log: "application stopped error: [\n  {\n    \"message\": \"Invalid URL\"\n  }\n]",
+  log: 'application stopped error: [\n  {\n    "message": "Invalid URL"\n  }\n]',
   logPath: "/tmp/page-watch.log",
   retrievalError: null,
 };
@@ -31,9 +31,14 @@ test("includes the multiline application error inside an expandable blockquote",
 });
 
 test("retains exit status when process log access fails", () => {
-  const message = formatProcessFailureMessage(buildProcessFailureAlert({
-    ...failure, exitStatus: "-15", log: "", retrievalError: "Permission denied",
-  }));
+  const message = formatProcessFailureMessage(
+    buildProcessFailureAlert({
+      ...failure,
+      exitStatus: "-15",
+      log: "",
+      retrievalError: "Permission denied",
+    }),
+  );
   assert.match(message.text, /Exit status: -15/);
   assert.match(message.text, /Permission denied/);
   assert.match(message.text, /Linkus Dinkus failed/);
@@ -44,7 +49,10 @@ test("reads current process output and strips terminal controls", async () => {
   try {
     const path = join(directory, "page-watch.log");
     await writeFile(path, `\u001b[31m${failure.log}\u001b[0m\n`);
-    const context = retrieveProcessFailureContext({ PAGE_WATCH_LOG_FILE: path, PAGE_WATCH_EXIT_STATUS: "1" });
+    const context = retrieveProcessFailureContext({
+      PAGE_WATCH_LOG_FILE: path,
+      PAGE_WATCH_EXIT_STATUS: "1",
+    });
     assert.equal(context.log, failure.log);
     assert.equal(context.logPath, path);
     assert.equal(context.exitStatus, "1");
@@ -78,9 +86,15 @@ test("preserves failure notification metadata for missing and empty logs", async
     const missing = retrieveProcessFailureContext(environment);
     assert.equal(missing.log, "");
     assert.ok(missing.retrievalError);
-    assert.match(formatProcessFailureMessage(buildProcessFailureAlert(missing)).text, /Exit status: 2/);
+    assert.match(
+      formatProcessFailureMessage(buildProcessFailureAlert(missing)).text,
+      /Exit status: 2/,
+    );
     await writeFile(path, "");
-    assert.match(retrieveProcessFailureContext(environment).retrievalError ?? "", /process log is empty/);
+    assert.match(
+      retrieveProcessFailureContext(environment).retrievalError ?? "",
+      /process log is empty/,
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -33,7 +33,12 @@ import {
   JOB_DESCRIPTIONS_DIRECTORY_NAME,
   createJobDescriptionStore,
 } from "../src/job-descriptions/store.ts";
-import { JOB_TOKEN_LENGTH, JobTokenSchema, jobIdentityKey, jobToken } from "../src/page-watch/jobs.ts";
+import {
+  JOB_TOKEN_LENGTH,
+  JobTokenSchema,
+  jobIdentityKey,
+  jobToken,
+} from "../src/page-watch/jobs.ts";
 
 const SAMPLE_METADATA: JobDescriptionMetadata = {
   title: "Restoration Coordinator",
@@ -101,7 +106,12 @@ test("validates job description metadata and extraction results strictly", async
   });
   assert.equal(nullableMetadata.unionStatus, null);
 
-  for (const omittedKey of ["organization", "careersPageUrl", "requisitionId", "applicationInstructions"]) {
+  for (const omittedKey of [
+    "organization",
+    "careersPageUrl",
+    "requisitionId",
+    "applicationInstructions",
+  ]) {
     assert.throws(() =>
       JobDescriptionMetadataSchema.parse({
         ...SAMPLE_METADATA,
@@ -226,7 +236,9 @@ test("submit-job-description extension validates and atomically writes extracted
       toolCallId: string,
       params: unknown,
       signal?: AbortSignal,
-    ) => Promise<Readonly<{ content: readonly Readonly<{ type: string; text: string }>[]; details: unknown }>>;
+    ) => Promise<
+      Readonly<{ content: readonly Readonly<{ type: string; text: string }>[]; details: unknown }>
+    >;
   }>;
 
   let registered: RegisteredTool | null = null;
@@ -237,7 +249,9 @@ test("submit-job-description extension validates and atomically writes extracted
     },
   };
 
-  const extensionUrl = pathToFileURL(resolve(PROJECT_ROOT, ".omp/extensions/submit-job-description.ts")).href;
+  const extensionUrl = pathToFileURL(
+    resolve(PROJECT_ROOT, ".omp/extensions/submit-job-description.ts"),
+  ).href;
   const { default: submitJobDescriptionExtension } = (await import(extensionUrl)) as {
     default: (pi: unknown) => void;
   };
@@ -250,10 +264,26 @@ test("submit-job-description extension validates and atomically writes extracted
   assert.equal(tool.approval, "write");
   assert.equal(tool.loadMode, "essential");
   assert.equal(tool.parameters instanceof z.ZodUnion, true);
-  assert.equal(tool.parameters.safeParse({ status: "extracted", metadata: SAMPLE_METADATA, markdown: SAMPLE_MARKDOWN }).success, true);
-  assert.equal(tool.parameters.safeParse({ status: "unavailable", reason: "Expired." }).success, true);
-  assert.equal(tool.parameters.safeParse({ status: "extracted", reason: "Wrong branch." }).success, false);
-  assert.equal(tool.parameters.safeParse({ status: "unavailable", metadata: SAMPLE_METADATA }).success, false);
+  assert.equal(
+    tool.parameters.safeParse({
+      status: "extracted",
+      metadata: SAMPLE_METADATA,
+      markdown: SAMPLE_MARKDOWN,
+    }).success,
+    true,
+  );
+  assert.equal(
+    tool.parameters.safeParse({ status: "unavailable", reason: "Expired." }).success,
+    true,
+  );
+  assert.equal(
+    tool.parameters.safeParse({ status: "extracted", reason: "Wrong branch." }).success,
+    false,
+  );
+  assert.equal(
+    tool.parameters.safeParse({ status: "unavailable", metadata: SAMPLE_METADATA }).success,
+    false,
+  );
 
   const directory = mkdtempSync(join(tmpdir(), "jd-extension-test-"));
   const extractedPath = join(directory, "extracted.json");
@@ -322,12 +352,21 @@ test("submit-job-description extension validates and atomically writes extracted
 
 test("parses on-demand CLI arguments, produces frontmatter Markdown, and keeps launcher script executable", async (): Promise<void> => {
   assert.deepEqual(
-    parseExtractJobDescriptionArguments(["https://example.org/jobs/1", "  Restoration Coordinator  "]),
+    parseExtractJobDescriptionArguments([
+      "https://example.org/jobs/1",
+      "  Restoration Coordinator  ",
+    ]),
     { url: "https://example.org/jobs/1", title: "Restoration Coordinator" },
   );
   assert.throws(() => parseExtractJobDescriptionArguments([]), /Usage:/);
-  assert.throws(() => parseExtractJobDescriptionArguments(["https://example.org/jobs/1"]), /Usage:/);
-  assert.throws(() => parseExtractJobDescriptionArguments(["https://example.org/jobs/1", "Role", "extra"]), /Usage:/);
+  assert.throws(
+    () => parseExtractJobDescriptionArguments(["https://example.org/jobs/1"]),
+    /Usage:/,
+  );
+  assert.throws(
+    () => parseExtractJobDescriptionArguments(["https://example.org/jobs/1", "Role", "extra"]),
+    /Usage:/,
+  );
   assert.throws(() => parseExtractJobDescriptionArguments(["ftp://example.org/jobs/1", "Role"]));
   assert.throws(() => parseExtractJobDescriptionArguments(["https://example.org/jobs/1", "   "]));
 
@@ -355,11 +394,14 @@ test("parses on-demand CLI arguments, produces frontmatter Markdown, and keeps l
       startsOnCareersPage: false,
     },
   ]);
-  assert.deepEqual(parseJobDescription(markdownOutput), buildJobDescriptionDocument(
-    SAMPLE_METADATA,
-    SAMPLE_MARKDOWN,
-    new Date("2026-12-03T18:00:00.000Z"),
-  ));
+  assert.deepEqual(
+    parseJobDescription(markdownOutput),
+    buildJobDescriptionDocument(
+      SAMPLE_METADATA,
+      SAMPLE_MARKDOWN,
+      new Date("2026-12-03T18:00:00.000Z"),
+    ),
+  );
 
   await assert.rejects(
     extractJobDescriptionToMarkdown(
@@ -382,13 +424,21 @@ test("builds focused job description extractor prompts with session and careers-
     },
     "job-description-1234abcd",
   );
-  assert.ok(directPrompt.includes("bin/camou --share linkus-dinkus --session job-description-1234abcd open <url>"));
+  assert.ok(
+    directPrompt.includes(
+      "bin/camou --share linkus-dinkus --session job-description-1234abcd open <url>",
+    ),
+  );
   assert.ok(directPrompt.includes("bin/camou --session job-description-1234abcd"));
   assert.ok(directPrompt.includes("pdftotext"));
   assert.ok(directPrompt.includes("submit-job-description"));
   assert.ok(directPrompt.includes("Open the starting URL"));
   assert.ok(directPrompt.includes('"remote", "hybrid", or "on-site"'));
-  assert.ok(directPrompt.includes('"full-time", "part-time", "contract", "temporary", "seasonal", or "internship"'));
+  assert.ok(
+    directPrompt.includes(
+      '"full-time", "part-time", "contract", "temporary", "seasonal", or "internship"',
+    ),
+  );
 
   const careersPrompt = buildJobDescriptionExtractorPrompt(
     {
@@ -399,7 +449,11 @@ test("builds focused job description extractor prompts with session and careers-
     },
     "job-description-abcd1234",
   );
-  assert.ok(careersPrompt.includes("bin/camou --share linkus-dinkus --session job-description-abcd1234 open <url>"));
+  assert.ok(
+    careersPrompt.includes(
+      "bin/camou --share linkus-dinkus --session job-description-abcd1234 open <url>",
+    ),
+  );
   assert.ok(careersPrompt.includes("bin/camou --session job-description-abcd1234"));
   assert.ok(careersPrompt.includes("careers page"));
 });

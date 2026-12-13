@@ -10,7 +10,13 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { env, stderr } from "node:process";
-import { configureSync, getLogger, type LogLevel as LogTapeLevel, type LogRecord, type Sink } from "@logtape/logtape";
+import {
+  configureSync,
+  getLogger,
+  type LogLevel as LogTapeLevel,
+  type LogRecord,
+  type Sink,
+} from "@logtape/logtape";
 
 type LogValue = string | number | boolean | null;
 export type LogFields = Readonly<Record<string, LogValue>>;
@@ -167,13 +173,19 @@ function formatSite(site: unknown): string {
   return `${SITE_DELIMITER_COLOR}(${SITE_ID_COLOR}${String(site)}${SITE_DELIMITER_COLOR})${RESET_COLOR}`;
 }
 
-function formatMessage(level: LogLevel, message: string, fields: Readonly<Record<string, unknown>>): string {
+function formatMessage(
+  level: LogLevel,
+  message: string,
+  fields: Readonly<Record<string, unknown>>,
+): string {
   const details = Object.entries(fields)
     .filter(([name]): boolean => MESSAGE_FIELDS[name] !== true)
     .map(([name, value]): string => formatField(name, value));
   const site = fields.site;
   const prefix =
-    site === undefined ? [elapsedTime(), formatLevel(level)] : [elapsedTime(), formatLevel(level), formatSite(site)];
+    site === undefined
+      ? [elapsedTime(), formatLevel(level)]
+      : [elapsedTime(), formatLevel(level), formatSite(site)];
   const text = elideUrlQueries(message);
 
   return [...prefix, text.replace(/\.+$/, ""), ...details].join(" ");
@@ -206,7 +218,9 @@ function formatJsonMessage(
 }
 
 function renderRecordMessage(record: LogRecord): string {
-  return record.message.map((part: unknown): string => (typeof part === "string" ? part : String(part))).join("");
+  return record.message
+    .map((part: unknown): string => (typeof part === "string" ? part : String(part)))
+    .join("");
 }
 
 const isJsonFormat = env[LOG_FORMAT_ENVIRONMENT_VARIABLE] === JSON_LOG_FORMAT;
@@ -260,7 +274,8 @@ function writeLog(level: LogLevel, message: string, fields: LogFields = {}): voi
   if (!logtapeLogger.isEnabledFor(logtapeLevel)) return;
 
   const site = getSiteLogTag();
-  const properties: Record<string, LogValue> = site === undefined ? { ...fields } : { ...fields, site };
+  const properties: Record<string, LogValue> =
+    site === undefined ? { ...fields } : { ...fields, site };
 
   // Emit pre-built `[message]` so LogTape does not interpolate `{key}` braces inside message strings.
   logtapeLogger.emit({

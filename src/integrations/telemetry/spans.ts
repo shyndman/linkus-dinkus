@@ -66,23 +66,26 @@ export async function withRootTrace<T>(
 ): Promise<T> {
   return startActiveObservation(options.traceName, async (span): Promise<T> => {
     if (options.input !== undefined) span.update({ input: options.input });
-    const sessionId = options.sessionId ?? (options.useTraceIdAsSessionId === true ? getActiveTraceId() : undefined);
+    const sessionId =
+      options.sessionId ??
+      (options.useTraceIdAsSessionId === true ? getActiveTraceId() : undefined);
 
-    const runBody = (): Promise<T> => propagateAttributes(
-      {
-        traceName: options.traceName,
-        ...(sessionId !== undefined ? { sessionId } : {}),
-        ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
-      },
-      async (): Promise<T> => {
-        try {
-          return await fn(span);
-        } catch (error: unknown) {
-          span.update({ level: "ERROR", statusMessage: errorDetail(error) });
-          throw error;
-        }
-      },
-    );
+    const runBody = (): Promise<T> =>
+      propagateAttributes(
+        {
+          traceName: options.traceName,
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
+        },
+        async (): Promise<T> => {
+          try {
+            return await fn(span);
+          } catch (error: unknown) {
+            span.update({ level: "ERROR", statusMessage: errorDetail(error) });
+            throw error;
+          }
+        },
+      );
 
     if (options.metadata === undefined) return runBody();
     return rootTraceMetadataStorage.run(options.metadata, runBody);
@@ -104,11 +107,9 @@ export async function withChainSpan<T>(
   options: SpanRunOptions,
   fn: (chain: LangfuseChain) => Promise<T>,
 ): Promise<T> {
-  return startActiveObservation(
-    name,
-    (chain) => runWithObservationLifecycle(chain, options, fn),
-    { asType: "chain" },
-  );
+  return startActiveObservation(name, (chain) => runWithObservationLifecycle(chain, options, fn), {
+    asType: "chain",
+  });
 }
 
 /** Runs an async function inside an active `retriever` observation with uniform metadata and error capture. */
@@ -130,11 +131,9 @@ export async function withToolSpan<T>(
   options: SpanRunOptions,
   fn: (tool: LangfuseTool) => Promise<T>,
 ): Promise<T> {
-  return startActiveObservation(
-    name,
-    (tool) => runWithObservationLifecycle(tool, options, fn),
-    { asType: "tool" },
-  );
+  return startActiveObservation(name, (tool) => runWithObservationLifecycle(tool, options, fn), {
+    asType: "tool",
+  });
 }
 
 /** Runs an async function inside an active `evaluator` observation with uniform metadata and error capture. */
@@ -227,10 +226,10 @@ async function runWithObservationLifecycle<TObs extends UpdatableObservation, TR
   fn: (observation: TObs) => Promise<TResult>,
 ): Promise<TResult> {
   if (
-    options.metadata !== undefined
-    || options.input !== undefined
-    || options.level !== undefined
-    || options.statusMessage !== undefined
+    options.metadata !== undefined ||
+    options.input !== undefined ||
+    options.level !== undefined ||
+    options.statusMessage !== undefined
   ) {
     observation.update({
       ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
@@ -263,7 +262,10 @@ function clampPropagatedMetadataValue(value: string): string {
   if (JSON.stringify(value).length <= PROPAGATED_METADATA_JSON_MAX_CHARS) return value;
 
   let end = Math.min(value.length, PROPAGATED_METADATA_JSON_MAX_CHARS - 2);
-  while (end > 0 && JSON.stringify(value.slice(0, end)).length > PROPAGATED_METADATA_JSON_MAX_CHARS) {
+  while (
+    end > 0 &&
+    JSON.stringify(value.slice(0, end)).length > PROPAGATED_METADATA_JSON_MAX_CHARS
+  ) {
     end -= 1;
   }
   return value.slice(0, end);

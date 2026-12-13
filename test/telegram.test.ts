@@ -19,9 +19,7 @@ import type {
 } from "../src/integrations/gramio-runtime.js";
 import { withEnv } from "./env.ts";
 
-function createCapturingBot(
-  rejectForChatId?: string,
-): Readonly<{
+function createCapturingBot(rejectForChatId?: string): Readonly<{
   BotClass: TelegramBotConstructor;
   messages: TelegramSendMessageParams[];
   documents: TelegramSendDocumentParams[];
@@ -124,8 +122,9 @@ test("routes job cards only to the job feed with UTF-16 exact entities and store
       const feed = createJobFeedTelegramNotifier(
         {
           register: async () => {
-            const next = tokens[registerIndex]!;
+            const next = tokens[registerIndex];
             registerIndex += 1;
+            if (next === undefined) throw new Error(`Unexpected register call ${registerIndex}`);
             return next;
           },
         },
@@ -151,14 +150,19 @@ test("routes job cards only to the job feed with UTF-16 exact entities and store
       const bold = first.entities.find((entity) => entity.type === "bold");
       const link = first.entities.find((entity) => entity.type === "text_link");
       assert.ok(bold && link);
-      assert.equal(first.text.slice(bold.offset, bold.offset + bold.length), directJob.organizationName);
+      assert.equal(
+        first.text.slice(bold.offset, bold.offset + bold.length),
+        directJob.organizationName,
+      );
       assert.equal(first.text.slice(link.offset, link.offset + link.length), directJob.title);
       assert.equal(link.url, directJob.link);
       assert.deepEqual(first.reply_markup, {
-        inline_keyboard: [[
-          { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${tokenA}` },
-          { text: SUMMARIZE_BUTTON_LABEL, callback_data: `summarize:${tokenA}` },
-        ]],
+        inline_keyboard: [
+          [
+            { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${tokenA}` },
+            { text: SUMMARIZE_BUTTON_LABEL, callback_data: `summarize:${tokenA}` },
+          ],
+        ],
       });
 
       // Careers-page fallback listing (link: null) with stored description DOES get Summarize button.
@@ -175,10 +179,12 @@ test("routes job cards only to the job feed with UTF-16 exact entities and store
       assert.equal(second.disable_notification, true);
       assert.equal(second.text, "Veritree\nField Analyst (careers page)");
       assert.deepEqual(second.reply_markup, {
-        inline_keyboard: [[
-          { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${tokenB}` },
-          { text: SUMMARIZE_BUTTON_LABEL, callback_data: `summarize:${tokenB}` },
-        ]],
+        inline_keyboard: [
+          [
+            { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${tokenB}` },
+            { text: SUMMARIZE_BUTTON_LABEL, callback_data: `summarize:${tokenB}` },
+          ],
+        ],
       });
 
       // Direct listing WITHOUT stored job description hides Summarize button.
@@ -192,9 +198,7 @@ test("routes job cards only to the job feed with UTF-16 exact entities and store
       const third = messages[2];
       assert.ok(third);
       assert.deepEqual(third.reply_markup, {
-        inline_keyboard: [[
-          { text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${tokenC}` },
-        ]],
+        inline_keyboard: [[{ text: BOOKMARK_BUTTON_LABEL, callback_data: `save:${tokenC}` }]],
       });
     },
   );
@@ -216,28 +220,40 @@ test("formats bookmark removals, wrap-ups, and Style B summaries cleanly", async
         BotClass,
       );
 
-      await feed.sendBookmarkRemoval({
-        organizationName: "Veritree",
-        title: "Biologist",
-        link: "https://apply.workable.com/veritree/j/123/",
-        pageUrl: "https://apply.workable.com/veritree/",
-      }, { silent: true });
+      await feed.sendBookmarkRemoval(
+        {
+          organizationName: "Veritree",
+          title: "Biologist",
+          link: "https://apply.workable.com/veritree/j/123/",
+          pageUrl: "https://apply.workable.com/veritree/",
+        },
+        { silent: true },
+      );
       await feed.sendWrapUp("1 bookmark removed.", null, { silent: true });
       await feed.sendWrapUp("1 new posting.", "Keep the porch light off.", { silent: true });
 
       assert.ok(messages[0]?.text.includes("Bookmark removed"));
       assert.ok(!messages[0]?.text.includes("six consecutive"));
       assert.equal(messages[1]?.text, "1 bookmark removed.\n\n— Linkus Dinkus");
-      assert.equal(messages[2]?.text, "1 new posting.\n\nKeep the porch light off.\n\n— Linkus Dinkus");
+      assert.equal(
+        messages[2]?.text,
+        "1 new posting.\n\nKeep the porch light off.\n\n— Linkus Dinkus",
+      );
     },
   );
 
-  const summary = formatJobSummaryMessage(
-    { organizationName: "Veritree", title: "Biologist" },
-    [{ label: "Location", value: "Vancouver, BC (Hybrid)" }],
+  const summary = formatJobSummaryMessage({ organizationName: "Veritree", title: "Biologist" }, [
+    { label: "Location", value: "Vancouver, BC (Hybrid)" },
+  ]);
+  assert.equal(
+    summary.text,
+    "Veritree — Biologist\n• Location: Vancouver, BC (Hybrid)\n\n— Linkus Dinkus",
   );
-  assert.equal(summary.text, "Veritree — Biologist\n• Location: Vancouver, BC (Hybrid)\n\n— Linkus Dinkus");
-  assert.ok(extractLogTail(Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join("\n")).startsWith("line 11"));
+  assert.ok(
+    extractLogTail(
+      Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join("\n"),
+    ).startsWith("line 11"),
+  );
 });
 
 test("mirrors job cards, bookmark removals, and wrap-ups to the debug chat when configured", async (): Promise<void> => {
@@ -279,25 +295,30 @@ test("mirrors job cards, bookmark removals, and wrap-ups to the debug chat when 
       assert.equal(messages.length, 6);
       assert.deepEqual(
         messages.map((message) => message.chat_id),
-        ["job-feed-chat", "debug-chat", "job-feed-chat", "debug-chat", "job-feed-chat", "debug-chat"],
+        [
+          "job-feed-chat",
+          "debug-chat",
+          "job-feed-chat",
+          "debug-chat",
+          "job-feed-chat",
+          "debug-chat",
+        ],
       );
 
-      const feedJob = messages[0]!;
-      const debugJob = messages[1]!;
-      assert.deepEqual(
-        { ...debugJob, chat_id: feedJob.chat_id },
-        feedJob,
+      const [feedJob, debugJob, feedRemoval, debugRemoval, feedWrapUp, debugWrapUp] = messages;
+      assert.ok(
+        feedJob !== undefined &&
+          debugJob !== undefined &&
+          feedRemoval !== undefined &&
+          debugRemoval !== undefined &&
+          feedWrapUp !== undefined &&
+          debugWrapUp !== undefined,
       );
+      assert.deepEqual({ ...debugJob, chat_id: feedJob.chat_id }, feedJob);
       assert.equal(debugJob.disable_notification, true);
 
-      assert.deepEqual(
-        { ...messages[3]!, chat_id: messages[2]!.chat_id },
-        messages[2]!,
-      );
-      assert.deepEqual(
-        { ...messages[5]!, chat_id: messages[4]!.chat_id },
-        messages[4]!,
-      );
+      assert.deepEqual({ ...debugRemoval, chat_id: feedRemoval.chat_id }, feedRemoval);
+      assert.deepEqual({ ...debugWrapUp, chat_id: feedWrapUp.chat_id }, feedWrapUp);
     },
   );
 });
@@ -365,7 +386,10 @@ test("ignores debug chat delivery errors while keeping job feed delivery failure
         jobFeedFailingBot.BotClass,
       );
 
-      await assert.rejects(strictFeed.sendJob(job), /Could not send the Telegram message to job-feed/);
+      await assert.rejects(
+        strictFeed.sendJob(job),
+        /Could not send the Telegram message to job-feed/,
+      );
       assert.equal(jobFeedFailingBot.messages.length, 0);
     },
   );

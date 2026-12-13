@@ -33,16 +33,26 @@ function makeSnapshotRoot(): Readonly<{ root: string; page: string }> {
 test("stores duplicate HTML once and links each timestamp to its object", async (): Promise<void> => {
   const { root, page } = makeSnapshotRoot();
   try {
-    const first = await storeHtmlSnapshot(page, "<html>same</html>", new Date("2026-08-27T10:00:00Z"));
-    const second = await storeHtmlSnapshot(page, "<html>same</html>", new Date("2026-08-27T11:00:00Z"));
+    const first = await storeHtmlSnapshot(
+      page,
+      "<html>same</html>",
+      new Date("2026-08-27T10:00:00Z"),
+    );
+    const second = await storeHtmlSnapshot(
+      page,
+      "<html>same</html>",
+      new Date("2026-08-27T11:00:00Z"),
+    );
     const objects = readdirSync(join(page, "objects"));
 
     assert.equal(objects.length, 1);
-    assert.match(objects[0]!, /^[a-f0-9]{64}\.html$/);
+    const [objectName] = objects;
+    assert.ok(objectName !== undefined);
+    assert.match(objectName, /^[a-f0-9]{64}\.html$/);
     assert.equal(lstatSync(first).isSymbolicLink(), true);
     assert.equal(lstatSync(second).isSymbolicLink(), true);
-    assert.equal(readlinkSync(first), join("objects", objects[0]!));
-    assert.equal(readlinkSync(second), join("objects", objects[0]!));
+    assert.equal(readlinkSync(first), join("objects", objectName));
+    assert.equal(readlinkSync(second), join("objects", objectName));
     assert.equal(readFileSync(first, "utf8"), "<html>same</html>");
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -128,7 +138,11 @@ test("derives and saves a legacy zero count without replacing accepted Markdown"
     const markdown = html.replace(".html", ".md");
     const extractor = join(page, "extract");
     writeFileSync(markdown, "Previously accepted Markdown\n");
-    writeFileSync(extractor, "#!/bin/sh\nprintf '%s\\n' '{\"markdown\":\"different output\",\"jobCount\":0,\"jobs\":[]}'\n", { mode: 0o755 });
+    writeFileSync(
+      extractor,
+      '#!/bin/sh\nprintf \'%s\\n\' \'{"markdown":"different output","jobCount":0,"jobs":[]}\'\n',
+      { mode: 0o755 },
+    );
     assert.equal(await readSnapshotJobCount(markdown), 0);
     rmSync(extractor);
     assert.equal(await readSnapshotJobCount(markdown), 0);

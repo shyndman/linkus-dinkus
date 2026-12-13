@@ -21,19 +21,21 @@ try {
   logger.debug("generating a quip from the CLI.", { promptChars: promptText.length });
   const system = await readFile(SYSTEM_PROMPT_URL, "utf8");
 
-  const responseText = await withTelemetry({}, () => withRootTrace(
-    { traceName: QUIP_TRACE_NAME, input: promptText },
-    async (span): Promise<string> => {
-      const result = await generateText({
-        model: createLanguageModel(),
-        system,
-        prompt: promptText,
-        telemetry: { functionId: QUIP_TRACE_NAME },
-      });
-      span.update({ output: result.text });
-      return result.text;
-    },
-  ));
+  const responseText = await withTelemetry({}, () =>
+    withRootTrace(
+      { traceName: QUIP_TRACE_NAME, input: promptText },
+      async (span): Promise<string> => {
+        const result = await generateText({
+          model: createLanguageModel(),
+          system,
+          prompt: promptText,
+          telemetry: { functionId: QUIP_TRACE_NAME },
+        });
+        span.update({ output: result.text });
+        return result.text;
+      },
+    ),
+  );
 
   logger.debug("generated the CLI quip.", { responseChars: responseText.length });
   process.stdout.write(`${responseText}\n`);
