@@ -16,6 +16,10 @@ const STYLED_OMP_RUNNER_PATH = resolve(PROJECT_ROOT, "src", "integrations", "run
 
 export const DEFAULT_AGENT_THINKING = "high";
 
+export type OmpAgentRunResult = Readonly<{
+  rootSpanId: string | undefined;
+}>;
+
 /** Runs an `omp` agent invocation with styled stderr output and active telemetry propagation. */
 export async function runOmpAgent(
   thinking: typeof DEFAULT_AGENT_THINKING,
@@ -23,27 +27,29 @@ export async function runOmpAgent(
   prompt: string,
   telemetry: OmpRunTelemetryOptions,
   environment: Readonly<Record<string, string>> = {},
-): Promise<void> {
+): Promise<OmpAgentRunResult> {
   const startedAt = performance.now();
   logger.debug("starting an agent.", { role: telemetry.role, timeLimitSeconds: Number(maxTime) });
-  await withOmpTelemetry(telemetry, (telemetryEnv) => (
+  const result = await withOmpTelemetry(telemetry, (telemetryEnv) => (
     spawnStyledOmpProcess(thinking, maxTime, prompt, { ...process.env, ...environment, ...telemetryEnv }, startedAt)
   ));
   logger.debug("agent finished.", { role: telemetry.role, durationMs: Math.round(performance.now() - startedAt) });
+  return result;
 }
 
 /**
  * Registers a per-run OTLP proxy route and `TRACEPARENT` for `omp`, executes `fn`
  * with the prepared environment variables, and releases the route once `fn` settles.
  */
-async function withOmpTelemetry<T>(
+async function withOmpTelemetry(
   telemetry: OmpRunTelemetryOptions,
-  fn: (env: Readonly<Record<string, string>>) => Promise<T>,
-): Promise<T> {
+  fn: (env: Readonly<Record<string, string>>) => Promise<void>,
+): Promise<OmpAgentRunResult> {
   const telemetryEnvironment = prepareOmpTelemetryEnvironment(telemetry);
 
   try {
-    return await fn(telemetryEnvironment.env);
+    await fn(telemetryEnvironment.env);
+    return { rootSpanId: telemetryEnvironment.getRootSpanId() };
   } finally {
     telemetryEnvironment.release();
   }

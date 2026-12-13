@@ -5,7 +5,13 @@ import { logger } from "../logger.ts";
 import type { JudgmentResult } from "../page-watch/judgment.ts";
 import type { ChangeJudgeTask } from "../page-watch/context.ts";
 import { createDecisionModel } from "./ai.ts";
-import { withGenerationSpan } from "./telemetry/index.ts";
+import {
+  getActiveObservationId,
+  getActiveTraceId,
+  recordScore,
+  setActiveObservationOutput,
+  withGenerationSpan,
+} from "./telemetry/index.ts";
 
 export const EXTRACTION_FAILURE_THRESHOLD = 0.7;
 export const TRIGGER_MATCH_THRESHOLD = 0.5;
@@ -39,6 +45,7 @@ export type ChangeJudgeState = Readonly<{
   canonical_markdown_diff: string;
 }>;
 
+/** Builds the decision model state object from a changed-page task. */
 export function buildChangeJudgeState(task: ChangeJudgeTask): ChangeJudgeState {
   return {
     organization: task.organizationName,
@@ -48,6 +55,7 @@ export function buildChangeJudgeState(task: ChangeJudgeTask): ChangeJudgeState {
   };
 }
 
+/** Classifies decision probabilities into a `JudgmentResult`, checking extraction failure before trigger match. */
 export function classifyChangeJudgment(
   matchProbability: number,
   failureProbability: number,
@@ -66,12 +74,14 @@ export function classifyChangeJudgment(
   return { state: "not-matched" };
 }
 
+/** Runs the decision model against a changed-page diff, tracing the `decide` generation and recording Langfuse scores. */
 export async function runChangeJudge(
   task: ChangeJudgeTask,
   model: Experimental_DecisionModel = createDecisionModel(),
 ): Promise<JudgmentResult> {
   const startedAt = Date.now();
   const state = buildChangeJudgeState(task);
+  const parentObservationId = getActiveObservationId();
 
   logger.info("running the change judge decision model.", {
     url: task.url,
@@ -80,10 +90,14 @@ export async function runChangeJudge(
   });
 
   const decision = await withGenerationSpan(DECIDE_SPAN_NAME, async (generation) => {
-    const modelId = typeof model === "string" ? model : model.modelId;
+    const requestedModelId = typeof model === "string" ? model : model.modelId;
     generation.update({
-      model: modelId,
+      model: requestedModelId,
       input: { state, questions: CHANGE_JUDGE_QUESTIONS },
+      modelParameters: {
+        matchThreshold: TRIGGER_MATCH_THRESHOLD,
+        failureThreshold: EXTRACTION_FAILURE_THRESHOLD,
+      },
     });
 
     const result = await experimental_decide({
@@ -93,7 +107,9 @@ export async function runChangeJudge(
       telemetry: { isEnabled: false },
     });
 
+    const resolvedModelId = (result.response as { modelId?: string } | undefined)?.modelId;
     generation.update({
+      ...(resolvedModelId !== undefined && resolvedModelId.length > 0 ? { model: resolvedModelId } : {}),
       output: result.answers,
       usageDetails: {
         input: result.usage.inputTokens ?? 0,
@@ -107,6 +123,13 @@ export async function runChangeJudge(
   const failureProbability = decision.answers.looks_like_extraction_failure.probability;
   const judgment = classifyChangeJudgment(matchProbability, failureProbability);
 
+  setActiveObservationOutput({
+    ...judgment,
+    matchProbability,
+    failureProbability,
+  });
+  recordChangeJudgeScores(parentObservationId, judgment, matchProbability, failureProbability);
+
   logger.info("the judgment is ready.", {
     judgment: judgment.state,
     matchProbability: Number(matchProbability.toFixed(4)),
@@ -117,4 +140,37 @@ export async function runChangeJudge(
   });
 
   return judgment;
+}
+
+function recordChangeJudgeScores(
+  observationId: string | undefined,
+  judgment: JudgmentResult,
+  matchProbability: number,
+  failureProbability: number,
+): void {
+  const traceId = getActiveTraceId();
+  if (traceId === undefined) return;
+
+  recordScore({
+    traceId,
+    observationId,
+    name: "change-match",
+    dataType: "NUMERIC",
+    value: matchProbability,
+  });
+  recordScore({
+    traceId,
+    observationId,
+    name: "extraction-failure",
+    dataType: "NUMERIC",
+    value: failureProbability,
+  });
+  recordScore({
+    traceId,
+    observationId,
+    name: "change-judgment",
+    dataType: "CATEGORICAL",
+    value: judgment.state,
+    ...(judgment.state === "failure" ? { comment: judgment.text } : {}),
+  });
 }

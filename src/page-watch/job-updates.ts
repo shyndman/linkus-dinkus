@@ -1,7 +1,7 @@
 /** Extracts newly discovered job descriptions, updates bookmark state, and delivers Telegram job-feed messages. */
 
 import { APPLICATION_CONFIG } from "../config.ts";
-import { withSpan } from "../integrations/telemetry/index.ts";
+import { withPropagatedMetadata, withToolSpan } from "../integrations/telemetry/index.ts";
 import { buildJobDescriptionDocument } from "../job-descriptions/schema.ts";
 import type { JobDescriptionStore } from "../job-descriptions/store.ts";
 import type { SnapshotComparison } from "../snapshots/compare.ts";
@@ -71,32 +71,28 @@ async function extractOneJobDescription(
   const token = jobToken(job);
 
   try {
-    await withSpan(
-      "extract-job-description",
-      { metadata: { organization: job.organizationName, title: job.title, url: job.link } },
-      async (span): Promise<void> => {
-        const result = await context.jobDescriptionExtractor.run({
-          url: job.link,
-          title: job.title,
-          organizationName: job.organizationName,
-          startsOnCareersPage: job.link === job.pageUrl,
-        });
-        span.update({ metadata: { status: result.status } });
-
-        if (result.status === "unavailable") {
-          throw new Error(`Job description extraction returned unavailable: ${result.reason}`);
-        }
-
-        const document = buildJobDescriptionDocument(result.metadata, result.markdown);
-        await context.jobDescriptions.write(token, document);
-
-        logger.info("archived the job description.", {
-          organization: job.organizationName,
-          title: job.title,
-          token,
-        });
-      },
+    const result = await withPropagatedMetadata(
+      { organization: job.organizationName, title: job.title, url: job.link },
+      () => context.jobDescriptionExtractor.run({
+        url: job.link,
+        title: job.title,
+        organizationName: job.organizationName,
+        startsOnCareersPage: job.link === job.pageUrl,
+      }),
     );
+
+    if (result.status === "unavailable") {
+      throw new Error(`Job description extraction returned unavailable: ${result.reason}`);
+    }
+
+    const document = buildJobDescriptionDocument(result.metadata, result.markdown);
+    await context.jobDescriptions.write(token, document);
+
+    logger.info("archived the job description.", {
+      organization: job.organizationName,
+      title: job.title,
+      token,
+    });
   } catch (error: unknown) {
     logger.error("job description extraction failed.", {
       organization: job.organizationName,
@@ -144,10 +140,17 @@ async function sendJobCards(
   if (result.judgment?.state !== "matched") return;
 
   for (const job of result.jobUpdate.addedJobs) {
-    await withSpan(
+    const silent = state.sentCount > 0;
+    await withToolSpan(
       "send-job-card",
-      { metadata: { organization: job.organizationName, title: job.title, url: job.link } },
-      () => context.jobFeed.sendJob(job, { silent: state.sentCount > 0 }),
+      {
+        input: { organization: job.organizationName, title: job.title, url: job.link, silent },
+        metadata: { organization: job.organizationName, title: job.title, url: job.link },
+      },
+      async (tool): Promise<void> => {
+        await context.jobFeed.sendJob(job, { silent });
+        tool.update({ output: { sent: true } });
+      },
     );
     state.sentCount += 1;
     state.addedJobs.push(job);
@@ -158,11 +161,13 @@ async function sendPendingBookmarkRemovals(
   context: PollContext,
   state: DeliveryState,
   failures: string[],
-): Promise<void> {
+): Promise<number> {
+  let removedCount = 0;
   try {
     for (const removal of await context.bookmarks.pendingRemovals()) {
       await context.jobFeed.sendBookmarkRemoval(removal.job, { silent: state.sentCount > 0 });
       state.sentCount += 1;
+      removedCount += 1;
       state.removedBookmarks.push(removal.job);
       await context.bookmarks.acknowledgeRemoval(removal.id);
     }
@@ -171,6 +176,7 @@ async function sendPendingBookmarkRemovals(
     logger.error("could not deliver the bookmarked job removal.", { error: detail });
     failures.push(`bookmarked job removal: ${detail}`);
   }
+  return removedCount;
 }
 
 async function sendDailyWrapUp(
@@ -181,18 +187,32 @@ async function sendDailyWrapUp(
   if (state.sentCount === 0) return;
 
   try {
-    await withSpan("send-wrap-up", { metadata: { messageCount: state.sentCount } }, async (span) => {
-      const wrapUp = await context.wrapUp.build({
-        addedJobs: state.addedJobs,
-        removedBookmarks: state.removedBookmarks,
-      });
-      span.update({ metadata: { includedQuip: wrapUp.quip !== null } });
-      await context.jobFeed.sendWrapUp(wrapUp.summaryLine, wrapUp.quip, { silent: true });
-      logger.info("sent the trailing poll wrap-up to the job feed.", {
-        messageCount: state.sentCount,
-        includedQuip: wrapUp.quip !== null,
-      });
-    });
+    await withToolSpan(
+      "send-wrap-up",
+      {
+        input: {
+          addedCount: state.addedJobs.length,
+          removedCount: state.removedBookmarks.length,
+          messageCount: state.sentCount,
+        },
+        metadata: { messageCount: state.sentCount },
+      },
+      async (tool) => {
+        const wrapUp = await context.wrapUp.build({
+          addedJobs: state.addedJobs,
+          removedBookmarks: state.removedBookmarks,
+        });
+        tool.update({
+          metadata: { includedQuip: wrapUp.quip !== null },
+          output: { summaryLine: wrapUp.summaryLine, quip: wrapUp.quip },
+        });
+        await context.jobFeed.sendWrapUp(wrapUp.summaryLine, wrapUp.quip, { silent: true });
+        logger.info("sent the trailing poll wrap-up to the job feed.", {
+          messageCount: state.sentCount,
+          includedQuip: wrapUp.quip !== null,
+        });
+      },
+    );
   } catch (error: unknown) {
     const detail = errorDetail(error);
     logger.error("could not deliver the poll wrap-up.", { error: detail });
@@ -215,15 +235,26 @@ export async function deliverJobUpdates(
 
   for (const result of results) {
     try {
-      await withSpan(
+      await withToolSpan(
         "observe-bookmarks",
-        { metadata: { organization: result.organizationName, url: result.url } },
-        () => context.bookmarks.observe({
-          pageUrl: result.url,
-          organizationName: result.organizationName,
-          jobs: result.jobUpdate.jobs,
-          extractionId: result.jobUpdate.extractionId,
-        }),
+        {
+          level: "DEBUG",
+          input: {
+            organization: result.organizationName,
+            url: result.url,
+            jobCount: result.jobUpdate.jobs.length,
+          },
+          metadata: { organization: result.organizationName, url: result.url },
+        },
+        async (tool): Promise<void> => {
+          await context.bookmarks.observe({
+            pageUrl: result.url,
+            organizationName: result.organizationName,
+            jobs: result.jobUpdate.jobs,
+            extractionId: result.jobUpdate.extractionId,
+          });
+          tool.update({ output: { observed: true } });
+        },
       );
 
       await sendJobCards(result, context, state);
@@ -234,7 +265,23 @@ export async function deliverJobUpdates(
     }
   }
 
-  await withSpan("send-bookmark-removals", {}, () => sendPendingBookmarkRemovals(context, state, failures));
+  await withToolSpan(
+    "send-bookmark-removals",
+    { level: "DEBUG", input: {} },
+    async (tool): Promise<void> => {
+      const failureCountBefore = failures.length;
+      const removedCount = await sendPendingBookmarkRemovals(context, state, failures);
+      const removalFailed = failures.length > failureCountBefore;
+      tool.update({
+        output: { removedCount },
+        ...(removalFailed
+          ? { level: "ERROR", statusMessage: failures.slice(failureCountBefore).join("; ") }
+          : removedCount > 0
+            ? { level: "DEFAULT" }
+            : {}),
+      });
+    },
+  );
   await sendDailyWrapUp(context, state, failures);
 
   return failures;

@@ -4,12 +4,15 @@
 
 import { isSpanContextValid, trace } from "@opentelemetry/api";
 import { getActiveTelemetryRuntime } from "./runtime.ts";
+import { getActiveTraceMetadata } from "./spans.ts";
 
 const W3C_TRACEPARENT_VERSION = "00";
 const W3C_TRACEPARENT_SAMPLED_FLAGS = "01";
 
 export const OMP_AGENT_ROLES = {
-  jobListingsExtractor: "job-listings-extractor",
+  setupJobListingsExtractor: "setup-job-listings-extractor",
+  auditJobListingsExtractor: "audit-job-listings-extractor",
+  captureOrganizationName: "capture-organization-name",
   zeroJobInspector: "zero-job-inspector",
   jobDescriptionExtractor: "job-description-extractor",
 } as const;
@@ -20,11 +23,13 @@ export type OmpRunTelemetryOptions = Readonly<{
   role: OmpAgentRole;
   traceName: string;
   sessionId?: string;
+  input?: unknown;
   metadata?: Readonly<Record<string, string>>;
 }>;
 
 export type OmpTelemetryEnvironment = Readonly<{
   env: Readonly<Record<string, string>>;
+  getRootSpanId: () => string | undefined;
   release: () => void;
 }>;
 
@@ -35,7 +40,7 @@ export type OmpTelemetryEnvironment = Readonly<{
 export function prepareOmpTelemetryEnvironment(options: OmpRunTelemetryOptions): OmpTelemetryEnvironment {
   const runtime = getActiveTelemetryRuntime();
   if (runtime === undefined) {
-    return { env: {}, release: (): void => {} };
+    return { env: {}, getRootSpanId: (): undefined => undefined, release: (): void => {} };
   }
 
   const activeSpanContext = trace.getActiveSpan()?.spanContext();
@@ -49,7 +54,9 @@ export function prepareOmpTelemetryEnvironment(options: OmpRunTelemetryOptions):
     traceName: options.traceName,
     sessionId,
     environment: runtime.environment,
+    input: options.input,
     metadata: options.metadata,
+    traceMetadata: getActiveTraceMetadata(),
   });
 
   const env: Record<string, string> = {
@@ -71,5 +78,9 @@ export function prepareOmpTelemetryEnvironment(options: OmpRunTelemetryOptions):
     env.TRACEPARENT = `${W3C_TRACEPARENT_VERSION}-${validContext.traceId}-${validContext.spanId}-${W3C_TRACEPARENT_SAMPLED_FLAGS}`;
   }
 
-  return { env, release: registration.release };
+  return {
+    env,
+    getRootSpanId: registration.getRootSpanId,
+    release: registration.release,
+  };
 }

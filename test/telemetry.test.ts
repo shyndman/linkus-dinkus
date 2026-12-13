@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import test from "node:test";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { create } from "@bufbuild/protobuf";
 import { ExportTraceServiceRequestSchema } from "@buf/opentelemetry_opentelemetry.bufbuild_es/opentelemetry/proto/collector/trace/v1/trace_service_pb.js";
 import {
@@ -15,6 +15,7 @@ import {
 import { Span_SpanKind, type Span } from "@buf/opentelemetry_opentelemetry.bufbuild_es/opentelemetry/proto/trace/v1/trace_pb.js";
 import { closeServer, listenOnLoopback } from "../src/foundation/http.ts";
 import {
+  createOmpRunCaptureState,
   decodeOtlpTraceRequest,
   decorateOtlpTraceRequest,
   encodeOtlpTraceRequest,
@@ -24,9 +25,21 @@ import { readLangfuseConfig } from "../src/integrations/telemetry/config.ts";
 import {
   DEFAULT_TRACING_ENVIRONMENT,
   DRY_RUN_TRACING_ENVIRONMENT,
+  buildActiveTraceContextMeta,
+  flushScores,
+  getActiveObservationId,
   getActiveTraceId,
+  recordScore,
+  setActiveObservationOutput,
+  setActiveObservationOutputIfUnset,
+  withChainSpan,
+  withEvaluatorSpan,
+  withGenerationSpan,
+  withPropagatedMetadata,
+  withRetrieverSpan,
   withRootTrace,
   withTelemetry,
+  withToolSpan,
 } from "../src/integrations/telemetry/index.ts";
 import { withEnv } from "./env.ts";
 
@@ -309,6 +322,284 @@ test("OtlpProxy routes concurrent runs, supports gzip, drains forwards, and fail
     assert.deepEqual(decodedNames, ["job-description-extractor", "job-listings-extractor"]);
   } finally {
     await closeServer(mockLangfuse);
+  }
+});
+
+test("decorateOtlpTraceRequest stamps traceMetadata, input, and captured submit-tool or chat output onto root invoke_agent", (): void => {
+  const startNano = 1796800000123456789n;
+  const endNano = 1796800005987654321n;
+  const captureState = createOmpRunCaptureState();
+
+  const toolBatch = encodeOtlpTraceRequest(create(ExportTraceServiceRequestSchema, {
+    resourceSpans: [{
+      scopeSpans: [{
+        spans: [
+          {
+            traceId: TRACE_ID,
+            spanId: CHAT_SPAN_ID,
+            parentSpanId: ROOT_SPAN_ID,
+            name: "chat model",
+            kind: Span_SpanKind.CLIENT,
+            startTimeUnixNano: startNano,
+            endTimeUnixNano: endNano,
+            attributes: [
+              stringKv("gen_ai.operation.name", "chat"),
+              stringKv("omp.gen_ai.response.text", "Fallback chat text"),
+            ],
+          },
+          {
+            traceId: TRACE_ID,
+            spanId: TOOL_SPAN_ID,
+            parentSpanId: ROOT_SPAN_ID,
+            name: "execute_tool submit-job-description",
+            kind: Span_SpanKind.INTERNAL,
+            startTimeUnixNano: startNano,
+            endTimeUnixNano: endNano,
+            attributes: [
+              stringKv("gen_ai.operation.name", "execute_tool"),
+              stringKv("gen_ai.tool.name", "submit-job-description"),
+              stringKv("gen_ai.tool.call.arguments", JSON.stringify({ status: "extracted", employer: "ECOWorks" })),
+            ],
+          },
+        ],
+      }],
+    }],
+  }));
+
+  const agentBatch = encodeOtlpTraceRequest(create(ExportTraceServiceRequestSchema, {
+    resourceSpans: [{
+      scopeSpans: [{
+        spans: [
+          {
+            traceId: TRACE_ID,
+            spanId: ROOT_SPAN_ID,
+            parentSpanId: PARENT_SPAN_ID,
+            name: "invoke_agent",
+            kind: Span_SpanKind.INTERNAL,
+            startTimeUnixNano: startNano,
+            endTimeUnixNano: endNano,
+            attributes: [stringKv("gen_ai.operation.name", "invoke_agent")],
+          },
+        ],
+      }],
+    }],
+  }));
+
+  const decoration = {
+    role: "job-description-extractor",
+    traceName: "poll",
+    sessionId: "poll-trace-123",
+    environment: "dry-run",
+    input: { url: "https://ecoworks.example/jobs/1", title: "Director" },
+    metadata: { organization: "ECOWorks" },
+    traceMetadata: { dryRun: "true" },
+  };
+
+  decorateOtlpTraceRequest(toolBatch, decoration, captureState);
+  const decoratedAgentBytes = decorateOtlpTraceRequest(agentBatch, decoration, captureState);
+  const agentSpan = decodeOtlpTraceRequest(decoratedAgentBytes).resourceSpans[0]?.scopeSpans[0]?.spans[0];
+  assert.ok(agentSpan !== undefined);
+  assert.deepEqual(Buffer.from(agentSpan.traceId), TRACE_ID);
+  assert.deepEqual(Buffer.from(agentSpan.parentSpanId), PARENT_SPAN_ID);
+  assert.equal(captureState.rootSpanId, ROOT_SPAN_ID.toString("hex"));
+  assert.deepEqual(attrValue(agentSpan.attributes, "langfuse.trace.metadata.dryRun"), {
+    case: "stringValue",
+    value: "true",
+  });
+  assert.deepEqual(attrValue(agentSpan.attributes, "langfuse.observation.input"), {
+    case: "stringValue",
+    value: JSON.stringify(decoration.input),
+  });
+  assert.deepEqual(attrValue(agentSpan.attributes, "langfuse.observation.output"), {
+    case: "stringValue",
+    value: JSON.stringify({ status: "extracted", employer: "ECOWorks" }),
+  });
+
+  // Fallback to chat text when no submit-* tool was invoked.
+  const chatOnlyCapture = createOmpRunCaptureState();
+  const chatOnlyBatch = encodeOtlpTraceRequest(create(ExportTraceServiceRequestSchema, {
+    resourceSpans: [{
+      scopeSpans: [{
+        spans: [
+          {
+            traceId: TRACE_ID,
+            spanId: CHAT_SPAN_ID,
+            parentSpanId: ROOT_SPAN_ID,
+            name: "chat model",
+            kind: Span_SpanKind.CLIENT,
+            startTimeUnixNano: startNano,
+            endTimeUnixNano: endNano,
+            attributes: [
+              stringKv("gen_ai.operation.name", "chat"),
+              stringKv("omp.gen_ai.response.text", "Extractor setup completed."),
+            ],
+          },
+          {
+            traceId: TRACE_ID,
+            spanId: ROOT_SPAN_ID,
+            parentSpanId: PARENT_SPAN_ID,
+            name: "invoke_agent",
+            kind: Span_SpanKind.INTERNAL,
+            startTimeUnixNano: startNano,
+            endTimeUnixNano: endNano,
+            attributes: [stringKv("gen_ai.operation.name", "invoke_agent")],
+          },
+        ],
+      }],
+    }],
+  }));
+  const chatOnlyDecoded = decodeOtlpTraceRequest(decorateOtlpTraceRequest(chatOnlyBatch, decoration, chatOnlyCapture));
+  const chatOnlyAgent = chatOnlyDecoded.resourceSpans[0]?.scopeSpans[0]?.spans[1];
+  assert.deepEqual(attrValue(chatOnlyAgent!.attributes, "langfuse.observation.output"), {
+    case: "stringValue",
+    value: "Extractor setup completed.",
+  });
+});
+
+test("withTelemetry emits typed observations, levels, clamped metadata, W3C _meta, and scores", async (): Promise<void> => {
+  type JsonSpan = Readonly<{
+    name: string;
+    attributes: ReadonlyArray<Readonly<{ key: string; value?: Readonly<{ stringValue?: string }> }>>;
+  }>;
+  const otlpSpans: JsonSpan[] = [];
+  const scoreBatches: Array<{ batch: Array<Record<string, unknown>> }> = [];
+
+  const mockServer = createServer((request: IncomingMessage, response: ServerResponse): void => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer): void => { chunks.push(chunk); });
+    request.once("end", (): void => {
+      const rawBody = Buffer.concat(chunks);
+      const isGzip = request.headers["content-encoding"]?.toLowerCase().includes("gzip") ?? false;
+      const body = isGzip ? gunzipSync(rawBody) : rawBody;
+
+      if (request.url?.startsWith("/api/public/otel/v1/traces")) {
+        const contentType = request.headers["content-type"] ?? "";
+        if (contentType.includes("application/json")) {
+          const jsonPayload = JSON.parse(body.toString("utf8")) as {
+            resourceSpans?: Array<{ scopeSpans?: Array<{ spans?: JsonSpan[] }> }>;
+          };
+          for (const rs of jsonPayload.resourceSpans ?? []) {
+            for (const ss of rs.scopeSpans ?? []) {
+              otlpSpans.push(...(ss.spans ?? []));
+            }
+          }
+        } else {
+          const decoded = decodeOtlpTraceRequest(body);
+          for (const rs of decoded.resourceSpans) {
+            for (const ss of rs.scopeSpans) {
+              for (const span of ss.spans) {
+                otlpSpans.push({
+                  name: span.name,
+                  attributes: span.attributes.map((attr) => ({
+                    key: attr.key,
+                    value: attr.value?.value.case === "stringValue"
+                      ? { stringValue: attr.value.value.value }
+                      : undefined,
+                  })),
+                });
+              }
+            }
+          }
+        }
+        response.writeHead(200, { "content-type": "application/json" }).end("{}");
+        return;
+      }
+
+      if (request.url?.startsWith("/api/public/scores")) {
+        scoreBatches.push(JSON.parse(body.toString("utf8")) as { batch: Array<Record<string, unknown>> });
+        response.writeHead(200, { "content-type": "application/json" }).end('{"successes":[],"errors":[]}');
+        return;
+      }
+
+      response.writeHead(404).end();
+    });
+  });
+
+  const port = await listenOnLoopback(mockServer);
+
+  try {
+    await withEnv(
+      {
+        LANGFUSE_BASE_URL: `http://127.0.0.1:${port}`,
+        LANGFUSE_PUBLIC_KEY: "pk-test",
+        LANGFUSE_SECRET_KEY: "sk-test",
+        LANGFUSE_TRACING_ENVIRONMENT: "dry-run",
+      },
+      async (): Promise<void> => {
+        // Inactive recordScore is a safe no-op.
+        recordScore({ traceId: "0".repeat(32), name: "ignored", dataType: "NUMERIC", value: 1 });
+        assert.equal(buildActiveTraceContextMeta(), undefined);
+
+        await withTelemetry({}, async (): Promise<void> => {
+          await withRootTrace(
+            { traceName: "poll", useTraceIdAsSessionId: true, input: { dryRun: true }, metadata: { dryRun: "true" } },
+            async (rootSpan): Promise<void> => {
+              const longUrl = `https://example.com/${"a".repeat(250)}`;
+              await withChainSpan("check-page", { input: { url: longUrl } }, async () => {
+                await withPropagatedMetadata({ organization: "MOSAIC", url: longUrl, empty: "" }, async () => {
+                  await withRetrieverSpan("capture-snapshot", { level: "DEBUG", input: { url: longUrl } }, async (ret) => {
+                    ret.update({ output: { snapshot: "snap.html" } });
+                  });
+                  await withToolSpan("google-sheets:read_cells", { level: "DEBUG" }, async (tool) => {
+                    const meta = buildActiveTraceContextMeta();
+                    assert.ok(meta !== undefined && /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/.test(meta.traceparent));
+                    tool.update({ output: { ok: true } });
+                  });
+                  await withEvaluatorSpan("judge-change", { input: { diff: "+job" } }, async () => {
+                    const evalObsId = getActiveObservationId();
+                    await withGenerationSpan("decide", async (gen) => {
+                      gen.update({ model: "elephant_1", output: { matched: true } });
+                    });
+                    setActiveObservationOutput({ state: "matched", matchProbability: 0.91 });
+                    setActiveObservationOutputIfUnset({ state: "matched" });
+                    recordScore({
+                      traceId: getActiveTraceId()!,
+                      observationId: evalObsId,
+                      name: "change-match",
+                      dataType: "NUMERIC",
+                      value: 0.91,
+                    });
+                  });
+                  await assert.rejects(
+                    withToolSpan("failing-debug-tool", { level: "DEBUG" }, async () => {
+                      throw new Error("boom");
+                    }),
+                    /boom/,
+                  );
+                });
+              });
+              rootSpan.update({ output: { matchedCount: 1 } });
+            },
+          );
+          await flushScores();
+        });
+      },
+    );
+
+    const jsonStringAttr = (span: JsonSpan, key: string): string | undefined => (
+      span.attributes.find((attribute) => attribute.key === key)?.value?.stringValue
+    );
+    const byName = new Map(otlpSpans.map((span) => [span.name, span]));
+    assert.equal(jsonStringAttr(byName.get("check-page")!, "langfuse.observation.type"), "chain");
+    assert.equal(jsonStringAttr(byName.get("capture-snapshot")!, "langfuse.observation.type"), "retriever");
+    assert.equal(jsonStringAttr(byName.get("capture-snapshot")!, "langfuse.observation.level"), "DEBUG");
+    assert.equal(jsonStringAttr(byName.get("google-sheets:read_cells")!, "langfuse.observation.type"), "tool");
+    assert.equal(
+      jsonStringAttr(byName.get("judge-change")!, "langfuse.observation.output"),
+      JSON.stringify({ state: "matched", matchProbability: 0.91 }),
+    );
+    const clampedUrlAttr = jsonStringAttr(byName.get("decide")!, "langfuse.trace.metadata.url");
+    assert.ok(clampedUrlAttr !== undefined && clampedUrlAttr.length <= 200);
+    assert.equal(jsonStringAttr(byName.get("failing-debug-tool")!, "langfuse.observation.level"), "ERROR");
+    assert.equal(jsonStringAttr(byName.get("failing-debug-tool")!, "langfuse.observation.status_message"), "boom");
+
+    const recordedScores = scoreBatches.flatMap((entry) => entry.batch);
+    assert.equal(recordedScores.length, 1);
+    assert.equal(recordedScores[0]?.name, "change-match");
+    assert.equal(recordedScores[0]?.value, 0.91);
+    assert.equal(recordedScores[0]?.environment, "dry-run");
+  } finally {
+    await closeServer(mockServer);
   }
 });
 

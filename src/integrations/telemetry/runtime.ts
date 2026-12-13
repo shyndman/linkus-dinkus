@@ -5,6 +5,7 @@
 import "../../runtime.ts";
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { LangfuseClient } from "@langfuse/client";
 import { LangfuseSpanProcessor } from "@langfuse/otel";
 import { LangfuseVercelAiSdkIntegration } from "@langfuse/vercel-ai-sdk";
 import { trace } from "@opentelemetry/api";
@@ -27,6 +28,7 @@ export type TelemetryOptions = Readonly<{
 export type TelemetryRuntime = Readonly<{
   tracerProvider: NodeTracerProvider;
   proxy: OtlpProxy;
+  client: LangfuseClient;
   environment: string;
 }>;
 
@@ -60,7 +62,12 @@ export async function withTelemetry<T>(options: TelemetryOptions, fn: () => Prom
     const tracerProvider = createTracerProvider(config);
     tracerProvider.register();
     registerVercelAiSdkTelemetryOnce();
-    runtime = { tracerProvider, proxy, environment: config.environment };
+    const client = new LangfuseClient({
+      baseUrl: config.baseUrl,
+      publicKey: config.publicKey,
+      secretKey: config.secretKey,
+    });
+    runtime = { tracerProvider, proxy, client, environment: config.environment };
   } catch (error: unknown) {
     logger.error("could not initialize Langfuse telemetry; continuing without tracing.", {
       error: errorDetail(error),
@@ -94,10 +101,11 @@ function createTracerProvider(config: LangfuseConfig): NodeTracerProvider {
   });
 }
 
-/** Drains the local OTLP proxy, shuts down the OpenTelemetry tracer provider, and unregisters global trace hooks. */
+/** Drains the local OTLP proxy, flushes pending scores, shuts down OpenTelemetry, and unregisters global trace hooks. */
 async function shutdownTelemetryRuntime(runtime: TelemetryRuntime): Promise<void> {
   logger.debug("shutting down Langfuse telemetry.");
   await runShutdownStep(runtime.proxy.drainAndClose(), "local OTLP proxy drain");
+  await runShutdownStep(runtime.client.shutdown(), "Langfuse client shutdown");
   await runShutdownStep(runtime.tracerProvider.shutdown(), "OpenTelemetry tracer shutdown");
   trace.disable();
   logger.debug("Langfuse telemetry shutdown completed.");

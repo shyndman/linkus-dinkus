@@ -9,9 +9,16 @@ import { generateText } from "ai";
 import { z } from "zod";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { createLanguageModel } from "../integrations/ai.ts";
-import { withRootTrace, withSpan } from "../integrations/telemetry/index.ts";
+import {
+  buildActiveTraceContextMeta,
+  withRetrieverSpan,
+  withRootTrace,
+  withSpan,
+  withToolSpan,
+} from "../integrations/telemetry/index.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT } from "../runtime.ts";
+import type { PageFailureDetail } from "./concurrent-page-checks.ts";
 import { createDefaultPollContext } from "./default-context.ts";
 import {
   createDryRunPollContext,
@@ -28,7 +35,7 @@ import { createAdminTelegramNotifier } from "../integrations/telegram.ts";
 import type { InvalidUrlsAlert } from "../integrations/telegram-format.ts";
 import { createInvalidUrlCellStyler, type InvalidUrlCellOffset } from "../integrations/style-invalid-urls.ts";
 import type { ConfigurationSource, InvalidUrlsNotifier, PageWatchConfiguration } from "./context.ts";
-import { watchUrls } from "./watch-urls.ts";
+import { watchUrls, type WatchSummary } from "./watch-urls.ts";
 
 const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
 const POLL_FREQUENCY_INPUT_FILENAME = "poll-frequency-input.txt";
@@ -89,7 +96,11 @@ type ScheduleParseResult =
 type McpServerConfiguration = z.infer<typeof McpConfigurationSchema>["mcpServers"]["google-sheets"];
 
 type ToolClient = Readonly<{
-  callTool(request: Readonly<{ name: string; arguments: Readonly<Record<string, string>> }>): Promise<unknown>;
+  callTool(request: Readonly<{
+    name: string;
+    arguments: Readonly<Record<string, string>>;
+    _meta?: Readonly<Record<string, unknown>>;
+  }>): Promise<unknown>;
 }>;
 
 type PollFrequencyDependencies = Readonly<{
@@ -131,17 +142,37 @@ async function callSheetTool(client: ToolClient, name: string, arguments_: Reado
   const startedAt = performance.now();
   const fields = { tool: name, range: arguments_.range_notation };
   logger.debug("calling a Google Sheets tool.", fields);
-  try {
-    const result: unknown = await client.callTool({ name, arguments: arguments_ });
-    const text = getToolText(result, name);
-    logger.debug("Google Sheets tool returned.", { ...fields, durationMs: Math.round(performance.now() - startedAt) });
-    return text;
-  } catch (error: unknown) {
-    logger.error("Google Sheets tool failed.", {
-      ...fields, durationMs: Math.round(performance.now() - startedAt), error: errorDetail(error),
-    });
-    throw error;
-  }
+  return withToolSpan(
+    `google-sheets:${name}`,
+    {
+      level: "DEBUG",
+      input: {
+        spreadsheetId: arguments_.spreadsheet_id,
+        range: arguments_.range_notation,
+        ...(arguments_.values !== undefined ? { hasValues: true } : {}),
+      },
+      metadata: { tool: name, range: arguments_.range_notation },
+    },
+    async (tool): Promise<string> => {
+      try {
+        const meta = buildActiveTraceContextMeta();
+        const result: unknown = await client.callTool({
+          name,
+          arguments: arguments_,
+          ...(meta !== undefined ? { _meta: meta } : {}),
+        });
+        const text = getToolText(result, name);
+        tool.update({ output: { responseBytes: Buffer.byteLength(text) } });
+        logger.debug("Google Sheets tool returned.", { ...fields, durationMs: Math.round(performance.now() - startedAt) });
+        return text;
+      } catch (error: unknown) {
+        logger.error("Google Sheets tool failed.", {
+          ...fields, durationMs: Math.round(performance.now() - startedAt), error: errorDetail(error),
+        });
+        throw error;
+      }
+    },
+  );
 }
 
 function parseCells(text: string, rangeName: string): readonly (readonly unknown[])[] {
@@ -450,9 +481,14 @@ type PollSummaryOutput = Readonly<{
   pageCount: number;
   acceptedCount: number;
   matchedCount: number;
+  unresolvedCount: number;
+  failedCount: number;
+  matchedOrganizations: readonly string[];
+  unresolvedPages: readonly PageFailureDetail[];
+  failedPages: readonly PageFailureDetail[];
 }>;
 
-/** Opens the Google Sheets MCP client, loads poll configuration under a `load-configuration` span, and closes cleanly. */
+/** Opens the Google Sheets MCP client, loads poll configuration under a `load-configuration` retriever span, and closes cleanly. */
 async function loadPollConfiguration(dryRun: boolean): Promise<PageWatchConfiguration> {
   const mcpServer = readMcpServerConfiguration();
   const { client, transport } = createGoogleSheetsClient(mcpServer);
@@ -461,15 +497,22 @@ async function loadPollConfiguration(dryRun: boolean): Promise<PageWatchConfigur
   let succeeded = false;
 
   try {
-    const configuration = await withSpan("load-configuration", { metadata: { dryRun } }, async (span) => {
-      await client.connect(transport);
-      logger.info("connected to Google Sheets.");
+    const configuration = await withRetrieverSpan(
+      "load-configuration",
+      {
+        input: { spreadsheetId: APPLICATION_CONFIG.googleSheets.spreadsheetId, dryRun },
+        metadata: { dryRun },
+      },
+      async (retriever) => {
+        await client.connect(transport);
+        logger.info("connected to Google Sheets.");
 
-      const configurationSource = createGoogleSheetsConfigurationSource(client, mcpServer, dryRun);
-      const loaded = await configurationSource.readAndRecordCheck();
-      span.update({ output: { pageCount: loaded.urls.length, pollFrequency: loaded.pollFrequency } });
-      return loaded;
-    });
+        const configurationSource = createGoogleSheetsConfigurationSource(client, mcpServer, dryRun);
+        const loaded = await configurationSource.readAndRecordCheck();
+        retriever.update({ output: { pageCount: loaded.urls.length, pollFrequency: loaded.pollFrequency } });
+        return loaded;
+      },
+    );
 
     succeeded = true;
     return configuration;
@@ -513,14 +556,20 @@ async function closeGoogleSheetsClient(client: Client, throwOnError: boolean): P
 
 /** Syncs `schedule.json` from `pollFrequency` inside a `sync-poll-frequency` span. */
 async function syncPollSchedule(pollFrequency: string, snapshotRoot: string): Promise<void> {
-  await withSpan("sync-poll-frequency", { input: { pollFrequency } }, async (span) => {
+  await withSpan("sync-poll-frequency", { level: "DEBUG", input: { pollFrequency } }, async (span) => {
     const changed = await syncPollFrequency(pollFrequency, createPollFrequencyDependencies(snapshotRoot));
-    span.update({ output: { changed } });
+    span.update({
+      output: { changed },
+      ...(changed ? { level: "DEFAULT" } : {}),
+    });
   });
 }
 
 /** Orchestrates one poll: prepares dry-run state if requested, loads configuration, syncs schedule, and checks pages. */
-async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<PollSummaryOutput> {
+async function executeTracedPageWatch(
+  options: PageWatchRunOptions,
+  onSummary?: (summary: PollSummaryOutput) => void,
+): Promise<PollSummaryOutput> {
   const dryRunWorkspace: DryRunWorkspace | null = options.dryRun ? await prepareDryRunWorkspace() : null;
   if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
 
@@ -533,19 +582,39 @@ async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<Pol
       ? createDefaultPollContext()
       : createDryRunPollContext(dryRunWorkspace.snapshotRoot);
 
-    const results = await watchUrls(
-      { notificationTrigger: configuration.notificationTrigger, urls: configuration.urls },
+    let capturedWatchSummary: WatchSummary | undefined;
+    await watchUrls(
+      {
+        notificationTrigger: configuration.notificationTrigger,
+        urls: configuration.urls,
+        onSummary: (watchSummary): void => {
+          capturedWatchSummary = watchSummary;
+          onSummary?.(buildPollSummaryOutput(configuration.urls.length, watchSummary));
+        },
+      },
       pollContext,
     );
 
-    return {
-      pageCount: configuration.urls.length,
-      acceptedCount: results.length,
-      matchedCount: results.filter((result) => result.judgment?.state === "matched").length,
-    };
+    if (capturedWatchSummary === undefined) {
+      throw new Error("watchUrls completed without reporting a poll summary.");
+    }
+    return buildPollSummaryOutput(configuration.urls.length, capturedWatchSummary);
   } finally {
     if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
   }
+}
+
+function buildPollSummaryOutput(pageCount: number, watchSummary: WatchSummary): PollSummaryOutput {
+  return {
+    pageCount,
+    acceptedCount: watchSummary.acceptedCount,
+    matchedCount: watchSummary.matchedCount,
+    unresolvedCount: watchSummary.unresolvedCount,
+    failedCount: watchSummary.failedCount,
+    matchedOrganizations: watchSummary.matchedOrganizations,
+    unresolvedPages: watchSummary.unresolvedPages,
+    failedPages: watchSummary.failedPages,
+  };
 }
 
 export async function runPageWatch(
@@ -563,8 +632,18 @@ export async function runPageWatch(
       metadata: { dryRun: String(options.dryRun) },
     },
     async (pollSpan): Promise<void> => {
-      const summary = await executeTracedPageWatch(options);
-      pollSpan.update({ output: summary });
+      const summary = await executeTracedPageWatch(options, (partialSummary): void => {
+        pollSpan.update({ output: partialSummary });
+      });
+      pollSpan.update({
+        output: summary,
+        ...(summary.failedCount === 0 && summary.unresolvedCount > 0
+          ? {
+            level: "WARNING",
+            statusMessage: `${summary.unresolvedCount} unresolved page(s): ${summary.unresolvedPages.map((p) => p.url).join(", ")}`,
+          }
+          : {}),
+      });
     },
   );
 }

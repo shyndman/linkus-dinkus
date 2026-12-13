@@ -22,7 +22,13 @@ import {
 } from "../page-watch/judgment.ts";
 import { runTool } from "../runtime.ts";
 import { DEFAULT_AGENT_THINKING, runOmpAgent } from "./omp-runner.ts";
-import { OMP_AGENT_ROLES, type OmpRunTelemetryOptions } from "./telemetry/index.ts";
+import {
+  OMP_AGENT_ROLES,
+  getActiveTraceId,
+  recordScore,
+  type OmpAgentRole,
+  type OmpRunTelemetryOptions,
+} from "./telemetry/index.ts";
 
 const POLL_TRACE_NAME = "poll";
 const AGENT_RESULT_FILENAME = "result.json";
@@ -44,6 +50,12 @@ export type JobDescriptionExtractionTask = Readonly<{
 // ---------------------------------------------------------------------------
 
 type JobListingsExtractorReason = JobListingsExtractorTask["reason"];
+
+const JOB_LISTINGS_EXTRACTOR_ROLES: Readonly<Record<JobListingsExtractorReason, OmpAgentRole>> = {
+  setup: OMP_AGENT_ROLES.setupJobListingsExtractor,
+  "scheduled-audit": OMP_AGENT_ROLES.auditJobListingsExtractor,
+  "organization-name": OMP_AGENT_ROLES.captureOrganizationName,
+};
 
 const JOB_LISTINGS_EXTRACTOR_RUN_MESSAGES = {
   setup: {
@@ -149,8 +161,9 @@ export async function runJobListingsExtractor(task: JobListingsExtractorTask): P
     APPLICATION_CONFIG.agents.jobListingsExtractorMaxTimeSeconds,
     buildJobListingsExtractorPrompt(task),
     {
-      role: OMP_AGENT_ROLES.jobListingsExtractor,
+      role: JOB_LISTINGS_EXTRACTOR_ROLES[task.reason],
       traceName: POLL_TRACE_NAME,
+      input: task,
       metadata: { reason: task.reason, url: task.url },
     },
   );
@@ -203,11 +216,23 @@ export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise
     telemetry: {
       role: OMP_AGENT_ROLES.zeroJobInspector,
       traceName: POLL_TRACE_NAME,
+      input: task,
       metadata: { url: task.url, organization: task.organizationName },
     },
-    readResult: async (resultPath): Promise<JudgmentResult> => {
+    readResult: async (resultPath, rootSpanId): Promise<JudgmentResult> => {
       try {
         const judgment = await readJudgmentResult(resultPath);
+        const traceId = getActiveTraceId();
+        if (traceId !== undefined) {
+          recordScore({
+            traceId,
+            observationId: rootSpanId,
+            name: "zero-job-judgment",
+            dataType: "CATEGORICAL",
+            value: judgment.state,
+            ...(judgment.state !== "not-matched" && judgment.text !== undefined ? { comment: judgment.text } : {}),
+          });
+        }
         logger.info("the judgment is ready.", {
           judgment: judgment.state,
           durationMs: Math.round(performance.now() - startedAt),
@@ -251,7 +276,7 @@ export async function runJobDescriptionExtractor(
       resultEnvironmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
       maxTimeSeconds: APPLICATION_CONFIG.jobDescriptions.maxTimeSeconds,
       prompt: buildJobDescriptionExtractorPrompt(task, session),
-      telemetry: { role: OMP_AGENT_ROLES.jobDescriptionExtractor, traceName: POLL_TRACE_NAME, metadata },
+      telemetry: { role: OMP_AGENT_ROLES.jobDescriptionExtractor, traceName: POLL_TRACE_NAME, input: task, metadata },
       readResult: async (resultPath): Promise<JobDescriptionExtractionResult> => {
         const result = await readJobDescriptionExtractionResult(resultPath);
         logger.info("the job description extraction is ready.", {
@@ -305,7 +330,7 @@ type AgentResultRunOptions<T> = Readonly<{
   maxTimeSeconds: string;
   prompt: string;
   telemetry: OmpRunTelemetryOptions;
-  readResult: (resultPath: string) => Promise<T>;
+  readResult: (resultPath: string, rootSpanId: string | undefined) => Promise<T>;
   onFinally?: () => Promise<void>;
 }>;
 
@@ -318,7 +343,7 @@ async function runAgentWithResultFile<T>(options: AgentResultRunOptions<T>): Pro
   const resultPath = join(resultDirectory, AGENT_RESULT_FILENAME);
 
   try {
-    await runOmpAgent(
+    const { rootSpanId } = await runOmpAgent(
       DEFAULT_AGENT_THINKING,
       options.maxTimeSeconds,
       options.prompt,
@@ -326,7 +351,7 @@ async function runAgentWithResultFile<T>(options: AgentResultRunOptions<T>): Pro
       { [options.resultEnvironmentVariable]: resultPath },
     );
 
-    return await options.readResult(resultPath);
+    return await options.readResult(resultPath, rootSpanId);
   } finally {
     try {
       if (options.onFinally !== undefined) {
