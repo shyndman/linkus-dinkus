@@ -10,7 +10,7 @@ Deployed as the `linkus-dinkus` container on `omr-app-containers`. Logs are in G
 
 ### Issue tracker
 
-Issues and specs live in GitHub Issues (`gh` CLI). See `docs/agents/issue-tracker.md`.
+Issues and specs live in GitHub Issues (`ghx` CLI). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
