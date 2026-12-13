@@ -7,10 +7,15 @@ dependencies = []
 
 [dependency-groups]
 dev = [
-  "basedpyright==1.40.2",
+  "aiohttp>=3.14.5",
+  "jinja2>=3.1.6",
+  "prometheus-client>=0.26.0",
   "pytest==9.2.0",
   "ruff==0.17.6",
+  "scheduler==0.8.11",
   "spreadsheet-mcp @ git+https://github.com/shyndman/spreadsheet-mcp.git@598f4f53febe8ff4466b2babb582eaa9ef803745",
+  "structlog==26.1.0",
+  "ty>=1.4.0",
 ]
 
 [tool.uv]
@@ -20,15 +25,20 @@ package = false
 line-length = 105
 target-version = "py314"
 indent-width = 2
+src = ["service", "src", "src/bookmarks"]
 extend-exclude = ["scripts", "service/.venv", ".venv", ".tools"]
 
 [tool.ruff.lint]
 extend-select = ["ANN", "PYI", "TID251"]
 
+[tool.ty.environment]
+extra-paths = ["src/bookmarks", "service"]
+
 [tool.basedpyright]
 pythonVersion = "3.14"
 typeCheckingMode = "recommended"
-extraPaths = ["src/bookmarks"]
+extraPaths = ["src/bookmarks", "service"]
+reportAny = false
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

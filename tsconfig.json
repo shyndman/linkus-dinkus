@@ -9,5 +9,5 @@
     "lib": ["ES2024", "DOM", "ESNext.Disposable"],
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "snapshots/*/extract.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts"]
 }

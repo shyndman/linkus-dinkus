@@ -45,9 +45,9 @@ tasks:
       - pnpm run typecheck
 
   typecheck:py:
-    desc: Run basedpyright on the Python scheduler service
+    desc: Run ty on the Python scheduler service
     cmds:
-      - uv run --directory service basedpyright
+      - uv run --directory service ty check .
 
   knip:
     desc: Check for unused files, dependencies, and exports
@@ -93,8 +93,8 @@ tasks:
   python:typecheck:
     desc: Type-check Python modules
     cmds:
-      - uv run --directory service basedpyright
-      - uv run basedpyright src test
+      - uv run --directory service ty check .
+      - uv run ty check src test
 
   python:test:
     desc: Run Python tests
