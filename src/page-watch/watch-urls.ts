@@ -187,18 +187,7 @@ async function runCheckPagesSpan(
         const checkOutcome = await runConcurrentPageChecks(input, (checkInput) =>
           runUrlCheck(checkInput, context),
         );
-        const statusMessage =
-          checkOutcome.failedPageCount > 0
-            ? formatPageFailureStatus(checkOutcome.failedPages)
-            : checkOutcome.unresolvedPageCount > 0
-              ? formatPageFailureStatus(checkOutcome.unresolvedPages)
-              : undefined;
         span.update({
-          ...(checkOutcome.failedPageCount > 0
-            ? { level: "ERROR", statusMessage }
-            : checkOutcome.unresolvedPageCount > 0
-              ? { level: "WARNING", statusMessage }
-              : {}),
           output: {
             acceptedCount: checkOutcome.results.length,
             unresolvedCount: checkOutcome.unresolvedPageCount,
@@ -207,6 +196,17 @@ async function runCheckPagesSpan(
             failedPages: checkOutcome.failedPages,
           },
         });
+        if (checkOutcome.failedPageCount > 0) {
+          span.update({
+            level: "ERROR",
+            statusMessage: formatPageFailureStatus(checkOutcome.failedPages),
+          });
+        } else if (checkOutcome.unresolvedPageCount > 0) {
+          span.update({
+            level: "WARNING",
+            statusMessage: formatPageFailureStatus(checkOutcome.unresolvedPages),
+          });
+        }
         return checkOutcome;
       },
     );
@@ -231,12 +231,10 @@ async function runDeliverySpan(
     { input: { resultCount: results.length, matchedCount } },
     async (span) => {
       const nextFailures = await deliverJobUpdates(results, context);
-      span.update({
-        ...(nextFailures.length > 0
-          ? { level: "ERROR", statusMessage: nextFailures.join("; ") }
-          : {}),
-        output: { failureCount: nextFailures.length, failures: nextFailures },
-      });
+      span.update({ output: { failureCount: nextFailures.length, failures: nextFailures } });
+      if (nextFailures.length > 0) {
+        span.update({ level: "ERROR", statusMessage: nextFailures.join("; ") });
+      }
       return nextFailures;
     },
   );

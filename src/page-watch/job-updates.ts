@@ -129,14 +129,15 @@ async function sendBookmarkRemovalsSpan(
       const failureCountBefore = failures.length;
       const removedCount = await sendPendingBookmarkRemovals(context, state, failures);
       const removalFailed = failures.length > failureCountBefore;
-      tool.update({
-        output: { removedCount },
-        ...(removalFailed
-          ? { level: "ERROR", statusMessage: failures.slice(failureCountBefore).join("; ") }
-          : removedCount > 0
-            ? { level: "DEFAULT" }
-            : {}),
-      });
+      tool.update({ output: { removedCount } });
+      if (removalFailed) {
+        tool.update({
+          level: "ERROR",
+          statusMessage: failures.slice(failureCountBefore).join("; "),
+        });
+      } else if (removedCount > 0) {
+        tool.update({ level: "DEFAULT" });
+      }
     },
   );
 }

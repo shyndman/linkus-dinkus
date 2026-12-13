@@ -136,15 +136,15 @@ async function runDecideGeneration(model: Experimental_DecisionModel, state: Cha
 
     const resolvedModelId = (result.response as { modelId?: string } | undefined)?.modelId;
     generation.update({
-      ...(resolvedModelId !== undefined && resolvedModelId.length > 0
-        ? { model: resolvedModelId }
-        : {}),
       output: result.answers,
       usageDetails: {
         input: result.usage.inputTokens ?? 0,
         output: result.usage.outputTokens ?? 0,
       },
     });
+    if (resolvedModelId !== undefined && resolvedModelId.length > 0) {
+      generation.update({ model: resolvedModelId });
+    }
     return result;
   });
 }
