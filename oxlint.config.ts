@@ -1,4 +1,4 @@
-/** Oxlint configuration enforcing correctness, strict typing, size limits, and Promise.withResolvers(). */
+/** Oxlint configuration enforcing correctness, strict typing, size limits, Promise.withResolvers(), and banning manual type guards. */
 
 import { defineConfig } from "oxlint";
 
@@ -35,6 +35,11 @@ export default defineConfig({
       {
         selector: "NewExpression[callee.name='Promise']",
         message: "Use Promise.withResolvers() instead of new Promise().",
+      },
+      {
+        selector: "TSTypePredicate",
+        message:
+          "Avoid manual type guards; use a validation library (zod is installed) or ask before adding a type predicate.",
       },
     ],
   },
