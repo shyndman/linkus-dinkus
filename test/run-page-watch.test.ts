@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import test from "node:test";
+import { closeServer, listenOnLoopback } from "../src/foundation/http.ts";
+import { withRootTrace, withTelemetry } from "../src/integrations/telemetry/index.ts";
 import {
   buildSchedulePrompt,
   parseScheduleResponse,
@@ -13,10 +16,12 @@ import {
   type InvalidUrlsAlert,
 } from "../src/integrations/telegram-format.ts";
 import type { InvalidUrlsNotifier } from "../src/page-watch/context.ts";
+import { withEnv } from "./env.ts";
 
 type ToolRequest = Readonly<{
   name: string;
   arguments: Readonly<Record<string, string>>;
+  _meta?: Readonly<Record<string, unknown>>;
 }>;
 
 function textResult(value: unknown): Readonly<{
@@ -374,4 +379,56 @@ test("does not save a schedule or cache text when the corrected schedule is stil
     });
   }, /corrected schedule is invalid/);
   assert.equal(saved, false);
+});
+
+test("propagates W3C traceparent in MCP _meta when telemetry is active", async (): Promise<void> => {
+  const seenMeta: Array<Readonly<Record<string, unknown>> | undefined> = [];
+  const mockServer = createServer((_request: IncomingMessage, response: ServerResponse): void => {
+    response.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  const port = await listenOnLoopback(mockServer);
+
+  const client = {
+    async callTool(request: ToolRequest): Promise<unknown> {
+      seenMeta.push(request._meta);
+      if (request.name === "write_cells") return textResult({ updated_cells: 1 });
+      const rangeName = request.arguments.range_notation;
+      if (rangeName === "notificationTrigger") return textResult([["new job"]]);
+      if (rangeName === "pollFrequency") return textResult([["every 15 minutes"]]);
+      if (rangeName === "urls") return textResult([["https://one.example"]]);
+      throw new Error(`Unexpected range: ${rangeName}`);
+    },
+  };
+
+  try {
+    await withEnv(
+      {
+        LANGFUSE_BASE_URL: `http://127.0.0.1:${port}`,
+        LANGFUSE_PUBLIC_KEY: "pk-test",
+        LANGFUSE_SECRET_KEY: "sk-test",
+        LANGFUSE_TRACING_ENVIRONMENT: "dry-run",
+      },
+      async (): Promise<void> => {
+        await withTelemetry({}, () =>
+          withRootTrace({ traceName: "poll" }, async () => {
+            const { notifier } = collectingNotifier();
+            const { styleInvalidCells } = collectingStyler();
+            await readConfigurationAndWriteTimestamp(client, notifier, styleInvalidCells, {
+              dryRun: true,
+            });
+          }),
+        );
+      },
+    );
+
+    assert.equal(seenMeta.length, 3);
+    for (const meta of seenMeta) {
+      assert.ok(
+        typeof meta?.traceparent === "string" &&
+          /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/.test(meta.traceparent),
+      );
+    }
+  } finally {
+    await closeServer(mockServer);
+  }
 });

@@ -43,6 +43,38 @@ type ConcurrentPageCheckInput = Readonly<{
   urls: readonly string[];
 }>;
 
+/** Runs page checks concurrently with per-URL log tags and partitioned success, unresolved, and failed outcomes. */
+export async function runConcurrentPageChecks(
+  input: ConcurrentPageCheckInput,
+  checkRunner: UrlCheckRunner,
+): Promise<ConcurrentPageCheckResult> {
+  const outcomes = Array.from<UrlCheckResult | undefined>({ length: input.urls.length });
+  const notificationTrigger = NotificationTriggerSchema.parse(input.notificationTrigger);
+  let nextIndex = 0;
+
+  async function runNext(): Promise<void> {
+    while (nextIndex < input.urls.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      const url = input.urls[index];
+      if (url === undefined) throw new Error(`No URL exists at page index ${index}`);
+      const checkInput: UrlCheckInput = {
+        notificationTrigger,
+        pageCount: input.urls.length,
+        pageNumber: index + 1,
+        url: WatchedUrlSchema.parse(url),
+      };
+      outcomes[index] = await runPageCheck(checkInput, checkRunner);
+    }
+  }
+
+  const checkCount = Math.min(APPLICATION_CONFIG.pageChecks.concurrency, input.urls.length);
+  await Promise.all(Array.from({ length: checkCount }, runNext));
+
+  return collectPageCheckOutcomes(input.urls, outcomes);
+}
+
+/** Derives a deterministic 3-letter log tag from a watched URL for concise concurrent log correlation. */
 export function urlLogTag(url: string): string {
   const digest = createHash("sha256").update(url).digest();
   let value = digest.readUInt32BE(0) % URL_LOG_TAG_RADIX ** URL_LOG_TAG_LENGTH;
@@ -68,41 +100,23 @@ async function runPageCheck(
   }
 }
 
-export async function runConcurrentPageChecks(
-  input: ConcurrentPageCheckInput,
-  checkRunner: UrlCheckRunner,
-): Promise<ConcurrentPageCheckResult> {
-  const outcomes = Array.from<UrlCheckResult | undefined>({ length: input.urls.length });
-  const notificationTrigger = NotificationTriggerSchema.parse(input.notificationTrigger);
-  let nextIndex = 0;
-  async function runNext(): Promise<void> {
-    while (nextIndex < input.urls.length) {
-      const index = nextIndex;
-      nextIndex += 1;
-      const url = input.urls[index];
-      if (url === undefined) throw new Error(`No URL exists at page index ${index}`);
-      const checkInput: UrlCheckInput = {
-        notificationTrigger,
-        pageCount: input.urls.length,
-        pageNumber: index + 1,
-        url: WatchedUrlSchema.parse(url),
-      };
-      outcomes[index] = await runPageCheck(checkInput, checkRunner);
-    }
-  }
-  const checkCount = Math.min(APPLICATION_CONFIG.pageChecks.concurrency, input.urls.length);
-  await Promise.all(Array.from({ length: checkCount }, runNext));
-
+function collectPageCheckOutcomes(
+  urls: readonly string[],
+  outcomes: readonly (UrlCheckResult | undefined)[],
+): ConcurrentPageCheckResult {
   const results: UrlWatchResult[] = [];
   const failures: string[] = [];
   const unresolvedPages: PageFailureDetail[] = [];
   const failedPages: PageFailureDetail[] = [];
   let unresolvedPageCount = 0;
   let failedPageCount = 0;
+
   for (const [index, outcome] of outcomes.entries()) {
-    const url = input.urls[index];
-    if (url === undefined || outcome === undefined)
+    const url = urls[index];
+    if (url === undefined || outcome === undefined) {
       throw new Error(`No page-check result exists at page index ${index}`);
+    }
+
     if (outcome.state === "success") {
       results.push(outcome.result);
     } else if (outcome.state === "unresolved") {
@@ -112,9 +126,11 @@ export async function runConcurrentPageChecks(
       failedPageCount += 1;
       failedPages.push({ url, error: outcome.error });
       failures.push(`${url}: ${outcome.error}`);
-      if (outcome.recordError !== null)
+      if (outcome.recordError !== null) {
         failures.push(`${url}: could not record failure: ${outcome.recordError}`);
+      }
     }
   }
+
   return { results, failures, unresolvedPageCount, failedPageCount, unresolvedPages, failedPages };
 }

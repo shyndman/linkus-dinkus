@@ -17,6 +17,7 @@ import {
 import type { Span } from "@buf/opentelemetry_opentelemetry.bufbuild_es/opentelemetry/proto/trace/v1/trace_pb.js";
 import { LangfuseOtelSpanAttributes } from "@langfuse/tracing";
 import { logger } from "../../logger.ts";
+import { clampPropagatedMetadataValue } from "./spans.ts";
 
 const GEN_AI_OPERATION_NAME = "gen_ai.operation.name";
 const GEN_AI_AGENT_NAME = "gen_ai.agent.name";
@@ -25,7 +26,6 @@ const GEN_AI_TOOL_NAME = "gen_ai.tool.name";
 const GEN_AI_TOOL_CALL_ARGUMENTS = "gen_ai.tool.call.arguments";
 const GEN_AI_OUTPUT_MESSAGES = "gen_ai.output.messages";
 const GEN_AI_USAGE_COST = "gen_ai.usage.cost";
-const OMP_RESPONSE_TEXT = "omp.gen_ai.response.text";
 const OMP_ESTIMATED_COST_USD = "omp.gen_ai.cost.estimated_usd";
 const INVOKE_AGENT_OPERATION = "invoke_agent";
 const EXECUTE_TOOL_OPERATION = "execute_tool";
@@ -43,7 +43,7 @@ export type OmpSpanDecoration = Readonly<{
 }>;
 
 export type OmpRunCaptureState = {
-  capturedOutput?: unknown;
+  capturedOutput?: string;
   hasSubmittedToolOutput: boolean;
   rootSpanId?: string;
 };
@@ -99,6 +99,7 @@ function collectSpans(decoded: ExportTraceServiceRequest): Span[] {
   return spans;
 }
 
+/** Extracts submitted tool arguments first, falling back to `gen_ai.output.messages` across an OTLP batch. */
 function captureOutputFromBatch(spans: readonly Span[], captureState: OmpRunCaptureState): void {
   for (const span of spans) {
     const operation = readStringAttribute(span.attributes, GEN_AI_OPERATION_NAME);
@@ -107,7 +108,7 @@ function captureOutputFromBatch(spans: readonly Span[], captureState: OmpRunCapt
       if (toolName !== undefined && RESULT_TOOL_NAMES.has(toolName)) {
         const rawArgs = readStringAttribute(span.attributes, GEN_AI_TOOL_CALL_ARGUMENTS);
         if (rawArgs !== undefined && rawArgs.length > 0) {
-          captureState.capturedOutput = parseJsonOrString(rawArgs);
+          captureState.capturedOutput = rawArgs;
           captureState.hasSubmittedToolOutput = true;
         }
       }
@@ -115,9 +116,9 @@ function captureOutputFromBatch(spans: readonly Span[], captureState: OmpRunCapt
     }
 
     if (!captureState.hasSubmittedToolOutput && operation === CHAT_OPERATION) {
-      const chatText = extractChatOutputText(span.attributes);
-      if (chatText !== undefined) {
-        captureState.capturedOutput = chatText;
+      const outputMessages = readStringAttribute(span.attributes, GEN_AI_OUTPUT_MESSAGES);
+      if (outputMessages !== undefined && outputMessages.length > 0) {
+        captureState.capturedOutput = outputMessages;
       }
     }
   }
@@ -155,12 +156,13 @@ function decorateInvokeAgentSpan(
     attributes.push(
       create(KeyValueSchema, {
         key: LangfuseOtelSpanAttributes.OBSERVATION_OUTPUT,
-        value: stringAnyValue(serializeObservationValue(captureState.capturedOutput)),
+        value: stringAnyValue(captureState.capturedOutput),
       }),
     );
   }
 }
 
+/** Applies session/trace/metadata attributes and stamps `input`/`output` on the root `invoke_agent` span. */
 function decorateSpan(
   span: Span,
   decoration: OmpSpanDecoration,
@@ -215,6 +217,7 @@ function decorateSpan(
   }
 }
 
+/** Stamps prefixed Langfuse metadata attributes while clamping each JSON-encoded value to ≤200 characters. */
 function stampPrefixedMetadata(
   attributes: KeyValue[],
   prefix: string,
@@ -222,48 +225,11 @@ function stampPrefixedMetadata(
 ): void {
   if (metadata === undefined) return;
   for (const [key, value] of Object.entries(metadata)) {
-    upsertAttribute(attributes, `${prefix}.${key}`, stringAnyValue(value));
-  }
-}
-
-function extractChatOutputText(attributes: readonly KeyValue[]): string | undefined {
-  const responseText = readStringAttribute(attributes, OMP_RESPONSE_TEXT);
-  if (responseText !== undefined && responseText.trim().length > 0) return responseText;
-
-  const outputMessagesRaw = readStringAttribute(attributes, GEN_AI_OUTPUT_MESSAGES);
-  if (outputMessagesRaw === undefined) return undefined;
-
-  try {
-    const parsed: unknown = JSON.parse(outputMessagesRaw);
-    if (!Array.isArray(parsed)) return undefined;
-    const chunks: string[] = [];
-    for (const message of parsed) {
-      if (typeof message !== "object" || message === null) continue;
-      const parts = (message as { parts?: unknown }).parts;
-      if (!Array.isArray(parts)) continue;
-      for (const part of parts) {
-        if (typeof part !== "object" || part === null) continue;
-        const typedPart = part as { type?: unknown; content?: unknown };
-        if (
-          typedPart.type === "text" &&
-          typeof typedPart.content === "string" &&
-          typedPart.content.length > 0
-        ) {
-          chunks.push(typedPart.content);
-        }
-      }
-    }
-    return chunks.length > 0 ? chunks.join("\n") : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function parseJsonOrString(raw: string): unknown {
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    return raw;
+    upsertAttribute(
+      attributes,
+      `${prefix}.${key}`,
+      stringAnyValue(clampPropagatedMetadataValue(value)),
+    );
   }
 }
 

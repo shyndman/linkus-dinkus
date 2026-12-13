@@ -8,6 +8,7 @@ import {
   withPropagatedMetadata,
   withRootTrace,
   withTelemetry,
+  type LangfuseSpan,
 } from "../integrations/telemetry/index.ts";
 import {
   Bot,
@@ -67,53 +68,6 @@ export type CallbackHandlerDependencies = Readonly<{
   sendReply: BotReplySender;
 }>;
 
-function readCardButtonState(message: CallbackMessage | undefined): JobCardButtonState {
-  const buttons = message?.replyMarkup?.inlineKeyboard.flat() ?? [];
-  let bookmark: BookmarkButtonState = "none";
-  let summarize: SummarizeButtonState = "none";
-
-  for (const button of buttons) {
-    const data = button.callbackData ?? "";
-    if (data.startsWith(BOOKMARK_SAVE_PREFIX)) bookmark = "unsaved";
-    else if (data.startsWith(BOOKMARK_UNSAVE_PREFIX)) bookmark = "saved";
-    else if (data.startsWith(SUMMARIZING_PREFIX)) summarize = "running";
-    else if (data.startsWith(SUMMARIZE_PREFIX)) {
-      summarize = button.text === RETRY_SUMMARY_BUTTON_LABEL ? "retry" : "idle";
-    }
-  }
-
-  return { bookmark, summarize };
-}
-
-function messageStateKey(chatId: number, message: CallbackMessage | undefined): string | null {
-  return message === undefined ? null : `${chatId}:${message.id}`;
-}
-
-async function applyCardMarkup(
-  context: BookmarkCallback,
-  token: string,
-  stateMap: Map<string, JobCardButtonState>,
-  patch: Partial<JobCardButtonState>,
-): Promise<void> {
-  if (context.chatId === undefined || context.message === undefined) return;
-
-  const key = messageStateKey(context.chatId, context.message);
-  const current =
-    (key !== null ? stateMap.get(key) : undefined) ?? readCardButtonState(context.message);
-  const next: JobCardButtonState = {
-    bookmark: patch.bookmark ?? current.bookmark,
-    summarize: patch.summarize ?? current.summarize,
-  };
-
-  if (key !== null) stateMap.set(key, next);
-  const markup: TelegramInlineKeyboardMarkup = buildJobCardMarkup(token, next);
-  try {
-    await context.editReplyMarkup(markup);
-  } catch (error: unknown) {
-    logger.warn("could not update the job card buttons.", { token, error: errorDetail(error) });
-  }
-}
-
 type BookmarkToggleOutcome = Readonly<{
   action: "save" | "unsave";
   outcome: "saved" | "already-saved" | "removed" | "not-saved" | "unavailable" | "error";
@@ -130,21 +84,176 @@ type SummarizeCallbackOutcome = Readonly<{
   reason?: string;
 }>;
 
-async function lookupBookmarkIdentitySafely(
-  store: Pick<BookmarkStore, "lookup">,
-  token: string,
-): Promise<JobIdentity | null> {
-  try {
-    return await store.lookup(token);
-  } catch (error: unknown) {
-    logger.warn("could not look up bookmark metadata for telemetry.", {
-      token,
-      error: errorDetail(error),
-    });
-    return null;
+/** Starts the Telegram callback bot polling loop for bookmark and summarization inline buttons. */
+export async function runBookmarkBot(): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const adminChatId = process.env.TELEGRAM_CHAT_ID;
+  const jobChatId = process.env.TELEGRAM_JOB_CHAT_ID;
+  if (!token || !adminChatId || !jobChatId) {
+    throw new Error("The required Telegram settings are missing.");
   }
+
+  const debugJobChatId = process.env.TELEGRAM_DEBUG_JOB_CHAT_ID;
+  const allowedChatIds = buildAllowedChatIds(adminChatId, jobChatId, debugJobChatId);
+
+  await withTelemetry({}, async (): Promise<void> => {
+    const store = createBookmarkStore();
+    await store.initialize();
+    const summarizer = createJobSummarizer();
+    const bot = new Bot(token);
+
+    bot
+      .on(
+        "callback_query",
+        createBookmarkCallbackHandler({
+          store,
+          allowedChatIds,
+          summarizer,
+          sendReply: (parameters) => bot.api.sendMessage(parameters),
+        }),
+      )
+      .onError(({ error }) =>
+        logger.error("the Telegram callback bot failed.", { error: errorDetail(error) }),
+      )
+      .onStart(() => {
+        logger.info("the Telegram callback bot is ready.", {
+          allowedChatCount: allowedChatIds.length,
+          debugChatEnabled: Boolean(debugJobChatId),
+        });
+      });
+
+    const stop = (): void => {
+      void bot.stop().catch(fail);
+    };
+    process.once("SIGTERM", stop);
+    process.once("SIGINT", stop);
+
+    await bot.start({ allowedUpdates: ["callback_query"], dropPendingUpdates: false });
+  });
 }
 
+/** Deduplicates Telegram chat IDs permitted to invoke inline job card callbacks. */
+export function buildAllowedChatIds(
+  adminChatId: string,
+  jobChatId: string,
+  debugJobChatId?: string,
+): readonly string[] {
+  const ids = debugJobChatId ? [adminChatId, jobChatId, debugJobChatId] : [adminChatId, jobChatId];
+  return [...new Set(ids)];
+}
+
+/** Creates the traced callback handler for save/unsave bookmark buttons and job summary requests. */
+export function createBookmarkCallbackHandler(
+  dependencies: CallbackHandlerDependencies,
+): (context: BookmarkCallback) => Promise<void> {
+  const inFlightSummaries = new Set<string>();
+  const stateMap = new Map<string, JobCardButtonState>();
+
+  return async (context): Promise<void> => {
+    const match = CALLBACK_PATTERN.exec(context.data);
+    const rawAction = match?.[1];
+    const token = match?.[2];
+    if (
+      context.chatId === undefined ||
+      !dependencies.allowedChatIds.includes(String(context.chatId)) ||
+      rawAction === undefined ||
+      token === undefined
+    ) {
+      logger.warn("rejected a Telegram callback.", { chatId: context.chatId ?? null });
+      await context.answer({ text: "This action is not available.", show_alert: true });
+      return;
+    }
+
+    const action = rawAction as CallbackAction;
+    const traceName = CALLBACK_TRACE_NAMES[action];
+    const sessionId = await lookupCallbackSessionId(dependencies.store, token);
+
+    await withRootTrace(
+      {
+        traceName,
+        sessionId,
+        input: { action, token, chatId: context.chatId },
+        metadata: { action, token },
+      },
+      async (span): Promise<void> => {
+        if (action === "save" || action === "unsave") {
+          const toggleOutcome = await handleBookmarkToggle(
+            context,
+            action,
+            token,
+            dependencies.store,
+            stateMap,
+          );
+          await recordToggleSpanAndScore(span, action, token, sessionId, toggleOutcome);
+          return;
+        }
+
+        const summaryOutcome = await handleSummarizeCallback(
+          context,
+          token,
+          dependencies,
+          inFlightSummaries,
+          stateMap,
+        );
+        recordSummarySpan(span, summaryOutcome);
+      },
+    );
+  };
+}
+
+/** Updates root span output/level for a bookmark toggle and flushes a deterministic interest score when applied. */
+async function recordToggleSpanAndScore(
+  span: LangfuseSpan,
+  action: "save" | "unsave",
+  token: string,
+  sessionId: string | undefined,
+  toggleOutcome: BookmarkToggleOutcome,
+): Promise<void> {
+  span.update({
+    output: toggleOutcome,
+    ...(toggleOutcome.outcome === "error"
+      ? { level: "ERROR", statusMessage: toggleOutcome.error }
+      : toggleOutcome.outcome === "unavailable"
+        ? { level: "WARNING", statusMessage: "This posting is no longer tracked." }
+        : {}),
+  });
+
+  const isAppliedChange =
+    (action === "save" && toggleOutcome.outcome === "saved") ||
+    (action === "unsave" && toggleOutcome.outcome === "removed");
+  if (sessionId === undefined || !isAppliedChange) return;
+
+  const comment =
+    toggleOutcome.organization !== undefined && toggleOutcome.title !== undefined
+      ? `${toggleOutcome.organization}: ${toggleOutcome.title}`
+      : undefined;
+  recordScore({
+    id: `bookmark:${token}`,
+    traceId: sessionId,
+    name: "bookmark-interest",
+    dataType: "BOOLEAN",
+    value: action === "save" ? 1 : 0,
+    ...(comment !== undefined ? { comment } : {}),
+  });
+  await flushScores();
+}
+
+/** Records final output, level, and status message on the root span for a summarize-job callback. */
+function recordSummarySpan(span: LangfuseSpan, summaryOutcome: SummarizeCallbackOutcome): void {
+  span.update({
+    output: summaryOutcome,
+    ...(summaryOutcome.state === "error"
+      ? { level: "ERROR", statusMessage: summaryOutcome.reason }
+      : summaryOutcome.state === "unavailable" || summaryOutcome.state === "in-flight"
+        ? {
+            level: "WARNING",
+            statusMessage: summaryOutcome.reason ?? "Summarization already in flight.",
+          }
+        : {}),
+  });
+}
+
+/** Executes a save or unsave bookmark transition, updates the card keyboard, and enriches telemetry output. */
 async function handleBookmarkToggle(
   context: BookmarkCallback,
   action: "save" | "unsave",
@@ -153,28 +262,25 @@ async function handleBookmarkToggle(
   stateMap: Map<string, JobCardButtonState>,
 ): Promise<BookmarkToggleOutcome> {
   try {
-    if (action === "save") {
-      const outcome = await store.save(token);
-      await context.answer({ text: SAVE_MESSAGES[outcome], show_alert: outcome === "unavailable" });
-      await applyCardMarkup(context, token, stateMap, {
-        bookmark: outcome === "unavailable" ? "none" : "saved",
-      });
-      logger.info("handled a bookmark save callback.", { token, outcome });
-      const job = outcome === "saved" ? await lookupBookmarkIdentitySafely(store, token) : null;
-      return {
-        action,
-        outcome,
-        ...(job !== null ? { organization: job.organizationName, title: job.title } : {}),
-      };
-    }
+    const outcome = action === "save" ? await store.save(token) : await store.remove(token);
+    const messages: Readonly<Record<string, string>> =
+      action === "save" ? SAVE_MESSAGES : REMOVE_MESSAGES;
+    const appliedOutcome = action === "save" ? "saved" : "removed";
+    const appliedButtonState = action === "save" ? "saved" : "unsaved";
 
-    const outcome = await store.remove(token);
-    await context.answer({ text: REMOVE_MESSAGES[outcome], show_alert: outcome === "unavailable" });
+    await context.answer({ text: messages[outcome], show_alert: outcome === "unavailable" });
     await applyCardMarkup(context, token, stateMap, {
-      bookmark: outcome === "unavailable" ? "none" : "unsaved",
+      bookmark: outcome === "unavailable" ? "none" : appliedButtonState,
     });
-    logger.info("handled a bookmark removal callback.", { token, outcome });
-    const job = outcome === "removed" ? await lookupBookmarkIdentitySafely(store, token) : null;
+    logger.info(
+      action === "save"
+        ? "handled a bookmark save callback."
+        : "handled a bookmark removal callback.",
+      { token, outcome },
+    );
+
+    const job =
+      outcome === appliedOutcome ? await lookupBookmarkIdentitySafely(store, token) : null;
     return {
       action,
       outcome,
@@ -191,6 +297,68 @@ async function handleBookmarkToggle(
       show_alert: true,
     });
     return { action, outcome: "error", error: detail };
+  }
+}
+
+/** Looks up job identity metadata for telemetry enrichment without failing the user callback on store errors. */
+async function lookupBookmarkIdentitySafely(
+  store: Pick<BookmarkStore, "lookup">,
+  token: string,
+): Promise<JobIdentity | null> {
+  try {
+    return await store.lookup(token);
+  } catch (error: unknown) {
+    logger.warn("could not look up bookmark metadata for telemetry.", {
+      token,
+      error: errorDetail(error),
+    });
+    return null;
+  }
+}
+
+async function handleSummarizeCallback(
+  context: BookmarkCallback,
+  token: string,
+  dependencies: CallbackHandlerDependencies,
+  inFlightSummaries: Set<string>,
+  stateMap: Map<string, JobCardButtonState>,
+): Promise<SummarizeCallbackOutcome> {
+  if (inFlightSummaries.has(token)) {
+    await context.answer({ text: "Already summarizing job description…", show_alert: false });
+    return { state: "in-flight", reason: "Summarization already in flight." };
+  }
+
+  const lookup = await lookupJobForSummary(context, token, dependencies, stateMap);
+  if ("outcome" in lookup) {
+    return lookup.outcome;
+  }
+
+  const resolvedJob = lookup.job;
+  inFlightSummaries.add(token);
+  await context.answer({ text: "Summarizing job description…", show_alert: false });
+  await applyCardMarkup(context, token, stateMap, { summarize: "running" });
+
+  try {
+    return await withPropagatedMetadata(
+      {
+        organization: resolvedJob.organizationName,
+        title: resolvedJob.title,
+        url: resolvedJob.link,
+      },
+      () => deliverSummaryOutcome(context, token, resolvedJob, dependencies, stateMap),
+    );
+  } catch (error: unknown) {
+    const detail = errorDetail(error);
+    logger.error("could not deliver the job summary reply.", { token, error: detail });
+    await applyCardMarkup(context, token, stateMap, { summarize: "retry" });
+    return {
+      state: "error",
+      organization: resolvedJob.organizationName,
+      title: resolvedJob.title,
+      reason: detail,
+    };
+  } finally {
+    inFlightSummaries.delete(token);
   }
 }
 
@@ -271,52 +439,6 @@ async function lookupJobForSummary(
   return { job };
 }
 
-async function handleSummarizeCallback(
-  context: BookmarkCallback,
-  token: string,
-  dependencies: CallbackHandlerDependencies,
-  inFlightSummaries: Set<string>,
-  stateMap: Map<string, JobCardButtonState>,
-): Promise<SummarizeCallbackOutcome> {
-  if (inFlightSummaries.has(token)) {
-    await context.answer({ text: "Already summarizing job description…", show_alert: false });
-    return { state: "in-flight", reason: "Summarization already in flight." };
-  }
-
-  const lookup = await lookupJobForSummary(context, token, dependencies, stateMap);
-  if ("outcome" in lookup) {
-    return lookup.outcome;
-  }
-
-  const resolvedJob = lookup.job;
-  inFlightSummaries.add(token);
-  await context.answer({ text: "Summarizing job description…", show_alert: false });
-  await applyCardMarkup(context, token, stateMap, { summarize: "running" });
-
-  try {
-    return await withPropagatedMetadata(
-      {
-        organization: resolvedJob.organizationName,
-        title: resolvedJob.title,
-        url: resolvedJob.link,
-      },
-      () => deliverSummaryOutcome(context, token, resolvedJob, dependencies, stateMap),
-    );
-  } catch (error: unknown) {
-    const detail = errorDetail(error);
-    logger.error("could not deliver the job summary reply.", { token, error: detail });
-    await applyCardMarkup(context, token, stateMap, { summarize: "retry" });
-    return {
-      state: "error",
-      organization: resolvedJob.organizationName,
-      title: resolvedJob.title,
-      reason: detail,
-    };
-  } finally {
-    inFlightSummaries.delete(token);
-  }
-}
-
 async function lookupCallbackSessionId(
   store: CallbackHandlerDependencies["store"],
   token: string,
@@ -333,190 +455,51 @@ async function lookupCallbackSessionId(
   }
 }
 
-async function recordBookmarkToggleTrace(
-  span: { update: (patch: Record<string, unknown>) => unknown },
+async function applyCardMarkup(
   context: BookmarkCallback,
-  action: "save" | "unsave",
   token: string,
-  sessionId: string | undefined,
-  store: CallbackHandlerDependencies["store"],
   stateMap: Map<string, JobCardButtonState>,
+  patch: Partial<JobCardButtonState>,
 ): Promise<void> {
-  const toggleOutcome = await handleBookmarkToggle(context, action, token, store, stateMap);
-  span.update({
-    output: toggleOutcome,
-    ...(toggleOutcome.outcome === "error"
-      ? { level: "ERROR", statusMessage: toggleOutcome.error }
-      : toggleOutcome.outcome === "unavailable"
-        ? { level: "WARNING", statusMessage: "This posting is no longer tracked." }
-        : {}),
-  });
+  if (context.chatId === undefined || context.message === undefined) return;
 
-  if (
-    sessionId !== undefined &&
-    ((action === "save" && toggleOutcome.outcome === "saved") ||
-      (action === "unsave" && toggleOutcome.outcome === "removed"))
-  ) {
-    const comment =
-      toggleOutcome.organization !== undefined && toggleOutcome.title !== undefined
-        ? `${toggleOutcome.organization}: ${toggleOutcome.title}`
-        : undefined;
-    recordScore({
-      id: `bookmark:${token}`,
-      traceId: sessionId,
-      name: "bookmark-interest",
-      dataType: "BOOLEAN",
-      value: action === "save" ? 1 : 0,
-      ...(comment !== undefined ? { comment } : {}),
-    });
-    await flushScores();
-  }
-}
-
-async function dispatchCallbackWithinTrace(
-  span: { update: (patch: Record<string, unknown>) => unknown },
-  context: BookmarkCallback,
-  action: CallbackAction,
-  token: string,
-  sessionId: string | undefined,
-  dependencies: CallbackHandlerDependencies,
-  inFlightSummaries: Set<string>,
-  stateMap: Map<string, JobCardButtonState>,
-): Promise<void> {
-  if (action === "save" || action === "unsave") {
-    await recordBookmarkToggleTrace(
-      span,
-      context,
-      action,
-      token,
-      sessionId,
-      dependencies.store,
-      stateMap,
-    );
-    return;
-  }
-
-  const summaryOutcome = await handleSummarizeCallback(
-    context,
-    token,
-    dependencies,
-    inFlightSummaries,
-    stateMap,
-  );
-  span.update({
-    output: summaryOutcome,
-    ...(summaryOutcome.state === "error"
-      ? { level: "ERROR", statusMessage: summaryOutcome.reason }
-      : summaryOutcome.state === "unavailable" || summaryOutcome.state === "in-flight"
-        ? {
-            level: "WARNING",
-            statusMessage: summaryOutcome.reason ?? "Summarization already in flight.",
-          }
-        : {}),
-  });
-}
-
-export function createBookmarkCallbackHandler(
-  dependencies: CallbackHandlerDependencies,
-): (context: BookmarkCallback) => Promise<void> {
-  const inFlightSummaries = new Set<string>();
-  const stateMap = new Map<string, JobCardButtonState>();
-
-  return async (context): Promise<void> => {
-    const match = CALLBACK_PATTERN.exec(context.data);
-    const rawAction = match?.[1];
-    const token = match?.[2];
-    if (
-      context.chatId === undefined ||
-      !dependencies.allowedChatIds.includes(String(context.chatId)) ||
-      rawAction === undefined ||
-      token === undefined
-    ) {
-      logger.warn("rejected a Telegram callback.", { chatId: context.chatId ?? null });
-      await context.answer({ text: "This action is not available.", show_alert: true });
-      return;
-    }
-
-    const action = rawAction as CallbackAction;
-    const traceName = CALLBACK_TRACE_NAMES[action];
-    const sessionId = await lookupCallbackSessionId(dependencies.store, token);
-
-    await withRootTrace(
-      {
-        traceName,
-        sessionId,
-        input: { action, token, chatId: context.chatId },
-        metadata: { action, token },
-      },
-      (span): Promise<void> =>
-        dispatchCallbackWithinTrace(
-          span,
-          context,
-          action,
-          token,
-          sessionId,
-          dependencies,
-          inFlightSummaries,
-          stateMap,
-        ),
-    );
+  const key = messageStateKey(context.chatId, context.message);
+  const current =
+    (key !== null ? stateMap.get(key) : undefined) ?? readCardButtonState(context.message);
+  const next: JobCardButtonState = {
+    bookmark: patch.bookmark ?? current.bookmark,
+    summarize: patch.summarize ?? current.summarize,
   };
+
+  if (key !== null) stateMap.set(key, next);
+  const markup: TelegramInlineKeyboardMarkup = buildJobCardMarkup(token, next);
+  try {
+    await context.editReplyMarkup(markup);
+  } catch (error: unknown) {
+    logger.warn("could not update the job card buttons.", { token, error: errorDetail(error) });
+  }
 }
 
-export function buildAllowedChatIds(
-  adminChatId: string,
-  jobChatId: string,
-  debugJobChatId?: string,
-): readonly string[] {
-  const ids = debugJobChatId ? [adminChatId, jobChatId, debugJobChatId] : [adminChatId, jobChatId];
-  return [...new Set(ids)];
-}
+function readCardButtonState(message: CallbackMessage | undefined): JobCardButtonState {
+  const buttons = message?.replyMarkup?.inlineKeyboard.flat() ?? [];
+  let bookmark: BookmarkButtonState = "none";
+  let summarize: SummarizeButtonState = "none";
 
-export async function runBookmarkBot(): Promise<void> {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  const adminChatId = process.env.TELEGRAM_CHAT_ID;
-  const jobChatId = process.env.TELEGRAM_JOB_CHAT_ID;
-  if (!token || !adminChatId || !jobChatId) {
-    throw new Error("The required Telegram settings are missing.");
+  for (const button of buttons) {
+    const data = button.callbackData ?? "";
+    if (data.startsWith(BOOKMARK_SAVE_PREFIX)) bookmark = "unsaved";
+    else if (data.startsWith(BOOKMARK_UNSAVE_PREFIX)) bookmark = "saved";
+    else if (data.startsWith(SUMMARIZING_PREFIX)) summarize = "running";
+    else if (data.startsWith(SUMMARIZE_PREFIX)) {
+      summarize = button.text === RETRY_SUMMARY_BUTTON_LABEL ? "retry" : "idle";
+    }
   }
 
-  const debugJobChatId = process.env.TELEGRAM_DEBUG_JOB_CHAT_ID;
-  const allowedChatIds = buildAllowedChatIds(adminChatId, jobChatId, debugJobChatId);
+  return { bookmark, summarize };
+}
 
-  await withTelemetry({}, async (): Promise<void> => {
-    const store = createBookmarkStore();
-    await store.initialize();
-    const summarizer = createJobSummarizer();
-    const bot = new Bot(token);
-
-    bot
-      .on(
-        "callback_query",
-        createBookmarkCallbackHandler({
-          store,
-          allowedChatIds,
-          summarizer,
-          sendReply: (parameters) => bot.api.sendMessage(parameters),
-        }),
-      )
-      .onError(({ error }) =>
-        logger.error("the Telegram callback bot failed.", { error: errorDetail(error) }),
-      )
-      .onStart(() => {
-        logger.info("the Telegram callback bot is ready.", {
-          allowedChatCount: allowedChatIds.length,
-          debugChatEnabled: Boolean(debugJobChatId),
-        });
-      });
-
-    const stop = (): void => {
-      void bot.stop().catch(fail);
-    };
-    process.once("SIGTERM", stop);
-    process.once("SIGINT", stop);
-
-    await bot.start({ allowedUpdates: ["callback_query"], dropPendingUpdates: false });
-  });
+function messageStateKey(chatId: number, message: CallbackMessage | undefined): string | null {
+  return message === undefined ? null : `${chatId}:${message.id}`;
 }
 
 const entryPath = process.argv[1];
