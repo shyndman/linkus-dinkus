@@ -30,6 +30,7 @@ export type RecordResult = Readonly<{
   result: UrlResult;
   consecutiveFailures: number;
   notified: boolean;
+  incidentActive: boolean;
 }>;
 
 export type PageHealthNotifier = Pick<
@@ -200,7 +201,13 @@ export async function recordUrlResult(
     }
   }
 
-  return { url, result, consecutiveFailures, notified };
+  return {
+    url,
+    result,
+    consecutiveFailures,
+    notified,
+    incidentActive: consecutiveFailures >= FAILURE_ALERT_THRESHOLD,
+  };
 }
 
 async function main(): Promise<void> {

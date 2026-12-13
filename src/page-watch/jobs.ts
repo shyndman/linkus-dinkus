@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { SnapshotComparison } from "../snapshots/compare.ts";
+import type { SnapshotStore } from "./context.ts";
+import { CanonicalSnapshotPathSchema } from "./domain.ts";
 
 export const JobUrlSchema = z.url().refine((value) => {
   const protocol = new URL(value).protocol;
@@ -23,11 +26,42 @@ export const JobIdentitySchema = z.strictObject({
 });
 export type JobIdentity = Readonly<z.infer<typeof JobIdentitySchema>>;
 
-export function identifyJob(
-  organizationName: string,
+export type JobUpdate = Readonly<{
+  extractionId: string;
+  jobs: readonly ExtractedJob[];
+  addedJobs: readonly JobIdentity[];
+}>;
+
+/** Reads current snapshot jobs and computes newly added jobs when a watched page changed. */
+export async function readJobUpdate(
   pageUrl: string,
-  job: ExtractedJob,
-): JobIdentity {
+  organizationName: string,
+  comparison: SnapshotComparison,
+  snapshots: Pick<SnapshotStore, "jobs">,
+): Promise<JobUpdate> {
+  const jobs = await snapshots.jobs(CanonicalSnapshotPathSchema.parse(comparison.current));
+  if (comparison.state !== "changed") {
+    return { extractionId: comparison.current, jobs, addedJobs: [] };
+  }
+
+  const previous = await snapshots.jobs(CanonicalSnapshotPathSchema.parse(comparison.previous));
+  const known = new Set(
+    previous.map((job) => jobIdentityKey(identifyJob(organizationName, pageUrl, job))),
+  );
+  const addedJobs: JobIdentity[] = [];
+
+  for (const extracted of jobs) {
+    const job = identifyJob(organizationName, pageUrl, extracted);
+    const key = jobIdentityKey(job);
+    if (known.has(key)) continue;
+    known.add(key);
+    addedJobs.push(job);
+  }
+
+  return { extractionId: comparison.current, jobs, addedJobs };
+}
+
+function identifyJob(organizationName: string, pageUrl: string, job: ExtractedJob): JobIdentity {
   return JobIdentitySchema.parse({
     organizationName,
     title: job.title,

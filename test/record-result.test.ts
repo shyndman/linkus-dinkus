@@ -97,18 +97,21 @@ test("alerts after six failed checks, suppresses repeats, and notifies on recove
     }
     const quietRecovery = await record("success", null, notifier);
     assert.equal(quietRecovery.notified, false);
+    assert.equal(quietRecovery.incidentActive, false);
     assert.equal(sent.length, 0);
 
     for (let failures = 1; failures < 6; failures += 1) {
       const result = await record("failure", `HTTP 50${failures}`, notifier);
       assert.equal(result.consecutiveFailures, failures);
       assert.equal(result.notified, false);
+      assert.equal(result.incidentActive, false);
     }
     assert.equal(sent.length, 0);
 
     const threshold = await record("failure", "HTTP 500 from origin", notifier);
     assert.equal(threshold.consecutiveFailures, 6);
     assert.equal(threshold.notified, true);
+    assert.equal(threshold.incidentActive, true);
     assert.equal(sent.length, 1);
     assert.equal(sent[0]?.kind, "incident");
     if (sent[0]?.kind === "incident") {
@@ -123,6 +126,7 @@ test("alerts after six failed checks, suppresses repeats, and notifies on recove
 
     const recovery = await record("success", null, notifier);
     assert.equal(recovery.notified, true);
+    assert.equal(recovery.incidentActive, false);
     assert.equal(sent.length, 2);
     assert.equal(sent[1]?.kind, "recovery");
     if (sent[1]?.kind === "recovery") {

@@ -545,6 +545,7 @@ function createGoogleSheetsConfigurationSource(
 }
 
 type PollSummaryOutput = Readonly<{ pageCount: number } & Omit<WatchSummary, "failures">>;
+type PollRunOutcome = Readonly<{ summary: PollSummaryOutput; failures: readonly string[] }>;
 
 /** Runs one complete page-watch poll inside a `poll` root trace, updating summary output and warning status. */
 export async function runPageWatch(
@@ -564,11 +565,12 @@ export async function runPageWatch(
       metadata: { dryRun: String(options.dryRun) },
     },
     async (pollSpan): Promise<void> => {
-      const summary = await executeTracedPageWatch(options, (partialSummary): void => {
-        pollSpan.update({ output: partialSummary });
-      });
+      const { summary, failures } = await executeTracedPageWatch(options);
       pollSpan.update({ output: summary });
-      if (summary.failedCount === 0 && summary.unresolvedCount > 0) {
+      if (failures.length > 0) {
+        throw new Error(failures.join("\n"));
+      }
+      if (summary.unresolvedCount > 0) {
         pollSpan.update({
           level: "WARNING",
           statusMessage: `${summary.unresolvedCount} unresolved page(s): ${summary.unresolvedPages.map((p) => p.url).join(", ")}`,
@@ -579,10 +581,7 @@ export async function runPageWatch(
 }
 
 /** Orchestrates one poll: prepares dry-run state if requested, loads configuration, syncs schedule, and checks pages. */
-async function executeTracedPageWatch(
-  options: PageWatchRunOptions,
-  onSummary?: (summary: PollSummaryOutput) => void,
-): Promise<PollSummaryOutput> {
+async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<PollRunOutcome> {
   const dryRunWorkspace: DryRunWorkspace | null = options.dryRun
     ? await prepareDryRunWorkspace()
     : null;
@@ -598,23 +597,18 @@ async function executeTracedPageWatch(
         ? createDefaultPollContext()
         : createDryRunPollContext(dryRunWorkspace.snapshotRoot);
 
-    let capturedWatchSummary: WatchSummary | undefined;
-    await watchUrls(
+    const { summary } = await watchUrls(
       {
         notificationTrigger: configuration.notificationTrigger,
         urls: configuration.urls,
-        onSummary: (watchSummary): void => {
-          capturedWatchSummary = watchSummary;
-          onSummary?.(buildPollSummaryOutput(configuration.urls.length, watchSummary));
-        },
       },
       pollContext,
     );
 
-    if (capturedWatchSummary === undefined) {
-      throw new Error("watchUrls completed without reporting a poll summary.");
-    }
-    return buildPollSummaryOutput(configuration.urls.length, capturedWatchSummary);
+    return {
+      summary: buildPollSummaryOutput(configuration.urls.length, summary),
+      failures: summary.failures,
+    };
   } finally {
     if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
   }

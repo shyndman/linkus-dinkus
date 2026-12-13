@@ -4,24 +4,10 @@ import { APPLICATION_CONFIG } from "../config.ts";
 import { withPropagatedMetadata, withToolSpan } from "../integrations/telemetry/index.ts";
 import { buildJobDescriptionDocument } from "../job-descriptions/schema.ts";
 import type { JobDescriptionStore } from "../job-descriptions/store.ts";
-import type { SnapshotComparison } from "../snapshots/compare.ts";
 import { errorDetail, logger } from "../logger.ts";
-import { CanonicalSnapshotPathSchema } from "./domain.ts";
-import {
-  identifyJob,
-  jobIdentityKey,
-  jobToken,
-  type ExtractedJob,
-  type JobIdentity,
-} from "./jobs.ts";
+import { jobToken, type JobIdentity } from "./jobs.ts";
 import type { PollContext } from "./context.ts";
-import type { UrlWatchResult } from "./watch-urls.ts";
-
-export type JobUpdate = Readonly<{
-  extractionId: string;
-  jobs: readonly ExtractedJob[];
-  addedJobs: readonly JobIdentity[];
-}>;
+import type { UrlWatchResult } from "./evaluate-page.ts";
 
 type DeliveryState = {
   sentCount: number;
@@ -61,36 +47,6 @@ export async function deliverJobUpdates(
   await sendDailyWrapUp(context, state, failures);
 
   return failures;
-}
-
-/** Reads current snapshot jobs and computes newly added jobs when a watched page changed. */
-export async function readJobUpdate(
-  pageUrl: string,
-  organizationName: string,
-  comparison: SnapshotComparison,
-  context: PollContext,
-): Promise<JobUpdate> {
-  const jobs = await context.snapshots.jobs(CanonicalSnapshotPathSchema.parse(comparison.current));
-  if (comparison.state !== "changed")
-    return { extractionId: comparison.current, jobs, addedJobs: [] };
-
-  const previous = await context.snapshots.jobs(
-    CanonicalSnapshotPathSchema.parse(comparison.previous),
-  );
-  const known = new Set(
-    previous.map((job) => jobIdentityKey(identifyJob(organizationName, pageUrl, job))),
-  );
-  const addedJobs: JobIdentity[] = [];
-
-  for (const extracted of jobs) {
-    const job = identifyJob(organizationName, pageUrl, extracted);
-    const key = jobIdentityKey(job);
-    if (known.has(key)) continue;
-    known.add(key);
-    addedJobs.push(job);
-  }
-
-  return { extractionId: comparison.current, jobs, addedJobs };
 }
 
 async function observeJobBookmarks(result: UrlWatchResult, context: PollContext): Promise<void> {
