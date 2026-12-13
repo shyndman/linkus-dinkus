@@ -209,14 +209,12 @@ async function recordToggleSpanAndScore(
   sessionId: string | undefined,
   toggleOutcome: BookmarkToggleOutcome,
 ): Promise<void> {
-  span.update({
-    output: toggleOutcome,
-    ...(toggleOutcome.outcome === "error"
-      ? { level: "ERROR", statusMessage: toggleOutcome.error }
-      : toggleOutcome.outcome === "unavailable"
-        ? { level: "WARNING", statusMessage: "This posting is no longer tracked." }
-        : {}),
-  });
+  span.update({ output: toggleOutcome });
+  if (toggleOutcome.outcome === "error") {
+    span.update({ level: "ERROR", statusMessage: toggleOutcome.error });
+  } else if (toggleOutcome.outcome === "unavailable") {
+    span.update({ level: "WARNING", statusMessage: "This posting is no longer tracked." });
+  }
 
   const isAppliedChange =
     (action === "save" && toggleOutcome.outcome === "saved") ||
@@ -240,17 +238,15 @@ async function recordToggleSpanAndScore(
 
 /** Records final output, level, and status message on the root span for a summarize-job callback. */
 function recordSummarySpan(span: LangfuseSpan, summaryOutcome: SummarizeCallbackOutcome): void {
-  span.update({
-    output: summaryOutcome,
-    ...(summaryOutcome.state === "error"
-      ? { level: "ERROR", statusMessage: summaryOutcome.reason }
-      : summaryOutcome.state === "unavailable" || summaryOutcome.state === "in-flight"
-        ? {
-            level: "WARNING",
-            statusMessage: summaryOutcome.reason ?? "Summarization already in flight.",
-          }
-        : {}),
-  });
+  span.update({ output: summaryOutcome });
+  if (summaryOutcome.state === "error") {
+    span.update({ level: "ERROR", statusMessage: summaryOutcome.reason });
+  } else if (summaryOutcome.state === "unavailable" || summaryOutcome.state === "in-flight") {
+    span.update({
+      level: "WARNING",
+      statusMessage: summaryOutcome.reason ?? "Summarization already in flight.",
+    });
+  }
 }
 
 /** Executes a save or unsave bookmark transition, updates the card keyboard, and enriches telemetry output. */
