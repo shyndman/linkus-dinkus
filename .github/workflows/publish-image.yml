@@ -28,10 +28,16 @@ jobs:
         with:
           node-version: "24.5.0"
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
       - name: Enable pnpm
         run: |
           corepack enable pnpm
           corepack prepare pnpm@11.24.0 --activate
+
+      - name: Install omp
+        run: npm install --global --omit=dev @oh-my-pi/pi-coding-agent
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
