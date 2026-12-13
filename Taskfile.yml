@@ -68,7 +68,7 @@ tasks:
   test:py:
     desc: Run Python unit tests
     cmds:
-      - python3 -m unittest discover --start-directory test --pattern '*_test.py'
+      - uv run --project service python -m unittest discover --start-directory test --pattern '*_test.py'
 
   python:format:
     desc: Format Python files
