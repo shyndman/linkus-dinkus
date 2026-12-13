@@ -45,14 +45,22 @@ async function readStoredJobDescription(
   } catch (error: unknown) {
     if (isEnoentError(error)) return null;
 
-    logger.error("could not read the stored job description.", { token, path: filePath, error: errorDetail(error) });
+    logger.error("could not read the stored job description.", {
+      token,
+      path: filePath,
+      error: errorDetail(error),
+    });
     throw error;
   }
 
   try {
     return parseJobDescription(content);
   } catch (error: unknown) {
-    logger.error("the stored job description is invalid.", { token, path: filePath, error: errorDetail(error) });
+    logger.error("the stored job description is invalid.", {
+      token,
+      path: filePath,
+      error: errorDetail(error),
+    });
     throw error;
   }
 }
@@ -68,7 +76,11 @@ async function writeStoredJobDescription(
   try {
     await writeTextFileAtomically(filePath, serialized);
   } catch (error: unknown) {
-    logger.error("could not write the stored job description.", { token, path: filePath, error: errorDetail(error) });
+    logger.error("could not write the stored job description.", {
+      token,
+      path: filePath,
+      error: errorDetail(error),
+    });
     throw error;
   }
 
@@ -81,10 +93,7 @@ async function writeStoredJobDescription(
   return filePath;
 }
 
-async function removeStoredJobDescription(
-  directory: string,
-  token: string,
-): Promise<void> {
+async function removeStoredJobDescription(directory: string, token: string): Promise<void> {
   const filePath = tokenFilePath(directory, token);
 
   try {
@@ -92,7 +101,11 @@ async function removeStoredJobDescription(
   } catch (error: unknown) {
     if (isEnoentError(error)) return;
 
-    logger.error("could not remove the stored job description.", { token, path: filePath, error: errorDetail(error) });
+    logger.error("could not remove the stored job description.", {
+      token,
+      path: filePath,
+      error: errorDetail(error),
+    });
     throw error;
   }
 
@@ -108,8 +121,10 @@ export function createJobDescriptionStore(
     directory,
     pathForToken: (token): string => tokenFilePath(directory, token),
     exists: async (token): Promise<boolean> => pathExists(tokenFilePath(directory, token)),
-    read: (token): Promise<JobDescriptionDocument | null> => readStoredJobDescription(directory, token),
-    write: (token, document): Promise<string> => writeStoredJobDescription(directory, token, document),
+    read: (token): Promise<JobDescriptionDocument | null> =>
+      readStoredJobDescription(directory, token),
+    write: (token, document): Promise<string> =>
+      writeStoredJobDescription(directory, token, document),
     remove: (token): Promise<void> => removeStoredJobDescription(directory, token),
   };
 }

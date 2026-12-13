@@ -12,11 +12,20 @@ export type SnapshotDirectory = z.infer<typeof SnapshotDirectorySchema>;
 export const HtmlSnapshotPathSchema = z.string().endsWith(".html").brand<"HtmlSnapshotPath">();
 export type HtmlSnapshotPath = z.infer<typeof HtmlSnapshotPathSchema>;
 
-export const CanonicalSnapshotPathSchema = z.string().endsWith(".md").brand<"CanonicalSnapshotPath">();
+export const CanonicalSnapshotPathSchema = z
+  .string()
+  .endsWith(".md")
+  .brand<"CanonicalSnapshotPath">();
 export type CanonicalSnapshotPath = z.infer<typeof CanonicalSnapshotPathSchema>;
 
-export const OrganizationNameSchema = z.string()
+export const OrganizationNameSchema = z
+  .string()
   .transform((name: string): string => name.trim())
-  .pipe(z.string().min(1).refine((name: string): boolean => !name.includes("\n")))
+  .pipe(
+    z
+      .string()
+      .min(1)
+      .refine((name: string): boolean => !name.includes("\n")),
+  )
   .brand<"OrganizationName">();
 export type OrganizationName = z.infer<typeof OrganizationNameSchema>;

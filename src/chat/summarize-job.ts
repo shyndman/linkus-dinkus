@@ -15,10 +15,11 @@ const JOB_SUMMARY_PROMPT_URL = new URL("../resources/job-summary-prompt.md", imp
 const UNAVAILABLE_SENTINEL = "UNAVAILABLE";
 const UNSTATED_FIELD_TEXT = "Not stated";
 const BULLET_LINE_PATTERN = /^[-*•]\s+\*{0,2}([^:*]+?)\*{0,2}:\s*(.+)$/;
-const MISSING_JOB_DESCRIPTION_REASON = "No stored job description is available for this job listing.";
+const MISSING_JOB_DESCRIPTION_REASON =
+  "No stored job description is available for this job listing.";
 const SUMMARIZE_JOB_FUNCTION_ID = "summarize-job";
 
-export type JobSummaryResult =
+type JobSummaryResult =
   | Readonly<{ state: "ok"; bullets: readonly SummaryBullet[] }>
   | Readonly<{ state: "unavailable"; reason: string }>
   | Readonly<{ state: "error"; reason: string }>;
@@ -41,10 +42,12 @@ export function parseSummaryBullets(rawText: string): readonly SummaryBullet[] |
   const bullets: SummaryBullet[] = [];
   for (const line of trimmed.split(/\r?\n/)) {
     const match = BULLET_LINE_PATTERN.exec(line.trim());
-    if (match === null) continue;
+    const rawLabel = match?.[1];
+    const rawValue = match?.[2];
+    if (rawLabel === undefined || rawValue === undefined) continue;
 
-    const label = match[1]!.trim();
-    const value = match[2]!.trim();
+    const label = rawLabel.trim();
+    const value = rawValue.trim();
     if (label.length > 0 && value.length > 0) {
       bullets.push({ label, value });
     }
@@ -156,8 +159,13 @@ export function createJobSummarizer(dependencies: JobSummarizerDependencies = {}
         organization: job.organizationName,
         title: job.title,
       });
-      const resultPromise = queue.then(() => summarizeOneJob(job, jobDescriptions, generateSummary));
-      queue = resultPromise.then(() => undefined, () => undefined);
+      const resultPromise = queue.then(() =>
+        summarizeOneJob(job, jobDescriptions, generateSummary),
+      );
+      queue = resultPromise.then(
+        () => undefined,
+        () => undefined,
+      );
       return resultPromise;
     },
   };

@@ -7,10 +7,7 @@ import { parsePageWatchArguments } from "../src/page-watch/main.ts";
 import { runJobDescriptionExtractor } from "../src/integrations/agents.ts";
 import { buildJobDescriptionDocument } from "../src/job-descriptions/schema.ts";
 import { JOB_DESCRIPTIONS_DIRECTORY_NAME } from "../src/job-descriptions/store.ts";
-import {
-  createDryRunPollContext,
-  prepareDryRunWorkspace,
-} from "../src/page-watch/dry-run.ts";
+import { createDryRunPollContext, prepareDryRunWorkspace } from "../src/page-watch/dry-run.ts";
 import { HtmlSnapshotPathSchema, WatchedUrlSchema } from "../src/page-watch/domain.ts";
 import { jobToken } from "../src/page-watch/jobs.ts";
 import { readConfigurationAndWriteTimestamp } from "../src/page-watch/run.ts";
@@ -33,7 +30,9 @@ test("parses page-watch CLI arguments", (): void => {
 test("skips Google Sheets writes, invalid-cell styling, and notifications in dry-run mode", async (): Promise<void> => {
   const toolCalls: string[] = [];
   const client = {
-    async callTool(request: Readonly<{ name: string; arguments: Readonly<Record<string, string>> }>): Promise<unknown> {
+    async callTool(
+      request: Readonly<{ name: string; arguments: Readonly<Record<string, string>> }>,
+    ): Promise<unknown> {
       toolCalls.push(request.name);
       if (request.name === "write_cells") {
         throw new Error("dry-run must not write to Google Sheets");
@@ -181,11 +180,17 @@ test("excludes production job-descriptions from dry-run copy and isolates dry-ru
     const workspace = await prepareDryRunWorkspace(sourceRoot);
     workspaceRoot = workspace.rootDirectory;
 
-    assert.equal(await pathExists(join(workspace.snapshotRoot, JOB_DESCRIPTIONS_DIRECTORY_NAME)), false);
+    assert.equal(
+      await pathExists(join(workspace.snapshotRoot, JOB_DESCRIPTIONS_DIRECTORY_NAME)),
+      false,
+    );
 
     const context = createDryRunPollContext(workspace.snapshotRoot);
     assert.equal(context.jobDescriptionExtractor.run, runJobDescriptionExtractor);
-    assert.equal(context.jobDescriptions.directory, join(workspace.snapshotRoot, JOB_DESCRIPTIONS_DIRECTORY_NAME));
+    assert.equal(
+      context.jobDescriptions.directory,
+      join(workspace.snapshotRoot, JOB_DESCRIPTIONS_DIRECTORY_NAME),
+    );
     assert.equal(await context.jobDescriptions.exists(token), false);
 
     await context.jobDescriptions.write(

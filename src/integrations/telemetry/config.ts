@@ -44,6 +44,7 @@ export function readLangfuseConfig(environmentOverride?: string): LangfuseConfig
     throw new Error(`Incomplete Langfuse configuration; missing: ${missing.join(", ")}`);
   }
 
-  const environment = environmentOverride ?? readTrimmedEnv(LANGFUSE_ENVIRONMENT_ENV) ?? DEFAULT_TRACING_ENVIRONMENT;
+  const environment =
+    environmentOverride ?? readTrimmedEnv(LANGFUSE_ENVIRONMENT_ENV) ?? DEFAULT_TRACING_ENVIRONMENT;
   return { baseUrl, publicKey, secretKey, environment };
 }

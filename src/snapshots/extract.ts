@@ -8,14 +8,18 @@ import { JudgmentResultSchema, type JudgmentResult } from "../page-watch/judgmen
 import { fail, formatSnapshotPath, pathExists, runTool } from "../runtime.ts";
 
 const JobCountSchema = z.number().int().nonnegative();
-const SNAPSHOT_STATISTICS_SCHEMA = z.strictObject({
-  jobCount: JobCountSchema,
-  jobs: z.array(ExtractedJobSchema),
-}).refine(({ jobCount, jobs }) => jobCount === jobs.length, {
-  message: "jobCount must equal the number of extracted jobs.",
-  path: ["jobCount"],
+const SNAPSHOT_STATISTICS_SCHEMA = z
+  .strictObject({
+    jobCount: JobCountSchema,
+    jobs: z.array(ExtractedJobSchema),
+  })
+  .refine(({ jobCount, jobs }) => jobCount === jobs.length, {
+    message: "jobCount must equal the number of extracted jobs.",
+    path: ["jobCount"],
+  });
+const JOB_LISTINGS_EXTRACTOR_OUTPUT_SCHEMA = SNAPSHOT_STATISTICS_SCHEMA.safeExtend({
+  markdown: z.string(),
 });
-const JOB_LISTINGS_EXTRACTOR_OUTPUT_SCHEMA = SNAPSHOT_STATISTICS_SCHEMA.safeExtend({ markdown: z.string() });
 const LEGACY_SNAPSHOT_STATISTICS_SCHEMA = z.strictObject({ jobCount: JobCountSchema });
 
 type JobListingsExtractorOutput = Readonly<z.infer<typeof JOB_LISTINGS_EXTRACTOR_OUTPUT_SCHEMA>>;
@@ -28,23 +32,39 @@ const INSPECTION_SUFFIX = ".inspection.json";
 const MARKDOWN_SUFFIX = ".md";
 const HTML_SUFFIX = ".html";
 
-function parseJobListingsExtractorOutput(stdout: string, extractorPath: string): JobListingsExtractorOutput {
+function parseJobListingsExtractorOutput(
+  stdout: string,
+  extractorPath: string,
+): JobListingsExtractorOutput {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout) as unknown;
   } catch (error: unknown) {
-    logger.error("the job listings extractor did not return JSON.", { extractorPath, error: errorDetail(error) });
-    throw new Error(`${extractorPath} did not return a JSON extraction result: ${errorDetail(error)}`);
+    logger.error("the job listings extractor did not return JSON.", {
+      extractorPath,
+      error: errorDetail(error),
+    });
+    throw new Error(
+      `${extractorPath} did not return a JSON extraction result: ${errorDetail(error)}`,
+    );
   }
   const result = JOB_LISTINGS_EXTRACTOR_OUTPUT_SCHEMA.safeParse(parsed);
   if (!result.success) {
-    logger.error("the extraction result is invalid.", { extractorPath, error: result.error.message });
-    throw new Error(`${extractorPath} returned an invalid extraction result: ${result.error.message}`);
+    logger.error("the extraction result is invalid.", {
+      extractorPath,
+      error: result.error.message,
+    });
+    throw new Error(
+      `${extractorPath} returned an invalid extraction result: ${result.error.message}`,
+    );
   }
   return result.data;
 }
 
-async function runJobListingsExtractorScript(extractorPath: string, snapshotPath: string): Promise<JobListingsExtractorOutput> {
+async function runJobListingsExtractorScript(
+  extractorPath: string,
+  snapshotPath: string,
+): Promise<JobListingsExtractorOutput> {
   const stdout = await runTool(extractorPath, [snapshotPath]);
   return parseJobListingsExtractorOutput(stdout, extractorPath);
 }
@@ -68,7 +88,9 @@ async function readSnapshotStatistics(path: string): Promise<StoredSnapshotStati
     parsed = JSON.parse(content) as unknown;
   } catch (error: unknown) {
     logger.error("snapshot statistics contain invalid JSON.", { path, error: errorDetail(error) });
-    throw new Error(`Invalid snapshot statistics in ${path}: ${errorDetail(error)}`, { cause: error });
+    throw new Error(`Invalid snapshot statistics in ${path}: ${errorDetail(error)}`, {
+      cause: error,
+    });
   }
   const current = SNAPSHOT_STATISTICS_SCHEMA.safeParse(parsed);
   if (current.success) return current.data;
@@ -81,29 +103,45 @@ async function readSnapshotStatistics(path: string): Promise<StoredSnapshotStati
 async function extractJobsFromHtml(htmlPath: string): Promise<SnapshotStatistics> {
   if (!(await pathExists(htmlPath))) throw new Error(`Snapshot does not exist: ${htmlPath}`);
   const extractorPath = join(dirname(htmlPath), "extract");
-  if (!(await pathExists(extractorPath))) throw new Error(`Job listings extractor does not exist: ${extractorPath}`);
+  if (!(await pathExists(extractorPath)))
+    throw new Error(`Job listings extractor does not exist: ${extractorPath}`);
   const output = await runJobListingsExtractorScript(extractorPath, htmlPath);
-  logger.info("derived the job inventory from a legacy snapshot with the current job listings extractor.", {
-    snapshot: basename(htmlPath),
-    jobCount: output.jobCount,
-  });
+  logger.info(
+    "derived the job inventory from a legacy snapshot with the current job listings extractor.",
+    {
+      snapshot: basename(htmlPath),
+      jobCount: output.jobCount,
+    },
+  );
   return { jobCount: output.jobCount, jobs: output.jobs };
 }
 
-async function writeSnapshotStatistics(path: string, statistics: SnapshotStatistics): Promise<void> {
+async function writeSnapshotStatistics(
+  path: string,
+  statistics: SnapshotStatistics,
+): Promise<void> {
   await writeFile(path, `${JSON.stringify(statistics)}\n`, "utf8");
 }
 
 export async function extractSnapshot(snapshotPath: string): Promise<string> {
   const startedAt = performance.now();
-  if (!(await pathExists(snapshotPath))) throw new Error(`Snapshot does not exist: ${snapshotPath}`);
-  if (extname(snapshotPath) !== ".html") throw new Error(`Snapshot must be an HTML file: ${snapshotPath}`);
+  if (!(await pathExists(snapshotPath)))
+    throw new Error(`Snapshot does not exist: ${snapshotPath}`);
+  if (extname(snapshotPath) !== ".html")
+    throw new Error(`Snapshot must be an HTML file: ${snapshotPath}`);
 
   const extractorPath = join(dirname(snapshotPath), "extract");
-  if (!(await pathExists(extractorPath))) throw new Error(`Job listings extractor does not exist: ${extractorPath}`);
-  logger.debug("running the saved job listings extractor.", { extractorPath, snapshot: basename(snapshotPath) });
+  if (!(await pathExists(extractorPath)))
+    throw new Error(`Job listings extractor does not exist: ${extractorPath}`);
+  logger.debug("running the saved job listings extractor.", {
+    extractorPath,
+    snapshot: basename(snapshotPath),
+  });
 
-  const { markdown, jobCount, jobs } = await runJobListingsExtractorScript(extractorPath, snapshotPath);
+  const { markdown, jobCount, jobs } = await runJobListingsExtractorScript(
+    extractorPath,
+    snapshotPath,
+  );
   logger.debug("job listings extractor returned canonical Markdown.", {
     bytes: Buffer.byteLength(markdown),
     jobCount,

@@ -17,7 +17,9 @@ const UINT32_RANGE = 0x1_0000_0000;
 const INTERVAL_DAYS_LOG_PRECISION = 2;
 
 function resolveSnapshotDirectory(snapshotDirectory: string): string {
-  return isAbsolute(snapshotDirectory) ? snapshotDirectory : resolve(PROJECT_ROOT, snapshotDirectory);
+  return isAbsolute(snapshotDirectory)
+    ? snapshotDirectory
+    : resolve(PROJECT_ROOT, snapshotDirectory);
 }
 
 function auditPath(snapshotDirectory: string): string {
@@ -25,29 +27,41 @@ function auditPath(snapshotDirectory: string): string {
 }
 
 /** Computes the deterministic next audit timestamp (ms) within the configured interval window for one audit cycle. */
-export function nextJobListingsExtractorAuditAt(snapshotDirectory: string, auditedAt: string): number {
+export function nextJobListingsExtractorAuditAt(
+  snapshotDirectory: string,
+  auditedAt: string,
+): number {
   const siteKey = basename(resolveSnapshotDirectory(snapshotDirectory));
   const digest = createHash(AUDIT_INTERVAL_HASH_ALGORITHM)
     .update(`${siteKey}${AUDIT_INTERVAL_HASH_SEPARATOR}${auditedAt}`)
     .digest();
   const fraction = digest.readUInt32BE(0) / UINT32_RANGE;
 
-  const minMs = APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditMinIntervalDays * MILLISECONDS_PER_DAY;
-  const maxMs = APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditMaxIntervalDays * MILLISECONDS_PER_DAY;
+  const minMs =
+    APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditMinIntervalDays * MILLISECONDS_PER_DAY;
+  const maxMs =
+    APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditMaxIntervalDays * MILLISECONDS_PER_DAY;
   const intervalMs = Math.round(minMs + fraction * (maxMs - minMs));
 
   return Date.parse(auditedAt) + intervalMs;
 }
 
 // Pages without an audit timestamp require one audit before the interval starts.
-export async function jobListingsExtractorAuditDue(snapshotDirectory: string, now: number = Date.now()): Promise<boolean> {
+export async function jobListingsExtractorAuditDue(
+  snapshotDirectory: string,
+  now: number = Date.now(),
+): Promise<boolean> {
   const path = auditPath(snapshotDirectory);
 
   try {
     const auditedAt = z.iso.datetime().parse((await readFile(path, "utf8")).trim());
     const nextAuditAtMs = nextJobListingsExtractorAuditAt(snapshotDirectory, auditedAt);
     const due = now >= nextAuditAtMs;
-    const intervalDays = Number(((nextAuditAtMs - Date.parse(auditedAt)) / MILLISECONDS_PER_DAY).toFixed(INTERVAL_DAYS_LOG_PRECISION));
+    const intervalDays = Number(
+      ((nextAuditAtMs - Date.parse(auditedAt)) / MILLISECONDS_PER_DAY).toFixed(
+        INTERVAL_DAYS_LOG_PRECISION,
+      ),
+    );
 
     logger.debug("read the job listings extractor audit schedule.", {
       auditedAt,
@@ -62,7 +76,10 @@ export async function jobListingsExtractorAuditDue(snapshotDirectory: string, no
       return true;
     }
 
-    logger.error("could not read the job listings extractor audit schedule.", { path, error: errorDetail(error) });
+    logger.error("could not read the job listings extractor audit schedule.", {
+      path,
+      error: errorDetail(error),
+    });
     throw error;
   }
 }
@@ -81,7 +98,10 @@ export async function recordJobListingsExtractorAudit(
 
     logger.debug("saved the successful job listings extractor audit time.", { auditedAt });
   } catch (error: unknown) {
-    logger.error("could not save the job listings extractor audit time.", { path, error: errorDetail(error) });
+    logger.error("could not save the job listings extractor audit time.", {
+      path,
+      error: errorDetail(error),
+    });
     throw error;
   }
 }

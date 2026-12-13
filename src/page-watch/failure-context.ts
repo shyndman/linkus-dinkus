@@ -19,7 +19,8 @@ export type ProcessFailureContext = Readonly<{
 export function retrieveProcessFailureContext(
   environment: NodeJS.ProcessEnv = process.env,
 ): ProcessFailureContext {
-  const logPath = environment.PAGE_WATCH_LOG_FILE ?? resolve(PROJECT_ROOT, "snapshots", "page-watch.log");
+  const logPath =
+    environment.PAGE_WATCH_LOG_FILE ?? resolve(PROJECT_ROOT, "snapshots", "page-watch.log");
   const metadata = {
     name: "Linkus Dinkus",
     exitStatus: environment.PAGE_WATCH_EXIT_STATUS ?? null,
@@ -37,7 +38,10 @@ export function retrieveProcessFailureContext(
       const count = readSync(descriptor, bytes, 0, bytes.length, start);
       // Skip a partial UTF-8 character at the start of a bounded excerpt.
       let first = 0;
-      while (first < count && (bytes[first]! & 0xc0) === 0x80) first += 1;
+      for (; first < count; first += 1) {
+        const byte = bytes[first];
+        if (byte === undefined || (byte & 0xc0) !== 0x80) break;
+      }
       text = bytes.subarray(first, count).toString("utf8");
     } finally {
       closeSync(descriptor);

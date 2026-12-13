@@ -1,9 +1,4 @@
-export type TelegramEntityType =
-  | "bold"
-  | "italic"
-  | "code"
-  | "text_link"
-  | "expandable_blockquote";
+export type TelegramEntityType = "bold" | "italic" | "code" | "text_link" | "expandable_blockquote";
 
 export type TelegramMessageEntity = Readonly<{
   type: TelegramEntityType;
@@ -58,9 +53,11 @@ export type CallbackMessageButton = Readonly<{
 
 export type CallbackMessage = Readonly<{
   id: number;
-  replyMarkup: Readonly<{
-    inlineKeyboard: readonly (readonly CallbackMessageButton[])[];
-  }> | undefined;
+  replyMarkup:
+    | Readonly<{
+        inlineKeyboard: readonly (readonly CallbackMessageButton[])[];
+      }>
+    | undefined;
 }>;
 
 export type BookmarkCallback = Readonly<{
@@ -81,7 +78,9 @@ export class Bot {
   on(event: "callback_query", handler: (context: BookmarkCallback) => Promise<void>): this;
   onStart(handler: () => void): this;
   onError(handler: (context: Readonly<{ error: unknown }>) => void): this;
-  start(options: Readonly<{ allowedUpdates: readonly ["callback_query"]; dropPendingUpdates: false }>): Promise<unknown>;
+  start(
+    options: Readonly<{ allowedUpdates: readonly ["callback_query"]; dropPendingUpdates: false }>,
+  ): Promise<unknown>;
   stop(): Promise<void>;
 
   readonly api: Readonly<{

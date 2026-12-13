@@ -15,16 +15,8 @@ export {
   type OmpRunTelemetryOptions,
   type OmpTelemetryEnvironment,
 } from "./omp.ts";
-export {
-  withTelemetry,
-  type TelemetryOptions,
-} from "./runtime.ts";
-export {
-  flushScores,
-  recordScore,
-  type LangfuseScoreInput,
-  type ScoreDataType,
-} from "./scores.ts";
+export { withTelemetry, type TelemetryOptions } from "./runtime.ts";
+export { flushScores, recordScore, type LangfuseScoreInput, type ScoreDataType } from "./scores.ts";
 export {
   buildActiveTraceContextMeta,
   getActiveObservationId,

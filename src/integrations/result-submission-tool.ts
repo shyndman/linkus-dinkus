@@ -8,7 +8,7 @@ import type { ZodType } from "zod";
 import { errorDetail, logger, type LogFields } from "../logger.ts";
 import { writeTextFileAtomically } from "../runtime.ts";
 
-export type ResultToolDetails<TOutcome extends LogFields> = Readonly<{ submitted: true } & TOutcome>;
+type ResultToolDetails<TOutcome extends LogFields> = Readonly<{ submitted: true } & TOutcome>;
 
 export type ResultToolResponse<TOutcome extends LogFields> = Readonly<{
   content: readonly Readonly<{ type: "text"; text: string }>[];
@@ -30,23 +30,22 @@ export type ResultSubmissionToolDefinition<
   outcome: (result: TResult) => TOutcome;
 }>;
 
-export type ToolRegistrationHost<
-  TParameters,
-  TOutcome extends LogFields,
-> = Readonly<{
-  registerTool: (definition: Readonly<{
-    name: string;
-    label: string;
-    description: string;
-    parameters: TParameters;
-    approval: "write";
-    loadMode: "essential";
-    execute: (
-      toolCallId: string,
-      params: unknown,
-      signal?: AbortSignal,
-    ) => Promise<ResultToolResponse<TOutcome>>;
-  }>) => void;
+export type ToolRegistrationHost<TParameters, TOutcome extends LogFields> = Readonly<{
+  registerTool: (
+    definition: Readonly<{
+      name: string;
+      label: string;
+      description: string;
+      parameters: TParameters;
+      approval: "write";
+      loadMode: "essential";
+      execute: (
+        toolCallId: string,
+        params: unknown,
+        signal?: AbortSignal,
+      ) => Promise<ResultToolResponse<TOutcome>>;
+    }>,
+  ) => void;
 }>;
 
 async function writeSubmittedResultFile<TResult, TOutcome extends LogFields>(
@@ -85,11 +84,7 @@ async function writeSubmittedResultFile<TResult, TOutcome extends LogFields>(
  * `definition.schema`, atomically writes it to `definition.resultPathEnvVar`,
  * and records lifecycle logs.
  */
-export function registerResultSubmissionTool<
-  TParameters,
-  TResult,
-  TOutcome extends LogFields,
->(
+export function registerResultSubmissionTool<TParameters, TResult, TOutcome extends LogFields>(
   host: ToolRegistrationHost<TParameters, TOutcome>,
   definition: ResultSubmissionToolDefinition<TParameters, TResult, TOutcome>,
 ): void {

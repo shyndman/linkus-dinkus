@@ -37,16 +37,19 @@ export type OmpTelemetryEnvironment = Readonly<{
  * Registers a per-run route with the active OTLP proxy and builds the child process
  * environment variables required for `omp` to export spans under the active trace.
  */
-export function prepareOmpTelemetryEnvironment(options: OmpRunTelemetryOptions): OmpTelemetryEnvironment {
+export function prepareOmpTelemetryEnvironment(
+  options: OmpRunTelemetryOptions,
+): OmpTelemetryEnvironment {
   const runtime = getActiveTelemetryRuntime();
   if (runtime === undefined) {
     return { env: {}, getRootSpanId: (): undefined => undefined, release: (): void => {} };
   }
 
   const activeSpanContext = trace.getActiveSpan()?.spanContext();
-  const validContext = activeSpanContext !== undefined && isSpanContextValid(activeSpanContext)
-    ? activeSpanContext
-    : undefined;
+  const validContext =
+    activeSpanContext !== undefined && isSpanContextValid(activeSpanContext)
+      ? activeSpanContext
+      : undefined;
   const sessionId = options.sessionId ?? validContext?.traceId ?? "";
 
   const registration = runtime.proxy.registerRun({

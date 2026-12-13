@@ -128,7 +128,9 @@ export class OtlpProxy {
     const registeredRun = runId === null ? undefined : this.runs.get(runId);
 
     if (runId === null || registeredRun === undefined) {
-      logger.warn("received an OTLP batch for an unknown or expired run.", { url: request.url ?? null });
+      logger.warn("received an OTLP batch for an unknown or expired run.", {
+        url: request.url ?? null,
+      });
       response.writeHead(HTTP_NOT_FOUND).end();
       return;
     }
@@ -137,7 +139,10 @@ export class OtlpProxy {
     try {
       decorated = await decodeAndDecorateRequest(request, registeredRun);
     } catch (error: unknown) {
-      logger.error("could not decode an incoming OTLP trace batch from omp.", { runId, error: errorDetail(error) });
+      logger.error("could not decode an incoming OTLP trace batch from omp.", {
+        runId,
+        error: errorDetail(error),
+      });
       response.writeHead(HTTP_BAD_REQUEST).end();
       return;
     }
@@ -199,7 +204,8 @@ async function decodeAndDecorateRequest(
   registeredRun: RegisteredRun,
 ): Promise<Uint8Array> {
   const rawBody = await readRequestBody(request, MAX_REQUEST_BYTES);
-  const isGzip = request.headers["content-encoding"]?.toLowerCase().includes(GZIP_ENCODING) ?? false;
+  const isGzip =
+    request.headers["content-encoding"]?.toLowerCase().includes(GZIP_ENCODING) ?? false;
   const payload = isGzip ? gunzipSync(rawBody) : rawBody;
   return decorateOtlpTraceRequest(payload, registeredRun.decoration, registeredRun.capture);
 }

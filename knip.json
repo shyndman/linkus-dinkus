@@ -1,0 +1,31 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/bookmarks/telegram.ts",
+    "src/chat/quip.ts",
+    "src/integrations/check-omp-extensions.ts",
+    "src/integrations/run-omp-with-styled-output.ts",
+    "src/integrations/telemetry/index.ts",
+    "src/job-descriptions/cli.ts",
+    "src/page-watch/main.ts",
+    "src/page-watch/notify-failure.ts",
+    "src/page-watch/record-result.ts",
+    "src/page-watch/url-state.ts",
+    "src/page-watch/view.ts",
+    "src/snapshots/capture.ts",
+    "src/snapshots/compare.ts",
+    "src/snapshots/create-draft.ts",
+    "src/snapshots/extract.ts",
+    ".omp/extensions/*.ts",
+    "test/*.test.ts"
+  ],
+  "project": ["src/**/*.{ts,js}", "test/**/*.ts", ".omp/**/*.ts"],
+  "ignoreDependencies": [
+    "cheerio",
+    "defuddle",
+    "@oh-my-pi/pi-coding-agent",
+    "@commitlint/cli",
+    "@types/json-schema"
+  ],
+  "ignoreBinaries": ["omp"]
+}

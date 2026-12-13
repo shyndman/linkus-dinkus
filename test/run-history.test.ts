@@ -68,17 +68,25 @@ test("RunHistoryStore persists runs, page checks, and LLM calls", () => {
     store.close();
 
     const reader = new DatabaseSync(dbPath);
-    const run = reader.prepare("SELECT * FROM runs WHERE id = ?").get("run-1") as Record<string, unknown>;
+    const run = reader.prepare("SELECT * FROM runs WHERE id = ?").get("run-1") as Record<
+      string,
+      unknown
+    >;
     assert.equal(run.page_count, 1);
     assert.equal(run.failed_count, 1);
 
-    const check = reader.prepare("SELECT * FROM page_checks WHERE run_id = ?").get("run-1") as Record<string, unknown>;
+    const check = reader
+      .prepare("SELECT * FROM page_checks WHERE run_id = ?")
+      .get("run-1") as Record<string, unknown>;
     assert.equal(check.slug, "example-com-careers");
     assert.equal(check.incident_active, 1);
     assert.equal(check.error_message, "Timed out waiting for selector");
     assert.match(String(check.error_stack), /watch-urls\.ts/);
 
-    const llm = reader.prepare("SELECT * FROM llm_calls WHERE run_id = ?").get("run-1") as Record<string, unknown>;
+    const llm = reader.prepare("SELECT * FROM llm_calls WHERE run_id = ?").get("run-1") as Record<
+      string,
+      unknown
+    >;
     assert.equal(llm.purpose, "wrap-up");
     assert.equal(llm.input_tokens, 120);
     assert.equal(llm.output_tokens, 45);

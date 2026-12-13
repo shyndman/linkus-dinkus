@@ -44,7 +44,10 @@ const registerVercelAiSdkTelemetryOnce = once((): void => {
  * Initializes Langfuse OpenTelemetry tracing and the local `omp` OTLP proxy for the duration
  * of `fn`, failing open if startup or shutdown encounters an error.
  */
-export async function withTelemetry<T>(options: TelemetryOptions, fn: () => Promise<T>): Promise<T> {
+export async function withTelemetry<T>(
+  options: TelemetryOptions,
+  fn: () => Promise<T>,
+): Promise<T> {
   if (telemetryRuntimeStorage.getStore() !== undefined) {
     logger.debug("Langfuse telemetry is already active in this async context; reusing runtime.");
     return fn();
@@ -117,7 +120,9 @@ async function runShutdownStep(operation: Promise<void>, label: string): Promise
     const outcome = await raceWithTimeout(operation, SHUTDOWN_TIMEOUT_MS);
 
     if (outcome.status === "timed-out") {
-      logger.error(`${label} timed out during telemetry shutdown.`, { timeoutMs: SHUTDOWN_TIMEOUT_MS });
+      logger.error(`${label} timed out during telemetry shutdown.`, {
+        timeoutMs: SHUTDOWN_TIMEOUT_MS,
+      });
     }
   } catch (error: unknown) {
     logger.error(`${label} failed during telemetry shutdown.`, { error: errorDetail(error) });

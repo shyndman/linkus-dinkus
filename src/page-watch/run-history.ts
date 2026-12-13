@@ -29,12 +29,7 @@ const MIGRATION_FILENAME_PATTERN = /^(\d+)_.*\.sql$/;
 export type PageCheckOutcome = "unchanged" | "changed" | "initial" | "failed";
 
 /** Logical purpose of an LLM invocation recorded for metrics and dashboard breakdowns. */
-export type LlmCallPurpose =
-  | "schedule"
-  | "extractor"
-  | "judge"
-  | "zero-job-inspection"
-  | "wrap-up";
+export type LlmCallPurpose = "schedule" | "extractor" | "judge" | "zero-job-inspection" | "wrap-up";
 
 /** Persisted record of a single Page check within a Run. */
 export type PageCheckHistoryEntry = Readonly<{
@@ -96,7 +91,11 @@ function latestSchemaVersion(migrationsDir: string): number {
   return latest;
 }
 
-function verifySchemaVersion(database: DatabaseSync, databasePath: string, expectedVersion: number): void {
+function verifySchemaVersion(
+  database: DatabaseSync,
+  databasePath: string,
+  expectedVersion: number,
+): void {
   const versionRow = database.prepare("PRAGMA user_version").get() as { user_version: number };
   const currentVersion = versionRow.user_version;
 
@@ -117,9 +116,7 @@ export function extractPageLogExcerpt(
 
   try {
     const raw = readFileSync(logFilePath, "utf8").replaceAll(ANSI_ESCAPE_PATTERN, "");
-    const matchingLines = raw
-      .split("\n")
-      .filter((line) => line.includes(siteNeedle));
+    const matchingLines = raw.split("\n").filter((line) => line.includes(siteNeedle));
 
     if (matchingLines.length === 0) {
       return null;
@@ -148,7 +145,9 @@ export class RunHistoryStore {
     migrationsDir: string = MIGRATIONS_DIRECTORY,
   ) {
     if (!existsSync(databasePath)) {
-      throw new Error(`Run-history database does not exist at ${databasePath}. Run bin/migrate-db first.`);
+      throw new Error(
+        `Run-history database does not exist at ${databasePath}. Run bin/migrate-db first.`,
+      );
     }
 
     const expectedVersion = latestSchemaVersion(migrationsDir);
@@ -249,7 +248,9 @@ export function getSharedRunHistoryStore(): RunHistoryStore {
   return sharedStore;
 }
 
-export function recordLlmCallBestEffort(entry: Omit<LlmCallHistoryEntry, "runId" | "createdAt">): void {
+export function recordLlmCallBestEffort(
+  entry: Omit<LlmCallHistoryEntry, "runId" | "createdAt">,
+): void {
   const runId = process.env[RUN_ID_ENVIRONMENT_VARIABLE]?.trim();
   if (!runId) {
     return;

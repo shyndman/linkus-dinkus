@@ -24,7 +24,8 @@ const CHANGE_JUDGE_QUESTIONS = {
       "Does the change shown in `canonical_markdown_diff` satisfy the condition in `notification_trigger`? Note that in a unified diff, if the exact same job listing appears on both a `-` line and a `+` line, it was only reordered/moved and is NOT a newly added listing. However, a change to an existing job's location (such as changing city or remote/hybrid status) DOES count as a match.",
     criteria: {
       true: "The diff introduces at least one genuinely new job listing (a `+` line for a job that was not already present on a `-` line), OR changes the location of an existing job listing.",
-      false: "No genuinely new job listing was added and no job location changed — for example, only removals, a listing moved/reordered (same job on both `-` and `+`), pagination shifts when total open jobs decreased, formatting/URL tracking tweaks, non-location edits, or unrelated prose changes.",
+      false:
+        "No genuinely new job listing was added and no job location changed — for example, only removals, a listing moved/reordered (same job on both `-` and `+`), pagination shifts when total open jobs decreased, formatting/URL tracking tweaks, non-location edits, or unrelated prose changes.",
     },
   },
   looks_like_extraction_failure: {
@@ -109,7 +110,9 @@ export async function runChangeJudge(
 
     const resolvedModelId = (result.response as { modelId?: string } | undefined)?.modelId;
     generation.update({
-      ...(resolvedModelId !== undefined && resolvedModelId.length > 0 ? { model: resolvedModelId } : {}),
+      ...(resolvedModelId !== undefined && resolvedModelId.length > 0
+        ? { model: resolvedModelId }
+        : {}),
       output: result.answers,
       usageDetails: {
         input: result.usage.inputTokens ?? 0,
