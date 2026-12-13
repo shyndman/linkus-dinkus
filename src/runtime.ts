@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { access, mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,9 @@ import { errorDetail, logger } from "./logger.ts";
 
 const MAX_TOOL_OUTPUT_BYTES = 50 * 1024 * 1024;
 const ATOMIC_WRITE_TEMP_SUFFIX_BYTES = 4;
+const URL_LOG_TAG_LENGTH = 3;
+const URL_LOG_TAG_RADIX = 26;
+const LOWERCASE_A_CODE_POINT = 97;
 const URL_SLUG_OPTIONS = {
   customReplacements: [["&", " "]],
   decamelize: false,
@@ -95,14 +98,31 @@ export function formatSnapshotPath(targetPath: string): string {
   return relativePath;
 }
 
-export async function getUrlSnapshotDirectory(
-  url: string,
-  snapshotRoot: string = DEFAULT_SNAPSHOTS_ROOT,
-): Promise<string> {
+export function urlSlug(url: string): string {
   const slug = slugify(url, URL_SLUG_OPTIONS);
   if (slug.length === 0) {
     throw new Error(`could not create a snapshot directory slug for ${url}`);
   }
+  return slug;
+}
+
+/** Derives a deterministic 3-letter log tag from a watched URL for concise concurrent log correlation. */
+export function urlLogTag(url: string): string {
+  const digest = createHash("sha256").update(url).digest();
+  let value = digest.readUInt32BE(0) % URL_LOG_TAG_RADIX ** URL_LOG_TAG_LENGTH;
+  const letters = Array.from({ length: URL_LOG_TAG_LENGTH }, (): string => {
+    const letter = String.fromCodePoint(LOWERCASE_A_CODE_POINT + (value % URL_LOG_TAG_RADIX));
+    value = Math.floor(value / URL_LOG_TAG_RADIX);
+    return letter;
+  });
+  return letters.reverse().join("");
+}
+
+export async function getUrlSnapshotDirectory(
+  url: string,
+  snapshotRoot: string = DEFAULT_SNAPSHOTS_ROOT,
+): Promise<string> {
+  const slug = urlSlug(url);
 
   const snapshotDirectory = resolve(snapshotRoot, slug);
   logger.debug("mapped the watched page to its snapshot directory.", {

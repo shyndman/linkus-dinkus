@@ -16,7 +16,7 @@ import { errorDetail, logger } from "../logger.ts";
 import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT } from "../runtime.ts";
 
 const RUN_HISTORY_FILENAME = "page-watch.sqlite";
-export const RUN_ID_ENVIRONMENT_VARIABLE = "PAGE_WATCH_RUN_ID";
+const RUN_ID_ENVIRONMENT_VARIABLE = "PAGE_WATCH_RUN_ID";
 const DEFAULT_RUN_HISTORY_PATH = join(DEFAULT_SNAPSHOTS_ROOT, RUN_HISTORY_FILENAME);
 const MIGRATIONS_DIRECTORY = join(PROJECT_ROOT, "migrations");
 
@@ -105,6 +105,11 @@ function verifySchemaVersion(
       `Run-history database schema version mismatch at ${databasePath}: found ${currentVersion}, expected ${expectedVersion}. Run bin/migrate-db.`,
     );
   }
+}
+
+/** Reads lines matching `siteNeedle` from `PAGE_WATCH_LOG_FILE`, stripping ANSI escape sequences. */
+export function readPageLogExcerpt(siteNeedle: string): string | null {
+  return extractPageLogExcerpt(process.env.PAGE_WATCH_LOG_FILE, siteNeedle);
 }
 
 export function extractPageLogExcerpt(
@@ -241,7 +246,7 @@ export class RunHistoryStore {
 
 let sharedStore: RunHistoryStore | null = null;
 
-export function getSharedRunHistoryStore(): RunHistoryStore {
+function getSharedRunHistoryStore(): RunHistoryStore {
   if (sharedStore === null) {
     sharedStore = new RunHistoryStore();
   }
@@ -249,11 +254,47 @@ export function getSharedRunHistoryStore(): RunHistoryStore {
   return sharedStore;
 }
 
+function activeRunId(): string | null {
+  const runId = process.env[RUN_ID_ENVIRONMENT_VARIABLE]?.trim();
+  return runId ? runId : null;
+}
+
+export function recordPageCheckBestEffort(entry: Omit<PageCheckHistoryEntry, "runId">): void {
+  const runId = activeRunId();
+  if (runId === null) {
+    return;
+  }
+
+  try {
+    getSharedRunHistoryStore().recordPageCheck({ ...entry, runId });
+  } catch (error: unknown) {
+    logger.warn("could not record page check in run history.", {
+      url: entry.url,
+      error: errorDetail(error),
+    });
+  }
+}
+
+export function updateRunSummaryBestEffort(summary: Omit<RunSummaryUpdate, "runId">): void {
+  const runId = activeRunId();
+  if (runId === null) {
+    return;
+  }
+
+  try {
+    getSharedRunHistoryStore().updateRunSummary({ ...summary, runId });
+  } catch (error: unknown) {
+    logger.warn("could not update run summary in run history.", {
+      error: errorDetail(error),
+    });
+  }
+}
+
 export function recordLlmCallBestEffort(
   entry: Omit<LlmCallHistoryEntry, "runId" | "createdAt">,
 ): void {
-  const runId = process.env[RUN_ID_ENVIRONMENT_VARIABLE]?.trim();
-  if (!runId) {
+  const runId = activeRunId();
+  if (runId === null) {
     return;
   }
 

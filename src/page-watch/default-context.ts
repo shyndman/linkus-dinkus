@@ -39,9 +39,7 @@ export function createDefaultPollContext(): PollContext {
   return {
     pageState: {
       classify: getUrlState,
-      recordResult: async (url, result, detail): Promise<void> => {
-        await recordUrlResult(url, result, detail);
-      },
+      recordResult: (url, result, detail) => recordUrlResult(url, result, detail),
     },
     snapshots: {
       capture: async (url, renderSettleMs) =>

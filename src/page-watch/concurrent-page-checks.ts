@@ -1,35 +1,19 @@
 /** Concurrent watched-page check runner with per-URL log tagging and failure isolation. */
 
 import { APPLICATION_CONFIG } from "../config.ts";
-import { createHash } from "node:crypto";
 import { errorDetail, logger, withSiteLogTag } from "../logger.ts";
-import {
-  NotificationTriggerSchema,
-  WatchedUrlSchema,
-  type NotificationTrigger,
-  type WatchedUrl,
-} from "./domain.ts";
-import type { UrlWatchResult } from "./watch-urls.ts";
+import { urlLogTag } from "../runtime.ts";
+import type { UrlCheckInput, UrlCheckResult } from "./check-page.ts";
+import { NotificationTriggerSchema, WatchedUrlSchema } from "./domain.ts";
+import type { UrlWatchResult } from "./evaluate-page.ts";
 
-const URL_LOG_TAG_LENGTH = 3;
-const URL_LOG_TAG_RADIX = 26;
-const LOWERCASE_A_CODE_POINT = 97;
+type UrlCheckRunner = (input: UrlCheckInput) => Promise<UrlCheckResult>;
 
-export type UrlCheckInput = Readonly<{
-  notificationTrigger: NotificationTrigger;
-  pageCount: number;
-  pageNumber: number;
-  url: WatchedUrl;
-}>;
-export type UrlCheckResult =
-  | Readonly<{ state: "success"; result: UrlWatchResult }>
-  | Readonly<{ state: "unresolved"; error: string }>
-  | Readonly<{ state: "failure"; error: string; recordError: string | null }>;
-export type UrlCheckRunner = (input: UrlCheckInput) => Promise<UrlCheckResult>;
 export type PageFailureDetail = Readonly<{
   url: string;
   error: string;
 }>;
+
 export type ConcurrentPageCheckResult = Readonly<{
   results: readonly UrlWatchResult[];
   failures: readonly string[];
@@ -38,6 +22,7 @@ export type ConcurrentPageCheckResult = Readonly<{
   unresolvedPages: readonly PageFailureDetail[];
   failedPages: readonly PageFailureDetail[];
 }>;
+
 type ConcurrentPageCheckInput = Readonly<{
   notificationTrigger: string;
   urls: readonly string[];
@@ -72,18 +57,6 @@ export async function runConcurrentPageChecks(
   await Promise.all(Array.from({ length: checkCount }, runNext));
 
   return collectPageCheckOutcomes(input.urls, outcomes);
-}
-
-/** Derives a deterministic 3-letter log tag from a watched URL for concise concurrent log correlation. */
-export function urlLogTag(url: string): string {
-  const digest = createHash("sha256").update(url).digest();
-  let value = digest.readUInt32BE(0) % URL_LOG_TAG_RADIX ** URL_LOG_TAG_LENGTH;
-  const letters = Array.from({ length: URL_LOG_TAG_LENGTH }, (): string => {
-    const letter = String.fromCodePoint(LOWERCASE_A_CODE_POINT + (value % URL_LOG_TAG_RADIX));
-    value = Math.floor(value / URL_LOG_TAG_RADIX);
-    return letter;
-  });
-  return letters.reverse().join("");
 }
 
 async function runPageCheck(
