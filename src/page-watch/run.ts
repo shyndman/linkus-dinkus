@@ -567,15 +567,13 @@ export async function runPageWatch(
       const summary = await executeTracedPageWatch(options, (partialSummary): void => {
         pollSpan.update({ output: partialSummary });
       });
-      pollSpan.update({
-        output: summary,
-        ...(summary.failedCount === 0 && summary.unresolvedCount > 0
-          ? {
-              level: "WARNING",
-              statusMessage: `${summary.unresolvedCount} unresolved page(s): ${summary.unresolvedPages.map((p) => p.url).join(", ")}`,
-            }
-          : {}),
-      });
+      pollSpan.update({ output: summary });
+      if (summary.failedCount === 0 && summary.unresolvedCount > 0) {
+        pollSpan.update({
+          level: "WARNING",
+          statusMessage: `${summary.unresolvedCount} unresolved page(s): ${summary.unresolvedPages.map((p) => p.url).join(", ")}`,
+        });
+      }
     },
   );
 }
@@ -709,10 +707,10 @@ async function syncPollSchedule(pollFrequency: string, snapshotRoot: string): Pr
         pollFrequency,
         createPollFrequencyDependencies(snapshotRoot),
       );
-      span.update({
-        output: { changed },
-        ...(changed ? { level: "DEFAULT" } : {}),
-      });
+      span.update({ output: { changed } });
+      if (changed) {
+        span.update({ level: "DEFAULT" });
+      }
     },
   );
 }
