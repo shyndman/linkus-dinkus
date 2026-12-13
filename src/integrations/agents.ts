@@ -184,7 +184,7 @@ export async function runJobListingsExtractor(task: JobListingsExtractorTask): P
   logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
 }
 
-export function buildJobListingsExtractorPrompt(task: JobListingsExtractorTask): string {
+function buildJobListingsExtractorPrompt(task: JobListingsExtractorTask): string {
   const contract =
     task.reason === "organization-name"
       ? ""
@@ -270,7 +270,7 @@ export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise
   });
 }
 
-export function buildZeroJobInspectionPrompt(task: ZeroJobInspectionTask): string {
+function buildZeroJobInspectionPrompt(task: ZeroJobInspectionTask): string {
   return `${ZERO_JOB_INSPECTION_INSTRUCTIONS}
 Task: ${JSON.stringify(task)}`;
 }

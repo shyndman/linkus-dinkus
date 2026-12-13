@@ -202,7 +202,8 @@ async function deliverSummaryOutcome(
   stateMap: Map<string, JobCardButtonState>,
 ): Promise<SummarizeCallbackOutcome> {
   const result = await dependencies.summarizer.summarize(job);
-  const chatId = context.chatId!;
+  const chatId = context.chatId;
+  if (chatId === undefined) throw new Error("Bookmark summary callback is missing chatId.");
   const replyParameters =
     context.message !== undefined ? { message_id: context.message.id } : undefined;
   const message =
@@ -218,39 +219,56 @@ async function deliverSummaryOutcome(
     ...(replyParameters !== undefined ? { reply_parameters: replyParameters } : {}),
   });
 
+  const { organizationName: organization, title } = job;
   if (result.state === "ok") {
     await applyCardMarkup(context, token, stateMap, { summarize: "none" });
-    logger.info("sent the job summary reply.", {
-      organization: job.organizationName,
-      title: job.title,
-    });
-    return {
-      state: "ok",
-      organization: job.organizationName,
-      title: job.title,
-      bulletCount: result.bullets.length,
-    };
+    logger.info("sent the job summary reply.", { organization, title });
+    return { state: "ok", organization, title, bulletCount: result.bullets.length };
   }
 
-  if (result.state === "unavailable") {
-    await applyCardMarkup(context, token, stateMap, { summarize: "none" });
-    logger.warn("removed summarize button for unavailable job description.", { title: job.title });
-    return {
-      state: "unavailable",
-      organization: job.organizationName,
-      title: job.title,
-      reason: result.reason,
-    };
-  }
-
-  await applyCardMarkup(context, token, stateMap, { summarize: "retry" });
-  logger.warn("replied with a job summary error.", { title: job.title, state: result.state });
+  const nextState = result.state === "unavailable" ? "none" : "retry";
+  await applyCardMarkup(context, token, stateMap, { summarize: nextState });
+  logger.warn(
+    result.state === "unavailable"
+      ? "removed summarize button for unavailable job description."
+      : "replied with a job summary error.",
+    { title, state: result.state },
+  );
   return {
-    state: "error",
-    organization: job.organizationName,
-    title: job.title,
+    state: result.state === "unavailable" ? "unavailable" : "error",
+    organization,
+    title,
     reason: result.reason,
   };
+}
+
+async function lookupJobForSummary(
+  context: BookmarkCallback,
+  token: string,
+  dependencies: CallbackHandlerDependencies,
+  stateMap: Map<string, JobCardButtonState>,
+): Promise<{ job: JobIdentity } | { outcome: SummarizeCallbackOutcome }> {
+  let job: JobIdentity | null;
+  try {
+    job = await dependencies.store.lookup(token);
+  } catch (error: unknown) {
+    const detail = errorDetail(error);
+    logger.error("could not look up the job for summarization.", { token, error: detail });
+    await context.answer({
+      text: "Could not load this posting. Please try again.",
+      show_alert: true,
+    });
+    return { outcome: { state: "error", reason: detail } };
+  }
+
+  if (job === null) {
+    const reason = "This job listing is not available to summarize.";
+    await context.answer({ text: reason, show_alert: true });
+    await applyCardMarkup(context, token, stateMap, { summarize: "none" });
+    return { outcome: { state: "unavailable", reason } };
+  }
+
+  return { job };
 }
 
 async function handleSummarizeCallback(
@@ -265,27 +283,12 @@ async function handleSummarizeCallback(
     return { state: "in-flight", reason: "Summarization already in flight." };
   }
 
-  let job: JobIdentity | null;
-  try {
-    job = await dependencies.store.lookup(token);
-  } catch (error: unknown) {
-    const detail = errorDetail(error);
-    logger.error("could not look up the job for summarization.", { token, error: detail });
-    await context.answer({
-      text: "Could not load this posting. Please try again.",
-      show_alert: true,
-    });
-    return { state: "error", reason: detail };
+  const lookup = await lookupJobForSummary(context, token, dependencies, stateMap);
+  if ("outcome" in lookup) {
+    return lookup.outcome;
   }
 
-  if (job === null) {
-    const reason = "This job listing is not available to summarize.";
-    await context.answer({ text: reason, show_alert: true });
-    await applyCardMarkup(context, token, stateMap, { summarize: "none" });
-    return { state: "unavailable", reason };
-  }
-
-  const resolvedJob = job;
+  const resolvedJob = lookup.job;
   inFlightSummaries.add(token);
   await context.answer({ text: "Summarizing job description…", show_alert: false });
   await applyCardMarkup(context, token, stateMap, { summarize: "running" });
@@ -330,6 +333,89 @@ async function lookupCallbackSessionId(
   }
 }
 
+async function recordBookmarkToggleTrace(
+  span: { update: (patch: Record<string, unknown>) => unknown },
+  context: BookmarkCallback,
+  action: "save" | "unsave",
+  token: string,
+  sessionId: string | undefined,
+  store: CallbackHandlerDependencies["store"],
+  stateMap: Map<string, JobCardButtonState>,
+): Promise<void> {
+  const toggleOutcome = await handleBookmarkToggle(context, action, token, store, stateMap);
+  span.update({
+    output: toggleOutcome,
+    ...(toggleOutcome.outcome === "error"
+      ? { level: "ERROR", statusMessage: toggleOutcome.error }
+      : toggleOutcome.outcome === "unavailable"
+        ? { level: "WARNING", statusMessage: "This posting is no longer tracked." }
+        : {}),
+  });
+
+  if (
+    sessionId !== undefined &&
+    ((action === "save" && toggleOutcome.outcome === "saved") ||
+      (action === "unsave" && toggleOutcome.outcome === "removed"))
+  ) {
+    const comment =
+      toggleOutcome.organization !== undefined && toggleOutcome.title !== undefined
+        ? `${toggleOutcome.organization}: ${toggleOutcome.title}`
+        : undefined;
+    recordScore({
+      id: `bookmark:${token}`,
+      traceId: sessionId,
+      name: "bookmark-interest",
+      dataType: "BOOLEAN",
+      value: action === "save" ? 1 : 0,
+      ...(comment !== undefined ? { comment } : {}),
+    });
+    await flushScores();
+  }
+}
+
+async function dispatchCallbackWithinTrace(
+  span: { update: (patch: Record<string, unknown>) => unknown },
+  context: BookmarkCallback,
+  action: CallbackAction,
+  token: string,
+  sessionId: string | undefined,
+  dependencies: CallbackHandlerDependencies,
+  inFlightSummaries: Set<string>,
+  stateMap: Map<string, JobCardButtonState>,
+): Promise<void> {
+  if (action === "save" || action === "unsave") {
+    await recordBookmarkToggleTrace(
+      span,
+      context,
+      action,
+      token,
+      sessionId,
+      dependencies.store,
+      stateMap,
+    );
+    return;
+  }
+
+  const summaryOutcome = await handleSummarizeCallback(
+    context,
+    token,
+    dependencies,
+    inFlightSummaries,
+    stateMap,
+  );
+  span.update({
+    output: summaryOutcome,
+    ...(summaryOutcome.state === "error"
+      ? { level: "ERROR", statusMessage: summaryOutcome.reason }
+      : summaryOutcome.state === "unavailable" || summaryOutcome.state === "in-flight"
+        ? {
+            level: "WARNING",
+            statusMessage: summaryOutcome.reason ?? "Summarization already in flight.",
+          }
+        : {}),
+  });
+}
+
 export function createBookmarkCallbackHandler(
   dependencies: CallbackHandlerDependencies,
 ): (context: BookmarkCallback) => Promise<void> {
@@ -338,18 +424,20 @@ export function createBookmarkCallbackHandler(
 
   return async (context): Promise<void> => {
     const match = CALLBACK_PATTERN.exec(context.data);
+    const rawAction = match?.[1];
+    const token = match?.[2];
     if (
       context.chatId === undefined ||
       !dependencies.allowedChatIds.includes(String(context.chatId)) ||
-      match === null
+      rawAction === undefined ||
+      token === undefined
     ) {
       logger.warn("rejected a Telegram callback.", { chatId: context.chatId ?? null });
       await context.answer({ text: "This action is not available.", show_alert: true });
       return;
     }
 
-    const action = match[1] as CallbackAction;
-    const token = match[2]!;
+    const action = rawAction as CallbackAction;
     const traceName = CALLBACK_TRACE_NAMES[action];
     const sessionId = await lookupCallbackSessionId(dependencies.store, token);
 
@@ -360,65 +448,17 @@ export function createBookmarkCallbackHandler(
         input: { action, token, chatId: context.chatId },
         metadata: { action, token },
       },
-      async (span): Promise<void> => {
-        if (action === "save" || action === "unsave") {
-          const toggleOutcome = await handleBookmarkToggle(
-            context,
-            action,
-            token,
-            dependencies.store,
-            stateMap,
-          );
-          span.update({
-            output: toggleOutcome,
-            ...(toggleOutcome.outcome === "error"
-              ? { level: "ERROR", statusMessage: toggleOutcome.error }
-              : toggleOutcome.outcome === "unavailable"
-                ? { level: "WARNING", statusMessage: "This posting is no longer tracked." }
-                : {}),
-          });
-
-          if (
-            sessionId !== undefined &&
-            ((action === "save" && toggleOutcome.outcome === "saved") ||
-              (action === "unsave" && toggleOutcome.outcome === "removed"))
-          ) {
-            const comment =
-              toggleOutcome.organization !== undefined && toggleOutcome.title !== undefined
-                ? `${toggleOutcome.organization}: ${toggleOutcome.title}`
-                : undefined;
-            recordScore({
-              id: `bookmark:${token}`,
-              traceId: sessionId,
-              name: "bookmark-interest",
-              dataType: "BOOLEAN",
-              value: action === "save" ? 1 : 0,
-              ...(comment !== undefined ? { comment } : {}),
-            });
-            await flushScores();
-          }
-          return;
-        }
-
-        const summaryOutcome = await handleSummarizeCallback(
+      (span): Promise<void> =>
+        dispatchCallbackWithinTrace(
+          span,
           context,
+          action,
           token,
+          sessionId,
           dependencies,
           inFlightSummaries,
           stateMap,
-        );
-        span.update({
-          output: summaryOutcome,
-          ...(summaryOutcome.state === "error"
-            ? { level: "ERROR", statusMessage: summaryOutcome.reason }
-            : summaryOutcome.state === "unavailable" || summaryOutcome.state === "in-flight"
-              ? {
-                  level: "WARNING",
-                  statusMessage: summaryOutcome.reason ?? "Summarization already in flight.",
-                }
-              : {}),
-        });
-      },
+        ),
     );
   };
 }
