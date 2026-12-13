@@ -15,13 +15,14 @@ import { DatabaseSync } from "node:sqlite";
 import { errorDetail, logger } from "../logger.ts";
 import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT } from "../runtime.ts";
 
-export const RUN_HISTORY_FILENAME = "page-watch.sqlite";
+const RUN_HISTORY_FILENAME = "page-watch.sqlite";
 export const RUN_ID_ENVIRONMENT_VARIABLE = "PAGE_WATCH_RUN_ID";
-export const DEFAULT_RUN_HISTORY_PATH = join(DEFAULT_SNAPSHOTS_ROOT, RUN_HISTORY_FILENAME);
-export const MIGRATIONS_DIRECTORY = join(PROJECT_ROOT, "migrations");
+const DEFAULT_RUN_HISTORY_PATH = join(DEFAULT_SNAPSHOTS_ROOT, RUN_HISTORY_FILENAME);
+const MIGRATIONS_DIRECTORY = join(PROJECT_ROOT, "migrations");
 
 const SQLITE_BUSY_TIMEOUT_MS = 5_000;
 const PAGE_LOG_EXCERPT_LIMIT_BYTES = 8 * 1024;
+// oxlint-disable-next-line no-control-regex -- intentionally stripping ANSI escape sequences from log excerpts
 const ANSI_ESCAPE_PATTERN = /\u001B\[[0-9;]*[A-Za-z]/g;
 const MIGRATION_FILENAME_PATTERN = /^(\d+)_.*\.sql$/;
 

@@ -514,7 +514,8 @@ test("decorateOtlpTraceRequest stamps traceMetadata, input, and captured submit-
     decorateOtlpTraceRequest(chatOnlyBatch, decoration, chatOnlyCapture),
   );
   const chatOnlyAgent = chatOnlyDecoded.resourceSpans[0]?.scopeSpans[0]?.spans[1];
-  assert.deepEqual(attrValue(chatOnlyAgent!.attributes, "langfuse.observation.output"), {
+  assert.ok(chatOnlyAgent !== undefined);
+  assert.deepEqual(attrValue(chatOnlyAgent.attributes, "langfuse.observation.output"), {
     case: "stringValue",
     value: "Extractor setup completed.",
   });
@@ -528,7 +529,7 @@ test("withTelemetry emits typed observations, levels, clamped metadata, W3C _met
     >;
   }>;
   const otlpSpans: JsonSpan[] = [];
-  const scoreBatches: Array<{ batch: Array<Record<string, unknown>> }> = [];
+  const scoreBatches: Array<Array<Record<string, unknown>>> = [];
 
   const mockServer = createServer((request: IncomingMessage, response: ServerResponse): void => {
     const chunks: Buffer[] = [];
@@ -575,9 +576,7 @@ test("withTelemetry emits typed observations, levels, clamped metadata, W3C _met
       }
 
       if (request.url?.startsWith("/api/public/scores")) {
-        scoreBatches.push(
-          JSON.parse(body.toString("utf8")) as { batch: Array<Record<string, unknown>> },
-        );
+        scoreBatches.push(JSON.parse(body.toString("utf8")) as Array<Record<string, unknown>>);
         response
           .writeHead(200, { "content-type": "application/json" })
           .end('{"successes":[],"errors":[]}');
@@ -646,8 +645,10 @@ test("withTelemetry emits typed observations, levels, clamped metadata, W3C _met
                         });
                         setActiveObservationOutput({ state: "matched", matchProbability: 0.91 });
                         setActiveObservationOutputIfUnset({ state: "matched" });
+                        const activeTraceId = getActiveTraceId();
+                        assert.ok(activeTraceId !== undefined);
                         recordScore({
-                          traceId: getActiveTraceId()!,
+                          traceId: activeTraceId,
                           observationId: evalObsId,
                           name: "change-match",
                           dataType: "NUMERIC",
@@ -672,38 +673,38 @@ test("withTelemetry emits typed observations, levels, clamped metadata, W3C _met
       },
     );
 
-    const jsonStringAttr = (span: JsonSpan, key: string): string | undefined =>
-      span.attributes.find((attribute) => attribute.key === key)?.value?.stringValue;
+    const jsonStringAttr = (span: JsonSpan | undefined, key: string): string | undefined =>
+      span?.attributes.find((attribute) => attribute.key === key)?.value?.stringValue;
     const byName = new Map(otlpSpans.map((span) => [span.name, span]));
-    assert.equal(jsonStringAttr(byName.get("check-page")!, "langfuse.observation.type"), "chain");
+    assert.equal(jsonStringAttr(byName.get("check-page"), "langfuse.observation.type"), "chain");
     assert.equal(
-      jsonStringAttr(byName.get("capture-snapshot")!, "langfuse.observation.type"),
+      jsonStringAttr(byName.get("capture-snapshot"), "langfuse.observation.type"),
       "retriever",
     );
     assert.equal(
-      jsonStringAttr(byName.get("capture-snapshot")!, "langfuse.observation.level"),
+      jsonStringAttr(byName.get("capture-snapshot"), "langfuse.observation.level"),
       "DEBUG",
     );
     assert.equal(
-      jsonStringAttr(byName.get("google-sheets:read_cells")!, "langfuse.observation.type"),
+      jsonStringAttr(byName.get("google-sheets:read_cells"), "langfuse.observation.type"),
       "tool",
     );
     assert.equal(
-      jsonStringAttr(byName.get("judge-change")!, "langfuse.observation.output"),
+      jsonStringAttr(byName.get("judge-change"), "langfuse.observation.output"),
       JSON.stringify({ state: "matched", matchProbability: 0.91 }),
     );
-    const clampedUrlAttr = jsonStringAttr(byName.get("decide")!, "langfuse.trace.metadata.url");
+    const clampedUrlAttr = jsonStringAttr(byName.get("decide"), "langfuse.trace.metadata.url");
     assert.ok(clampedUrlAttr !== undefined && clampedUrlAttr.length <= 200);
     assert.equal(
-      jsonStringAttr(byName.get("failing-debug-tool")!, "langfuse.observation.level"),
+      jsonStringAttr(byName.get("failing-debug-tool"), "langfuse.observation.level"),
       "ERROR",
     );
     assert.equal(
-      jsonStringAttr(byName.get("failing-debug-tool")!, "langfuse.observation.status_message"),
+      jsonStringAttr(byName.get("failing-debug-tool"), "langfuse.observation.status_message"),
       "boom",
     );
 
-    const recordedScores = scoreBatches.flatMap((entry) => entry.batch);
+    const recordedScores = scoreBatches.flat();
     assert.equal(recordedScores.length, 1);
     assert.equal(recordedScores[0]?.name, "change-match");
     assert.equal(recordedScores[0]?.value, 0.91);

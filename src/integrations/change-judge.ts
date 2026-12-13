@@ -75,22 +75,11 @@ export function classifyChangeJudgment(
   return { state: "not-matched" };
 }
 
-/** Runs the decision model against a changed-page diff, tracing the `decide` generation and recording Langfuse scores. */
-export async function runChangeJudge(
-  task: ChangeJudgeTask,
-  model: Experimental_DecisionModel = createDecisionModel(),
-): Promise<JudgmentResult> {
-  const startedAt = Date.now();
-  const state = buildChangeJudgeState(task);
-  const parentObservationId = getActiveObservationId();
-
-  logger.info("running the change judge decision model.", {
-    url: task.url,
-    organization: task.organizationName,
-    differenceBytes: Buffer.byteLength(task.comparison.diff),
-  });
-
-  const decision = await withGenerationSpan(DECIDE_SPAN_NAME, async (generation) => {
+async function executeDecisionGeneration(
+  model: Experimental_DecisionModel,
+  state: ChangeJudgeState,
+) {
+  return withGenerationSpan(DECIDE_SPAN_NAME, async (generation) => {
     const requestedModelId = typeof model === "string" ? model : model.modelId;
     generation.update({
       model: requestedModelId,
@@ -121,6 +110,24 @@ export async function runChangeJudge(
     });
     return result;
   });
+}
+
+/** Runs the decision model against a changed-page diff, tracing the `decide` generation and recording Langfuse scores. */
+export async function runChangeJudge(
+  task: ChangeJudgeTask,
+  model: Experimental_DecisionModel = createDecisionModel(),
+): Promise<JudgmentResult> {
+  const startedAt = Date.now();
+  const state = buildChangeJudgeState(task);
+  const parentObservationId = getActiveObservationId();
+
+  logger.info("running the change judge decision model.", {
+    url: task.url,
+    organization: task.organizationName,
+    differenceBytes: Buffer.byteLength(task.comparison.diff),
+  });
+
+  const decision = await executeDecisionGeneration(model, state);
 
   const matchProbability = decision.answers.matches_trigger.probability;
   const failureProbability = decision.answers.looks_like_extraction_failure.probability;

@@ -123,6 +123,44 @@ function captureOutputFromBatch(spans: readonly Span[], captureState: OmpRunCapt
   }
 }
 
+function decorateInvokeAgentSpan(
+  span: Span,
+  decoration: OmpSpanDecoration,
+  captureState: OmpRunCaptureState | undefined,
+): void {
+  const attributes = span.attributes;
+  span.name = decoration.role;
+  upsertAttribute(attributes, GEN_AI_AGENT_NAME, stringAnyValue(decoration.role));
+
+  if (captureState !== undefined && span.spanId.length > 0) {
+    captureState.rootSpanId = Buffer.from(span.spanId).toString("hex");
+  }
+
+  if (
+    decoration.input !== undefined &&
+    findAttribute(attributes, LangfuseOtelSpanAttributes.OBSERVATION_INPUT) === undefined
+  ) {
+    attributes.push(
+      create(KeyValueSchema, {
+        key: LangfuseOtelSpanAttributes.OBSERVATION_INPUT,
+        value: stringAnyValue(serializeObservationValue(decoration.input)),
+      }),
+    );
+  }
+
+  if (
+    captureState?.capturedOutput !== undefined &&
+    findAttribute(attributes, LangfuseOtelSpanAttributes.OBSERVATION_OUTPUT) === undefined
+  ) {
+    attributes.push(
+      create(KeyValueSchema, {
+        key: LangfuseOtelSpanAttributes.OBSERVATION_OUTPUT,
+        value: stringAnyValue(serializeObservationValue(captureState.capturedOutput)),
+      }),
+    );
+  }
+}
+
 function decorateSpan(
   span: Span,
   decoration: OmpSpanDecoration,
@@ -162,36 +200,7 @@ function decorateSpan(
   const agentName = readStringAttribute(attributes, GEN_AI_AGENT_NAME);
 
   if (operation === INVOKE_AGENT_OPERATION && (agentName === undefined || agentName.length === 0)) {
-    span.name = decoration.role;
-    upsertAttribute(attributes, GEN_AI_AGENT_NAME, stringAnyValue(decoration.role));
-
-    if (captureState !== undefined && span.spanId.length > 0) {
-      captureState.rootSpanId = Buffer.from(span.spanId).toString("hex");
-    }
-
-    if (
-      decoration.input !== undefined &&
-      findAttribute(attributes, LangfuseOtelSpanAttributes.OBSERVATION_INPUT) === undefined
-    ) {
-      attributes.push(
-        create(KeyValueSchema, {
-          key: LangfuseOtelSpanAttributes.OBSERVATION_INPUT,
-          value: stringAnyValue(serializeObservationValue(decoration.input)),
-        }),
-      );
-    }
-
-    if (
-      captureState?.capturedOutput !== undefined &&
-      findAttribute(attributes, LangfuseOtelSpanAttributes.OBSERVATION_OUTPUT) === undefined
-    ) {
-      attributes.push(
-        create(KeyValueSchema, {
-          key: LangfuseOtelSpanAttributes.OBSERVATION_OUTPUT,
-          value: stringAnyValue(serializeObservationValue(captureState.capturedOutput)),
-        }),
-      );
-    }
+    decorateInvokeAgentSpan(span, decoration, captureState);
   }
 
   const estimatedCost = readNumericAttribute(attributes, OMP_ESTIMATED_COST_USD);

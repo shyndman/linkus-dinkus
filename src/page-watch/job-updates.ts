@@ -132,9 +132,11 @@ async function extractJobDescriptionsForMatches(
   let nextIndex = 0;
   async function runWorker(): Promise<void> {
     while (nextIndex < jobs.length) {
-      const job = jobs[nextIndex]!;
+      const job = jobs[nextIndex];
       nextIndex += 1;
-      await extractOneJobDescription(job, context);
+      if (job !== undefined) {
+        await extractOneJobDescription(job, context);
+      }
     }
   }
 
@@ -229,6 +231,33 @@ async function sendDailyWrapUp(
   }
 }
 
+async function observeBookmarksForResult(
+  result: UrlWatchResult,
+  context: PollContext,
+): Promise<void> {
+  await withToolSpan(
+    "observe-bookmarks",
+    {
+      level: "DEBUG",
+      input: {
+        organization: result.organizationName,
+        url: result.url,
+        jobCount: result.jobUpdate.jobs.length,
+      },
+      metadata: { organization: result.organizationName, url: result.url },
+    },
+    async (tool): Promise<void> => {
+      await context.bookmarks.observe({
+        pageUrl: result.url,
+        organizationName: result.organizationName,
+        jobs: result.jobUpdate.jobs,
+        extractionId: result.jobUpdate.extractionId,
+      });
+      tool.update({ output: { observed: true } });
+    },
+  );
+}
+
 export async function deliverJobUpdates(
   results: readonly UrlWatchResult[],
   context: PollContext,
@@ -244,28 +273,7 @@ export async function deliverJobUpdates(
 
   for (const result of results) {
     try {
-      await withToolSpan(
-        "observe-bookmarks",
-        {
-          level: "DEBUG",
-          input: {
-            organization: result.organizationName,
-            url: result.url,
-            jobCount: result.jobUpdate.jobs.length,
-          },
-          metadata: { organization: result.organizationName, url: result.url },
-        },
-        async (tool): Promise<void> => {
-          await context.bookmarks.observe({
-            pageUrl: result.url,
-            organizationName: result.organizationName,
-            jobs: result.jobUpdate.jobs,
-            extractionId: result.jobUpdate.extractionId,
-          });
-          tool.update({ output: { observed: true } });
-        },
-      );
-
+      await observeBookmarksForResult(result, context);
       await sendJobCards(result, context, state);
     } catch (error: unknown) {
       const detail = errorDetail(error);
