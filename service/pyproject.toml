@@ -13,13 +13,11 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "basedpyright==1.40.2",
+    "ty>=1.4.0",
 ]
 
-[tool.basedpyright]
-pythonVersion = "3.14"
-typeCheckingMode = "recommended"
-reportAny = false
+[tool.ty.environment]
+python-version = "3.14"
 
 [tool.uv]
 package = false
