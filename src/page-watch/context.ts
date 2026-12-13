@@ -16,7 +16,7 @@ import type {
   WatchedUrl,
 } from "./domain.ts";
 import type { JudgmentResult } from "./judgment.ts";
-import type { UrlResult } from "./record-result.ts";
+import type { RecordResult, UrlResult } from "./record-result.ts";
 import type { UrlStateResult } from "./url-state.ts";
 
 export type PageWatchConfiguration = Readonly<{
@@ -68,7 +68,11 @@ export type ZeroJobInspectionTask = Readonly<{
 
 type PageStateStore = Readonly<{
   classify: (url: WatchedUrl) => Promise<UrlStateResult>;
-  recordResult: (url: WatchedUrl, result: UrlResult, detail: string | null) => Promise<void>;
+  recordResult: (
+    url: WatchedUrl,
+    result: UrlResult,
+    detail: string | null,
+  ) => Promise<RecordResult>;
 }>;
 
 export type SnapshotStore = Readonly<{

@@ -46,8 +46,8 @@ export default defineConfig({
   ignorePatterns: ["node_modules/**", "service/**", "snapshots/**", ".worktrees/**"],
   overrides: [
     {
-      // Pre-existing oversized files tracked for splitting in Issue #18.
-      files: ["src/page-watch/run.ts", "src/page-watch/watch-urls.ts"],
+      // Pre-existing oversized file tracked for splitting in Issue #18.
+      files: ["src/page-watch/run.ts"],
       rules: {
         "eslint/max-lines": "off",
         "eslint/max-lines-per-function": "off",

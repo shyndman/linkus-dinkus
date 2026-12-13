@@ -213,9 +213,8 @@ export function createDryRunPollContext(snapshotRoot: string): PollContext {
   return {
     pageState: {
       classify: (url) => getUrlState(url, snapshotRoot),
-      recordResult: async (url, result, detail): Promise<void> => {
-        await recordUrlResult(url, result, detail, dryRunAdminNotifier, resolveSnapshotDirectory);
-      },
+      recordResult: (url, result, detail) =>
+        recordUrlResult(url, result, detail, dryRunAdminNotifier, resolveSnapshotDirectory),
     },
     snapshots: createDryRunSnapshotStore(snapshotRoot),
     jobListingsExtractorAudits: {
