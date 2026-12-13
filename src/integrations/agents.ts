@@ -58,7 +58,9 @@ const JOB_LISTINGS_EXTRACTOR_RUN_MESSAGES = {
     start: "starting organization-name capture.",
     finish: "organization-name capture finished.",
   },
-} as const satisfies Readonly<Record<JobListingsExtractorReason, Readonly<{ start: string; finish: string }>>>;
+} as const satisfies Readonly<
+  Record<JobListingsExtractorReason, Readonly<{ start: string; finish: string }>>
+>;
 
 const JOB_LISTINGS_EXTRACTOR_COMMON_INSTRUCTIONS = `You are the job listings extractor. Do only this role.
 Run all commands from the project root.
@@ -157,8 +159,11 @@ export async function runJobListingsExtractor(task: JobListingsExtractorTask): P
   logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
 }
 
-export function buildJobListingsExtractorPrompt(task: JobListingsExtractorTask): string {
-  const contract = task.reason === "organization-name" ? "" : `
+function buildJobListingsExtractorPrompt(task: JobListingsExtractorTask): string {
+  const contract =
+    task.reason === "organization-name"
+      ? ""
+      : `
 ${JOB_LISTINGS_EXTRACTOR_CONTRACT_INSTRUCTIONS}`;
 
   return `${JOB_LISTINGS_EXTRACTOR_COMMON_INSTRUCTIONS}
@@ -216,14 +221,17 @@ export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise
         return judgment;
       } catch (error: unknown) {
         const detail = errorDetail(error);
-        logger.error("could not read the zero-job inspection judgment.", { path: resultPath, error: detail });
+        logger.error("could not read the zero-job inspection judgment.", {
+          path: resultPath,
+          error: detail,
+        });
         throw new Error(`Could not read the zero-job inspection judgment: ${detail}`);
       }
     },
   });
 }
 
-export function buildZeroJobInspectionPrompt(task: ZeroJobInspectionTask): string {
+function buildZeroJobInspectionPrompt(task: ZeroJobInspectionTask): string {
   return `${ZERO_JOB_INSPECTION_INSTRUCTIONS}
 Task: ${JSON.stringify(task)}`;
 }
@@ -251,23 +259,38 @@ export async function runJobDescriptionExtractor(
       resultEnvironmentVariable: JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
       maxTimeSeconds: APPLICATION_CONFIG.jobDescriptions.maxTimeSeconds,
       prompt: buildJobDescriptionExtractorPrompt(task, session),
-      telemetry: { role: OMP_AGENT_ROLES.jobDescriptionExtractor, traceName: POLL_TRACE_NAME, metadata },
+      telemetry: {
+        role: OMP_AGENT_ROLES.jobDescriptionExtractor,
+        traceName: POLL_TRACE_NAME,
+        metadata,
+      },
       readResult: async (resultPath): Promise<JobDescriptionExtractionResult> => {
         const result = await readJobDescriptionExtractionResult(resultPath);
         logger.info("the job description extraction is ready.", {
-          title: task.title, status: result.status, durationMs: Math.round(performance.now() - startedAt),
+          title: task.title,
+          status: result.status,
+          durationMs: Math.round(performance.now() - startedAt),
         });
         return result;
       },
       onFinally: async (): Promise<void> => {
-        await runTool("bin/camou", ["--session", session, "close"]).catch((error: unknown): void => {
-          logger.warn("could not close the job description browser session.", { session, error: errorDetail(error) });
-        });
+        await runTool("bin/camou", ["--session", session, "close"]).catch(
+          (error: unknown): void => {
+            logger.warn("could not close the job description browser session.", {
+              session,
+              error: errorDetail(error),
+            });
+          },
+        );
       },
     });
   } catch (error: unknown) {
     const detail = errorDetail(error);
-    logger.error("could not extract the job description.", { title: task.title, url: task.url, error: detail });
+    logger.error("could not extract the job description.", {
+      title: task.title,
+      url: task.url,
+      error: detail,
+    });
     throw new Error(`Could not extract the job description for "${task.title}": ${detail}`);
   }
 }

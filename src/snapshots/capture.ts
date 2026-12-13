@@ -16,7 +16,10 @@ const OUTER_HTML_EXPRESSION = "document.documentElement.outerHTML";
 const CONTENT_HASH_ALGORITHM = "sha256";
 
 function utcTimestamp(date: Date): string {
-  return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  return date
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}Z$/, "Z");
 }
 export async function storeHtmlSnapshot(
   snapshotDirectory: string,
@@ -33,7 +36,10 @@ export async function storeHtmlSnapshot(
     await writeFile(objectPath, html, { encoding: "utf8", flag: "wx" });
   } catch (error: unknown) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
-      logger.error("could not save the HTML snapshot object.", { path: objectPath, error: errorDetail(error) });
+      logger.error("could not save the HTML snapshot object.", {
+        path: objectPath,
+        error: errorDetail(error),
+      });
       throw error;
     }
   }
@@ -47,7 +53,6 @@ export async function storeHtmlSnapshot(
   });
   return snapshotPath;
 }
-
 
 const SHARED_BROWSER_NAME = "linkus-dinkus";
 
@@ -72,11 +77,7 @@ export async function capturePage(
   });
   try {
     await runTool("bin/camou", ["--share", SHARED_BROWSER_NAME, ...sessionArguments, "open", url]);
-    await runTool("bin/camou", [
-      ...sessionArguments,
-      "wait",
-      String(renderSettleMs),
-    ]);
+    await runTool("bin/camou", [...sessionArguments, "wait", String(renderSettleMs)]);
     logger.debug("rendered page settled. Reading the document HTML.");
 
     const html = await runTool("bin/camou", [...sessionArguments, "eval", OUTER_HTML_EXPRESSION]);

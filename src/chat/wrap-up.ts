@@ -17,7 +17,7 @@ export type PollUpdateSummary = Readonly<{
   removedBookmarks: readonly Pick<JobIdentity, "organizationName" | "title">[];
 }>;
 
-export type WrapUpResult = Readonly<{
+type WrapUpResult = Readonly<{
   summaryLine: string;
   quip: string | null;
 }>;
@@ -36,7 +36,7 @@ function pluralize(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
-export function formatLocalDate(date: Date): string {
+function formatLocalDate(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
@@ -49,9 +49,10 @@ export function formatFactualSummary(summary: PollUpdateSummary): string {
   if (summary.addedJobs.length > 0) {
     const organizations = new Set(summary.addedJobs.map((job) => job.organizationName));
     const jobPart = pluralize(summary.addedJobs.length, "new posting", "new postings");
-    const orgSuffix = organizations.size > 1
-      ? ` across ${pluralize(organizations.size, "organization", "organizations")}`
-      : "";
+    const orgSuffix =
+      organizations.size > 1
+        ? ` across ${pluralize(organizations.size, "organization", "organizations")}`
+        : "";
     parts.push(`${jobPart}${orgSuffix}`);
   }
 
@@ -82,7 +83,9 @@ export function buildWrapUpQuipPrompt(summary: PollUpdateSummary, summaryLine: s
     }
   }
 
-  lines.push("Write a 1-2 sentence closing remark reacting to these updates. Do not repeat the summary counts verbatim or add a signature.");
+  lines.push(
+    "Write a 1-2 sentence closing remark reacting to these updates. Do not repeat the summary counts verbatim or add a signature.",
+  );
   return lines.join("\n");
 }
 

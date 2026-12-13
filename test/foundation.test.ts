@@ -33,18 +33,20 @@ test("readRequestBody reads up to maxBytes and rejects oversized bodies", async 
   let readError: unknown;
   const overLimitHandled = Promise.withResolvers<void>();
 
-  const server = createServer(async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    try {
-      receivedBody = await readRequestBody(request, 8);
-      response.writeHead(200).end("ok");
-    } catch (error: unknown) {
-      readError = error;
-      overLimitHandled.resolve();
-      if (!response.writableEnded) {
-        response.writeHead(413).end();
+  const server = createServer(
+    async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+      try {
+        receivedBody = await readRequestBody(request, 8);
+        response.writeHead(200).end("ok");
+      } catch (error: unknown) {
+        readError = error;
+        overLimitHandled.resolve();
+        if (!response.writableEnded) {
+          response.writeHead(413).end();
+        }
       }
-    }
-  });
+    },
+  );
 
   const port = await listenOnLoopback(server);
 
@@ -98,13 +100,18 @@ test("once invokes the wrapped callback at most one time", (): void => {
 test("spawnTsxScriptWithPipedOutput runs a TypeScript file directly and streams stdout", async (): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), "foundation-tsx-"));
   const scriptPath = join(dir, "echo.ts");
-  writeFileSync(scriptPath, 'const value: string = process.argv[2] ?? ""; process.stdout.write(`ok:${value}`);');
+  writeFileSync(
+    scriptPath,
+    'const value: string = process.argv[2] ?? ""; process.stdout.write(`ok:${value}`);',
+  );
 
   try {
     const child = spawnTsxScriptWithPipedOutput(scriptPath, ["hello"], { cwd: process.cwd() });
     const chunks: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer): void => { chunks.push(chunk); });
-    const [status] = await onceEvent(child, "close") as [number | null];
+    child.stdout.on("data", (chunk: Buffer): void => {
+      chunks.push(chunk);
+    });
+    const [status] = (await onceEvent(child, "close")) as [number | null];
 
     assert.equal(status, 0);
     assert.equal(Buffer.concat(chunks).toString("utf8"), "ok:hello");

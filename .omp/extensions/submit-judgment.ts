@@ -16,9 +16,13 @@ type ExtensionZod = ExtensionAPI["zod"];
 function buildToolParameters(z: ExtensionZod): ReturnType<ExtensionZod["object"]> {
   return z.object({
     state: z.enum(["matched", "not-matched", "failure"]).describe("The judgment state."),
-    text: z.string().min(1).optional().describe(
-      "The exact text to send for a matched or failure judgment. Omit it for not-matched.",
-    ),
+    text: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The exact text to send for a matched or failure judgment. Omit it for not-matched.",
+      ),
   });
 }
 

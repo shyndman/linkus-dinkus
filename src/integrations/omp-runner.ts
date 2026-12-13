@@ -7,12 +7,14 @@ import { resolve } from "node:path";
 import { spawnTsxScript } from "../foundation/child-process.ts";
 import { logger } from "../logger.ts";
 import { PROJECT_ROOT } from "../runtime.ts";
-import {
-  prepareOmpTelemetryEnvironment,
-  type OmpRunTelemetryOptions,
-} from "./telemetry/index.ts";
+import { prepareOmpTelemetryEnvironment, type OmpRunTelemetryOptions } from "./telemetry/index.ts";
 
-const STYLED_OMP_RUNNER_PATH = resolve(PROJECT_ROOT, "src", "integrations", "run-omp-with-styled-output.ts");
+const STYLED_OMP_RUNNER_PATH = resolve(
+  PROJECT_ROOT,
+  "src",
+  "integrations",
+  "run-omp-with-styled-output.ts",
+);
 
 export const DEFAULT_AGENT_THINKING = "high";
 
@@ -26,10 +28,19 @@ export async function runOmpAgent(
 ): Promise<void> {
   const startedAt = performance.now();
   logger.debug("starting an agent.", { role: telemetry.role, timeLimitSeconds: Number(maxTime) });
-  await withOmpTelemetry(telemetry, (telemetryEnv) => (
-    spawnStyledOmpProcess(thinking, maxTime, prompt, { ...process.env, ...environment, ...telemetryEnv }, startedAt)
-  ));
-  logger.debug("agent finished.", { role: telemetry.role, durationMs: Math.round(performance.now() - startedAt) });
+  await withOmpTelemetry(telemetry, (telemetryEnv) =>
+    spawnStyledOmpProcess(
+      thinking,
+      maxTime,
+      prompt,
+      { ...process.env, ...environment, ...telemetryEnv },
+      startedAt,
+    ),
+  );
+  logger.debug("agent finished.", {
+    role: telemetry.role,
+    durationMs: Math.round(performance.now() - startedAt),
+  });
 }
 
 /**
@@ -77,8 +88,18 @@ function spawnStyledOmpProcess(
   child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
     if (startFailed) return;
     if (status !== 0) {
-      logger.error("agent failed.", { durationMs: Math.round(performance.now() - startedAt), status, signal });
-      reject(new Error(signal === null ? `omp failed with exit status ${status}` : `omp stopped with signal ${signal}`));
+      logger.error("agent failed.", {
+        durationMs: Math.round(performance.now() - startedAt),
+        status,
+        signal,
+      });
+      reject(
+        new Error(
+          signal === null
+            ? `omp failed with exit status ${status}`
+            : `omp stopped with signal ${signal}`,
+        ),
+      );
       return;
     }
     resolve();

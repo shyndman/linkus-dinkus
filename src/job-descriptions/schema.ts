@@ -7,11 +7,12 @@ import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { JobUrlSchema } from "../page-watch/jobs.ts";
 
-export const JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE = "PAGE_WATCH_JOB_DESCRIPTION_RESULT_PATH";
+export const JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE =
+  "PAGE_WATCH_JOB_DESCRIPTION_RESULT_PATH";
 
 export const NonEmptyStringSchema = z.string().trim().min(1);
-export const NullableStringSchema = NonEmptyStringSchema.nullable();
-export const UnionStatusSchema = z.enum(["union", "non-union"]).nullable();
+const NullableStringSchema = NonEmptyStringSchema.nullable();
+const UnionStatusSchema = z.enum(["union", "non-union"]).nullable();
 
 export const JobDescriptionMetadataSchema = z.strictObject({
   title: NonEmptyStringSchema,
@@ -28,7 +29,7 @@ export const JobDescriptionMetadataSchema = z.strictObject({
 });
 export type JobDescriptionMetadata = Readonly<z.infer<typeof JobDescriptionMetadataSchema>>;
 
-export const JobDescriptionFrontmatterSchema = JobDescriptionMetadataSchema.safeExtend({
+const JobDescriptionFrontmatterSchema = JobDescriptionMetadataSchema.safeExtend({
   capturedAt: z.iso.datetime(),
 });
 export type JobDescriptionFrontmatter = Readonly<z.infer<typeof JobDescriptionFrontmatterSchema>>;
@@ -50,7 +51,9 @@ export const JobDescriptionExtractionResultSchema = z.discriminatedUnion("status
     reason: NonEmptyStringSchema,
   }),
 ]);
-export type JobDescriptionExtractionResult = Readonly<z.infer<typeof JobDescriptionExtractionResultSchema>>;
+export type JobDescriptionExtractionResult = Readonly<
+  z.infer<typeof JobDescriptionExtractionResultSchema>
+>;
 
 export function buildJobDescriptionDocument(
   metadata: JobDescriptionMetadata,
@@ -68,7 +71,9 @@ export function buildJobDescriptionDocument(
   });
 }
 
-export async function readJobDescriptionExtractionResult(path: string): Promise<JobDescriptionExtractionResult> {
+export async function readJobDescriptionExtractionResult(
+  path: string,
+): Promise<JobDescriptionExtractionResult> {
   const content = await readFile(path, "utf8");
   return JobDescriptionExtractionResultSchema.parse(JSON.parse(content) as unknown);
 }

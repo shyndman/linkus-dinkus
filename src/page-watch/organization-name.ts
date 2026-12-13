@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { errorDetail, logger } from "../logger.ts";
 import { PROJECT_ROOT } from "../runtime.ts";
 
-export const ORGANIZATION_NAME_FILE = "organization-name.txt";
+const ORGANIZATION_NAME_FILE = "organization-name.txt";
 
 export function organizationNamePath(snapshotDirectory: string): string {
   return join(snapshotDirectory, ORGANIZATION_NAME_FILE);

@@ -12,7 +12,10 @@ import {
   type AnyValue,
   type KeyValue,
 } from "@buf/opentelemetry_opentelemetry.bufbuild_es/opentelemetry/proto/common/v1/common_pb.js";
-import { Span_SpanKind, type Span } from "@buf/opentelemetry_opentelemetry.bufbuild_es/opentelemetry/proto/trace/v1/trace_pb.js";
+import {
+  Span_SpanKind,
+  type Span,
+} from "@buf/opentelemetry_opentelemetry.bufbuild_es/opentelemetry/proto/trace/v1/trace_pb.js";
 import { closeServer, listenOnLoopback } from "../src/foundation/http.ts";
 import {
   decodeOtlpTraceRequest,
@@ -75,7 +78,10 @@ test("readLangfuseConfig returns null when all credentials are unset and fails o
         secretKey: "sk-lf-456",
         environment: DEFAULT_TRACING_ENVIRONMENT,
       });
-      assert.equal(readLangfuseConfig(DRY_RUN_TRACING_ENVIRONMENT)?.environment, DRY_RUN_TRACING_ENVIRONMENT);
+      assert.equal(
+        readLangfuseConfig(DRY_RUN_TRACING_ENVIRONMENT)?.environment,
+        DRY_RUN_TRACING_ENVIRONMENT,
+      );
     },
   );
 
@@ -88,7 +94,10 @@ test("readLangfuseConfig returns null when all credentials are unset and fails o
     },
     (): void => {
       assert.equal(readLangfuseConfig()?.environment, "staging");
-      assert.equal(readLangfuseConfig(DRY_RUN_TRACING_ENVIRONMENT)?.environment, DRY_RUN_TRACING_ENVIRONMENT);
+      assert.equal(
+        readLangfuseConfig(DRY_RUN_TRACING_ENVIRONMENT)?.environment,
+        DRY_RUN_TRACING_ENVIRONMENT,
+      );
     },
   );
 });
@@ -97,67 +106,73 @@ test("decorateOtlpTraceRequest decorates omp spans and preserves 64-bit timestam
   const startNano = 1796800000123456789n;
   const endNano = 1796800005987654321n;
 
-  const rawBytes = encodeOtlpTraceRequest(create(ExportTraceServiceRequestSchema, {
-    resourceSpans: [{
-      scopeSpans: [{
-        spans: [
-          {
-            traceId: TRACE_ID,
-            spanId: ROOT_SPAN_ID,
-            parentSpanId: PARENT_SPAN_ID,
-            name: "invoke_agent",
-            kind: Span_SpanKind.INTERNAL,
-            startTimeUnixNano: startNano,
-            endTimeUnixNano: endNano,
-            attributes: [
-              stringKv("gen_ai.operation.name", "invoke_agent"),
-              stringKv("gen_ai.conversation.id", "random-omp-uuid"),
-            ],
-          },
-          {
-            traceId: TRACE_ID,
-            spanId: SUBAGENT_SPAN_ID,
-            parentSpanId: ROOT_SPAN_ID,
-            name: "invoke_agent helper",
-            kind: Span_SpanKind.INTERNAL,
-            startTimeUnixNano: startNano,
-            endTimeUnixNano: endNano,
-            attributes: [
-              stringKv("gen_ai.operation.name", "invoke_agent"),
-              stringKv("gen_ai.agent.name", "helper"),
-              stringKv("gen_ai.conversation.id", "subagent-uuid"),
-            ],
-          },
-          {
-            traceId: TRACE_ID,
-            spanId: CHAT_SPAN_ID,
-            parentSpanId: ROOT_SPAN_ID,
-            name: "chat deepseek-v4.1-flash",
-            kind: Span_SpanKind.CLIENT,
-            startTimeUnixNano: startNano,
-            endTimeUnixNano: endNano,
-            attributes: [
-              stringKv("gen_ai.operation.name", "chat"),
-              doubleKv("omp.gen_ai.cost.estimated_usd", 0.012),
-            ],
-          },
-          {
-            traceId: TRACE_ID,
-            spanId: TOOL_SPAN_ID,
-            parentSpanId: ROOT_SPAN_ID,
-            name: "execute_tool bash",
-            kind: Span_SpanKind.INTERNAL,
-            startTimeUnixNano: startNano,
-            endTimeUnixNano: endNano,
-            attributes: [
-              stringKv("gen_ai.operation.name", "execute_tool"),
-              stringKv("gen_ai.tool.name", "bash"),
-            ],
-          },
-        ],
-      }],
-    }],
-  }));
+  const rawBytes = encodeOtlpTraceRequest(
+    create(ExportTraceServiceRequestSchema, {
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  traceId: TRACE_ID,
+                  spanId: ROOT_SPAN_ID,
+                  parentSpanId: PARENT_SPAN_ID,
+                  name: "invoke_agent",
+                  kind: Span_SpanKind.INTERNAL,
+                  startTimeUnixNano: startNano,
+                  endTimeUnixNano: endNano,
+                  attributes: [
+                    stringKv("gen_ai.operation.name", "invoke_agent"),
+                    stringKv("gen_ai.conversation.id", "random-omp-uuid"),
+                  ],
+                },
+                {
+                  traceId: TRACE_ID,
+                  spanId: SUBAGENT_SPAN_ID,
+                  parentSpanId: ROOT_SPAN_ID,
+                  name: "invoke_agent helper",
+                  kind: Span_SpanKind.INTERNAL,
+                  startTimeUnixNano: startNano,
+                  endTimeUnixNano: endNano,
+                  attributes: [
+                    stringKv("gen_ai.operation.name", "invoke_agent"),
+                    stringKv("gen_ai.agent.name", "helper"),
+                    stringKv("gen_ai.conversation.id", "subagent-uuid"),
+                  ],
+                },
+                {
+                  traceId: TRACE_ID,
+                  spanId: CHAT_SPAN_ID,
+                  parentSpanId: ROOT_SPAN_ID,
+                  name: "chat deepseek-v4.1-flash",
+                  kind: Span_SpanKind.CLIENT,
+                  startTimeUnixNano: startNano,
+                  endTimeUnixNano: endNano,
+                  attributes: [
+                    stringKv("gen_ai.operation.name", "chat"),
+                    doubleKv("omp.gen_ai.cost.estimated_usd", 0.012),
+                  ],
+                },
+                {
+                  traceId: TRACE_ID,
+                  spanId: TOOL_SPAN_ID,
+                  parentSpanId: ROOT_SPAN_ID,
+                  name: "execute_tool bash",
+                  kind: Span_SpanKind.INTERNAL,
+                  startTimeUnixNano: startNano,
+                  endTimeUnixNano: endNano,
+                  attributes: [
+                    stringKv("gen_ai.operation.name", "execute_tool"),
+                    stringKv("gen_ai.tool.name", "bash"),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  );
 
   const decoratedBytes = decorateOtlpTraceRequest(rawBytes, {
     role: "job-listings-extractor",
@@ -193,10 +208,22 @@ test("decorateOtlpTraceRequest decorates omp spans and preserves 64-bit timestam
   assert.equal(toolSpan.name, "execute_tool bash");
 
   for (const span of spans) {
-    assert.deepEqual(attrValue(span.attributes, "langfuse.session.id"), { case: "stringValue", value: "poll-trace-123" });
-    assert.deepEqual(attrValue(span.attributes, "langfuse.environment"), { case: "stringValue", value: "production" });
-    assert.deepEqual(attrValue(span.attributes, "langfuse.trace.name"), { case: "stringValue", value: "poll" });
-    assert.deepEqual(attrValue(span.attributes, "gen_ai.conversation.id"), { case: "stringValue", value: "poll-trace-123" });
+    assert.deepEqual(attrValue(span.attributes, "langfuse.session.id"), {
+      case: "stringValue",
+      value: "poll-trace-123",
+    });
+    assert.deepEqual(attrValue(span.attributes, "langfuse.environment"), {
+      case: "stringValue",
+      value: "production",
+    });
+    assert.deepEqual(attrValue(span.attributes, "langfuse.trace.name"), {
+      case: "stringValue",
+      value: "poll",
+    });
+    assert.deepEqual(attrValue(span.attributes, "gen_ai.conversation.id"), {
+      case: "stringValue",
+      value: "poll-trace-123",
+    });
     assert.deepEqual(attrValue(span.attributes, "langfuse.observation.metadata.url"), {
       case: "stringValue",
       value: "https://example.com/careers",
@@ -219,7 +246,9 @@ test("OtlpProxy routes concurrent runs, supports gzip, drains forwards, and fail
 
   const mockLangfuse = createServer((request: IncomingMessage, response: ServerResponse): void => {
     const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer): void => { chunks.push(chunk); });
+    request.on("data", (chunk: Buffer): void => {
+      chunks.push(chunk);
+    });
     request.once("end", (): void => {
       received.push({
         path: request.url,
@@ -252,18 +281,26 @@ test("OtlpProxy routes concurrent runs, supports gzip, drains forwards, and fail
       environment: "dry-run",
     });
 
-    const samplePayload = encodeOtlpTraceRequest(create(ExportTraceServiceRequestSchema, {
-      resourceSpans: [{
-        scopeSpans: [{
-          spans: [{
-            traceId: TRACE_ID,
-            spanId: ROOT_SPAN_ID,
-            name: "invoke_agent",
-            attributes: [stringKv("gen_ai.operation.name", "invoke_agent")],
-          }],
-        }],
-      }],
-    }));
+    const samplePayload = encodeOtlpTraceRequest(
+      create(ExportTraceServiceRequestSchema, {
+        resourceSpans: [
+          {
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    traceId: TRACE_ID,
+                    spanId: ROOT_SPAN_ID,
+                    name: "invoke_agent",
+                    attributes: [stringKv("gen_ai.operation.name", "invoke_agent")],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
 
     const [ackOne, ackTwo] = await Promise.all([
       fetch(runOne.endpointUrl, {
@@ -304,7 +341,10 @@ test("OtlpProxy routes concurrent runs, supports gzip, drains forwards, and fail
 
     const decodedNames = received
       .slice(0, 2)
-      .map((entry) => decodeOtlpTraceRequest(entry.body).resourceSpans[0]?.scopeSpans[0]?.spans[0]?.name)
+      .map(
+        (entry) =>
+          decodeOtlpTraceRequest(entry.body).resourceSpans[0]?.scopeSpans[0]?.spans[0]?.name,
+      )
       .sort();
     assert.deepEqual(decodedNames, ["job-description-extractor", "job-listings-extractor"]);
   } finally {
@@ -313,9 +353,12 @@ test("OtlpProxy routes concurrent runs, supports gzip, drains forwards, and fail
 });
 
 test("getActiveTraceId returns undefined when telemetry is inactive and withTelemetry fails open on invalid URL", async (): Promise<void> => {
-  await withRootTrace({ traceName: "disabled-poll", useTraceIdAsSessionId: true }, async (): Promise<void> => {
-    assert.equal(getActiveTraceId(), undefined);
-  });
+  await withRootTrace(
+    { traceName: "disabled-poll", useTraceIdAsSessionId: true },
+    async (): Promise<void> => {
+      assert.equal(getActiveTraceId(), undefined);
+    },
+  );
 
   await withEnv(
     {

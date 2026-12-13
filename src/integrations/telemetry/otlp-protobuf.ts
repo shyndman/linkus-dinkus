@@ -34,7 +34,10 @@ export type OmpSpanDecoration = Readonly<{
 }>;
 
 /** Decodes an OTLP trace batch, stamps Langfuse and role decorations onto every span, and re-encodes it. */
-export function decorateOtlpTraceRequest(payload: Uint8Array, decoration: OmpSpanDecoration): Uint8Array {
+export function decorateOtlpTraceRequest(
+  payload: Uint8Array,
+  decoration: OmpSpanDecoration,
+): Uint8Array {
   const decoded = fromBinary(ExportTraceServiceRequestSchema, payload);
   let spanCount = 0;
 
@@ -69,21 +72,39 @@ export function decodeOtlpTraceRequest(payload: Uint8Array): ExportTraceServiceR
 function decorateSpan(span: Span, decoration: OmpSpanDecoration): void {
   const attributes = span.attributes;
 
-  upsertAttribute(attributes, LangfuseOtelSpanAttributes.TRACE_COMPAT_SESSION_ID, stringAnyValue(decoration.sessionId));
-  upsertAttribute(attributes, LangfuseOtelSpanAttributes.ENVIRONMENT, stringAnyValue(decoration.environment));
-  upsertAttribute(attributes, LangfuseOtelSpanAttributes.TRACE_NAME, stringAnyValue(decoration.traceName));
+  upsertAttribute(
+    attributes,
+    LangfuseOtelSpanAttributes.TRACE_COMPAT_SESSION_ID,
+    stringAnyValue(decoration.sessionId),
+  );
+  upsertAttribute(
+    attributes,
+    LangfuseOtelSpanAttributes.ENVIRONMENT,
+    stringAnyValue(decoration.environment),
+  );
+  upsertAttribute(
+    attributes,
+    LangfuseOtelSpanAttributes.TRACE_NAME,
+    stringAnyValue(decoration.traceName),
+  );
   upsertAttribute(attributes, GEN_AI_CONVERSATION_ID, stringAnyValue(decoration.sessionId));
 
   if (decoration.metadata !== undefined) {
     for (const [key, value] of Object.entries(decoration.metadata)) {
-      upsertAttribute(attributes, `${LangfuseOtelSpanAttributes.OBSERVATION_METADATA}.${key}`, stringAnyValue(value));
+      upsertAttribute(
+        attributes,
+        `${LangfuseOtelSpanAttributes.OBSERVATION_METADATA}.${key}`,
+        stringAnyValue(value),
+      );
     }
   }
 
   const operationAttr = findAttribute(attributes, GEN_AI_OPERATION_NAME)?.value;
   const agentNameAttr = findAttribute(attributes, GEN_AI_AGENT_NAME)?.value;
-  const operation = operationAttr?.value.case === "stringValue" ? operationAttr.value.value : undefined;
-  const agentName = agentNameAttr?.value.case === "stringValue" ? agentNameAttr.value.value : undefined;
+  const operation =
+    operationAttr?.value.case === "stringValue" ? operationAttr.value.value : undefined;
+  const agentName =
+    agentNameAttr?.value.case === "stringValue" ? agentNameAttr.value.value : undefined;
 
   if (operation === INVOKE_AGENT_OPERATION && (agentName === undefined || agentName.length === 0)) {
     span.name = decoration.role;
@@ -91,8 +112,14 @@ function decorateSpan(span: Span, decoration: OmpSpanDecoration): void {
   }
 
   const estimatedCost = readNumericAttribute(attributes, OMP_ESTIMATED_COST_USD);
-  if (estimatedCost !== undefined && estimatedCost > 0 && findAttribute(attributes, GEN_AI_USAGE_COST) === undefined) {
-    attributes.push(create(KeyValueSchema, { key: GEN_AI_USAGE_COST, value: doubleAnyValue(estimatedCost) }));
+  if (
+    estimatedCost !== undefined &&
+    estimatedCost > 0 &&
+    findAttribute(attributes, GEN_AI_USAGE_COST) === undefined
+  ) {
+    attributes.push(
+      create(KeyValueSchema, { key: GEN_AI_USAGE_COST, value: doubleAnyValue(estimatedCost) }),
+    );
   }
 }
 

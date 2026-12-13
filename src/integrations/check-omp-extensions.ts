@@ -49,11 +49,17 @@ function assertCleanOmpOutput(result: SpawnSyncReturns<string>, projectDirectory
 
   if (result.status !== 0) {
     const detail = result.stderr.trim() || result.stdout.trim() || `exit status ${result.status}`;
-    throw formatCommandFailure(`omp exited with status ${result.status}: ${detail}`, projectDirectory);
+    throw formatCommandFailure(
+      `omp exited with status ${result.status}: ${detail}`,
+      projectDirectory,
+    );
   }
 
   if (result.stderr.includes(EXTENSION_LOAD_FAILURE_MARKER)) {
-    throw formatCommandFailure(`omp failed to load an extension: ${result.stderr.trim()}`, projectDirectory);
+    throw formatCommandFailure(
+      `omp failed to load an extension: ${result.stderr.trim()}`,
+      projectDirectory,
+    );
   }
 
   if (!result.stdout.includes(OMP_READY_FRAME_MARKER)) {

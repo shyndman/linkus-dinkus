@@ -1,9 +1,4 @@
-import {
-  lstat,
-  readdir,
-  readlink,
-  unlink,
-} from "node:fs/promises";
+import { lstat, readdir, readlink, unlink } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { JOB_DESCRIPTIONS_DIRECTORY_NAME } from "../job-descriptions/store.ts";
@@ -16,7 +11,7 @@ const SNAPSHOT_FILE_PATTERN =
 const HTML_OBJECT_PATTERN = /^[a-f0-9]{64}\.html$/;
 const HTML_SNAPSHOT_PATTERN = /^snapshot-\d{8}T\d{6}Z\.html$/;
 
-export const SNAPSHOT_ROOT = resolve(PROJECT_ROOT, "snapshots");
+const SNAPSHOT_ROOT = resolve(PROJECT_ROOT, "snapshots");
 
 export type SnapshotCollectionResult = Readonly<{
   deletedSnapshots: number;
@@ -29,12 +24,29 @@ export type SnapshotCollectionResult = Readonly<{
  * long-unresolved incident cannot erase the comparison baseline.
  */
 function latestAcceptedBasenames(entryNames: readonly string[]): ReadonlySet<string> {
-  const canonical = entryNames
-    .map((name) => SNAPSHOT_FILE_PATTERN.exec(name))
-    .filter((match): match is RegExpExecArray => match !== null && match[0]!.endsWith(".md") && !match[0]!.includes(".draft"));
-  if (canonical.length === 0) return new Set();
-  const newest = canonical.reduce((latest, match) => (match[1]! > latest[1]! ? match : latest));
-  const timestamp = newest[1]!;
+  const canonical: Array<{ timestamp: string }> = [];
+  for (const name of entryNames) {
+    const match = SNAPSHOT_FILE_PATTERN.exec(name);
+    const file = match?.[0];
+    const timestamp = match?.[1];
+    if (
+      file !== undefined &&
+      timestamp !== undefined &&
+      file.endsWith(".md") &&
+      !file.includes(".draft")
+    ) {
+      canonical.push({ timestamp });
+    }
+  }
+
+  const newest = canonical.reduce<{ timestamp: string } | undefined>(
+    (latest, entry) =>
+      latest === undefined || entry.timestamp > latest.timestamp ? entry : latest,
+    undefined,
+  );
+  if (newest === undefined) return new Set();
+
+  const { timestamp } = newest;
   return new Set([
     `snapshot-${timestamp}.md`,
     `snapshot-${timestamp}.html`,
@@ -60,10 +72,11 @@ async function collectPageSnapshots(
 ): Promise<SnapshotCollectionResult> {
   let deletedSnapshots = 0;
   const entries = await readdir(pageDirectory, { withFileTypes: true });
-  const retained = latestAcceptedBasenames(entries.map(entry => entry.name));
+  const retained = latestAcceptedBasenames(entries.map((entry) => entry.name));
   for (const entry of entries) {
     const match = SNAPSHOT_FILE_PATTERN.exec(entry.name);
-    if (match?.[1] === undefined || timestampMs(match[1]) > cutoffMs || retained.has(entry.name)) continue;
+    if (match?.[1] === undefined || timestampMs(match[1]) > cutoffMs || retained.has(entry.name))
+      continue;
 
     await unlink(join(pageDirectory, entry.name));
     deletedSnapshots += 1;
@@ -81,7 +94,12 @@ async function collectPageSnapshots(
   let deletedObjects = 0;
   if (await pathExists(objectDirectory)) {
     for (const entry of await readdir(objectDirectory, { withFileTypes: true })) {
-      if (!entry.isFile() || !HTML_OBJECT_PATTERN.test(entry.name) || referencedObjects.has(entry.name)) continue;
+      if (
+        !entry.isFile() ||
+        !HTML_OBJECT_PATTERN.test(entry.name) ||
+        referencedObjects.has(entry.name)
+      )
+        continue;
       await unlink(join(objectDirectory, entry.name));
       deletedObjects += 1;
     }
@@ -96,8 +114,8 @@ export async function collectExpiredSnapshots(
 ): Promise<SnapshotCollectionResult> {
   if (!(await pathExists(snapshotRoot))) return { deletedSnapshots: 0, deletedObjects: 0 };
 
-  const cutoffMs = now.getTime()
-    - APPLICATION_CONFIG.snapshots.retentionDays * MILLISECONDS_PER_DAY;
+  const cutoffMs =
+    now.getTime() - APPLICATION_CONFIG.snapshots.retentionDays * MILLISECONDS_PER_DAY;
   let deletedSnapshots = 0;
   let deletedObjects = 0;
   for (const entry of await readdir(snapshotRoot, { withFileTypes: true })) {

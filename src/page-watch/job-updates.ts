@@ -7,7 +7,13 @@ import type { JobDescriptionStore } from "../job-descriptions/store.ts";
 import type { SnapshotComparison } from "../snapshots/compare.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { CanonicalSnapshotPathSchema } from "./domain.ts";
-import { identifyJob, jobIdentityKey, jobToken, type ExtractedJob, type JobIdentity } from "./jobs.ts";
+import {
+  identifyJob,
+  jobIdentityKey,
+  jobToken,
+  type ExtractedJob,
+  type JobIdentity,
+} from "./jobs.ts";
 import type { PollContext } from "./context.ts";
 import type { UrlWatchResult } from "./watch-urls.ts";
 
@@ -30,10 +36,15 @@ export async function readJobUpdate(
   context: PollContext,
 ): Promise<JobUpdate> {
   const jobs = await context.snapshots.jobs(CanonicalSnapshotPathSchema.parse(comparison.current));
-  if (comparison.state !== "changed") return { extractionId: comparison.current, jobs, addedJobs: [] };
+  if (comparison.state !== "changed")
+    return { extractionId: comparison.current, jobs, addedJobs: [] };
 
-  const previous = await context.snapshots.jobs(CanonicalSnapshotPathSchema.parse(comparison.previous));
-  const known = new Set(previous.map((job) => jobIdentityKey(identifyJob(organizationName, pageUrl, job))));
+  const previous = await context.snapshots.jobs(
+    CanonicalSnapshotPathSchema.parse(comparison.previous),
+  );
+  const known = new Set(
+    previous.map((job) => jobIdentityKey(identifyJob(organizationName, pageUrl, job))),
+  );
   const addedJobs: JobIdentity[] = [];
 
   for (const extracted of jobs) {
@@ -64,10 +75,7 @@ async function removeStaleJobDescription(
   }
 }
 
-async function extractOneJobDescription(
-  job: JobIdentity,
-  context: PollContext,
-): Promise<void> {
+async function extractOneJobDescription(job: JobIdentity, context: PollContext): Promise<void> {
   const token = jobToken(job);
 
   try {
@@ -113,9 +121,9 @@ async function extractJobDescriptionsForMatches(
   results: readonly UrlWatchResult[],
   context: PollContext,
 ): Promise<void> {
-  const jobs = results.flatMap((result) => (
-    result.judgment?.state === "matched" ? result.jobUpdate.addedJobs : []
-  ));
+  const jobs = results.flatMap((result) =>
+    result.judgment?.state === "matched" ? result.jobUpdate.addedJobs : [],
+  );
   if (jobs.length === 0) return;
 
   const concurrency = Math.min(APPLICATION_CONFIG.jobDescriptions.concurrency, jobs.length);
@@ -127,8 +135,9 @@ async function extractJobDescriptionsForMatches(
   let nextIndex = 0;
   async function runWorker(): Promise<void> {
     while (nextIndex < jobs.length) {
-      const job = jobs[nextIndex]!;
+      const job = jobs[nextIndex];
       nextIndex += 1;
+      if (job === undefined) break;
       await extractOneJobDescription(job, context);
     }
   }
@@ -181,18 +190,22 @@ async function sendDailyWrapUp(
   if (state.sentCount === 0) return;
 
   try {
-    await withSpan("send-wrap-up", { metadata: { messageCount: state.sentCount } }, async (span) => {
-      const wrapUp = await context.wrapUp.build({
-        addedJobs: state.addedJobs,
-        removedBookmarks: state.removedBookmarks,
-      });
-      span.update({ metadata: { includedQuip: wrapUp.quip !== null } });
-      await context.jobFeed.sendWrapUp(wrapUp.summaryLine, wrapUp.quip, { silent: true });
-      logger.info("sent the trailing poll wrap-up to the job feed.", {
-        messageCount: state.sentCount,
-        includedQuip: wrapUp.quip !== null,
-      });
-    });
+    await withSpan(
+      "send-wrap-up",
+      { metadata: { messageCount: state.sentCount } },
+      async (span) => {
+        const wrapUp = await context.wrapUp.build({
+          addedJobs: state.addedJobs,
+          removedBookmarks: state.removedBookmarks,
+        });
+        span.update({ metadata: { includedQuip: wrapUp.quip !== null } });
+        await context.jobFeed.sendWrapUp(wrapUp.summaryLine, wrapUp.quip, { silent: true });
+        logger.info("sent the trailing poll wrap-up to the job feed.", {
+          messageCount: state.sentCount,
+          includedQuip: wrapUp.quip !== null,
+        });
+      },
+    );
   } catch (error: unknown) {
     const detail = errorDetail(error);
     logger.error("could not deliver the poll wrap-up.", { error: detail });
@@ -218,23 +231,29 @@ export async function deliverJobUpdates(
       await withSpan(
         "observe-bookmarks",
         { metadata: { organization: result.organizationName, url: result.url } },
-        () => context.bookmarks.observe({
-          pageUrl: result.url,
-          organizationName: result.organizationName,
-          jobs: result.jobUpdate.jobs,
-          extractionId: result.jobUpdate.extractionId,
-        }),
+        () =>
+          context.bookmarks.observe({
+            pageUrl: result.url,
+            organizationName: result.organizationName,
+            jobs: result.jobUpdate.jobs,
+            extractionId: result.jobUpdate.extractionId,
+          }),
       );
 
       await sendJobCards(result, context, state);
     } catch (error: unknown) {
       const detail = errorDetail(error);
-      logger.error("could not process the accepted job update.", { url: result.url, error: detail });
+      logger.error("could not process the accepted job update.", {
+        url: result.url,
+        error: detail,
+      });
       failures.push(`job update for ${result.url}: ${detail}`);
     }
   }
 
-  await withSpan("send-bookmark-removals", {}, () => sendPendingBookmarkRemovals(context, state, failures));
+  await withSpan("send-bookmark-removals", {}, () =>
+    sendPendingBookmarkRemovals(context, state, failures),
+  );
   await sendDailyWrapUp(context, state, failures);
 
   return failures;

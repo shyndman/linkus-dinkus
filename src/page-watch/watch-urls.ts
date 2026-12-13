@@ -50,9 +50,9 @@ async function extractAndCompareSnapshot(
   currentSnapshot: HtmlSnapshotPath,
   context: PollContext,
 ): Promise<SnapshotComparison> {
-  const canonicalSnapshot = await withSpan("extract-snapshot", { metadata: { url } }, () => (
-    context.snapshots.extract(currentSnapshot)
-  ));
+  const canonicalSnapshot = await withSpan("extract-snapshot", { metadata: { url } }, () =>
+    context.snapshots.extract(currentSnapshot),
+  );
   logger.debug("created canonical Markdown.", { snapshot: basename(canonicalSnapshot) });
 
   const comparison = await withSpan("compare-snapshots", { metadata: { url } }, async (span) => {
@@ -77,7 +77,7 @@ async function setUpUrl(
     snapshotDirectory: initialState.snapshotDirectory,
   });
 
-  await withSpan("setup-job-listings-extractor", { metadata: { url } }, () => (
+  await withSpan("setup-job-listings-extractor", { metadata: { url } }, () =>
     context.jobListingsExtractor.run({
       reason: "setup",
       url,
@@ -85,12 +85,13 @@ async function setUpUrl(
       snapshotDirectory: initialState.snapshotDirectory,
       currentSnapshot,
       organizationNamePath: organizationNamePath(initialState.snapshotDirectory),
-    })
-  ));
+    }),
+  );
 
   const configured = await context.pageState.classify(url);
   logger.debug("job listings extractor setup finished.", { state: configured.state });
-  if (configured.state !== "configured") throw new Error(`The job listings extractor did not configure ${url}`);
+  if (configured.state !== "configured")
+    throw new Error(`The job listings extractor did not configure ${url}`);
 
   const organizationName = await context.organizations.read(configured.snapshotDirectory);
   if (organizationName === null) {
@@ -98,14 +99,26 @@ async function setUpUrl(
     throw new Error(`The job listings extractor did not save an organization name for ${url}`);
   }
 
-  const comparison = await extractAndCompareSnapshot(url, configured.snapshotDirectory, currentSnapshot, context);
+  const comparison = await extractAndCompareSnapshot(
+    url,
+    configured.snapshotDirectory,
+    currentSnapshot,
+    context,
+  );
   if (initialState.state === "new" && comparison.state !== "baseline") {
     throw new Error(`The first canonical snapshot for ${url} was not a baseline`);
   }
 
-  const judgment = await inspectJobCount({
-    url, snapshotDirectory: configured.snapshotDirectory, currentSnapshot, organizationName, comparison,
-  }, context);
+  const judgment = await inspectJobCount(
+    {
+      url,
+      snapshotDirectory: configured.snapshotDirectory,
+      currentSnapshot,
+      organizationName,
+      comparison,
+    },
+    context,
+  );
   await context.jobListingsExtractorAudits.recordSuccess(configured.snapshotDirectory);
 
   return {
@@ -133,15 +146,15 @@ async function auditJobListingsExtractorIfDue(
     auditIntervalMaxDays: APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditMaxIntervalDays,
   });
 
-  await withSpan("audit-job-listings-extractor", { metadata: { url } }, () => (
+  await withSpan("audit-job-listings-extractor", { metadata: { url } }, () =>
     context.jobListingsExtractor.run({
       reason: "scheduled-audit",
       url,
       notificationTrigger,
       snapshotDirectory: urlState.snapshotDirectory,
       currentSnapshot,
-    })
-  ));
+    }),
+  );
 
   return true;
 }
@@ -157,15 +170,15 @@ async function getOrganizationName(
   const savedName = await context.organizations.read(urlState.snapshotDirectory);
   if (savedName !== null) return { name: savedName, extractorRan: false };
 
-  await withSpan("capture-organization-name", { metadata: { url } }, () => (
+  await withSpan("capture-organization-name", { metadata: { url } }, () =>
     context.jobListingsExtractor.run({
       reason: "organization-name",
       url,
       snapshotDirectory: urlState.snapshotDirectory,
       currentSnapshot,
       organizationNamePath: organizationNamePath(urlState.snapshotDirectory),
-    })
-  ));
+    }),
+  );
 
   const capturedName = await context.organizations.read(urlState.snapshotDirectory);
   if (capturedName === null) {
@@ -189,7 +202,9 @@ async function judgeChangedPage(
   context: PollContext,
 ): Promise<JudgmentResult> {
   const diffBytes = Buffer.byteLength(task.comparison.diff);
-  logger.info("canonical Markdown changed. The change judge is required.", { differenceBytes: diffBytes });
+  logger.info("canonical Markdown changed. The change judge is required.", {
+    differenceBytes: diffBytes,
+  });
 
   return withEvaluatorSpan(
     "judge-change",
@@ -220,7 +235,10 @@ async function inspectJobCount(
   const previousJobCount = await context.snapshots.jobCount(previousSnapshot);
   if (previousJobCount === 0) return null;
 
-  logger.info("the job count dropped to zero. Inspecting the capture.", { previousJobCount, currentJobCount });
+  logger.info("the job count dropped to zero. Inspecting the capture.", {
+    previousJobCount,
+    currentJobCount,
+  });
 
   const inspection = await withSpan(
     "inspect-zero-jobs",
@@ -246,9 +264,10 @@ async function inspectJobCount(
   );
 
   if (inspection.state !== "matched") {
-    const detail = inspection.state === "failure"
-      ? inspection.text
-      : "The drop to zero jobs could not be confirmed as a complete, valid page.";
+    const detail =
+      inspection.state === "failure"
+        ? inspection.text
+        : "The drop to zero jobs could not be confirmed as a complete, valid page.";
     logger.warn("the zero-job capture remains unresolved.", { previousJobCount, error: detail });
     throw new Error(detail);
   }
@@ -258,7 +277,10 @@ async function inspectJobCount(
     evidence: inspection.text ?? null,
   });
 
-  return { state: "matched", text: `No jobs remain. The previous accepted count was ${previousJobCount}.` };
+  return {
+    state: "matched",
+    text: `No jobs remain. The previous accepted count was ${previousJobCount}.`,
+  };
 }
 
 async function watchConfiguredUrl(
@@ -279,23 +301,36 @@ async function watchConfiguredUrl(
     context,
   );
 
-  const comparison = await extractAndCompareSnapshot(url, urlState.snapshotDirectory, currentSnapshot, context);
-  const zeroJobJudgment = await inspectJobCount({
+  const comparison = await extractAndCompareSnapshot(
     url,
-    snapshotDirectory: urlState.snapshotDirectory,
+    urlState.snapshotDirectory,
     currentSnapshot,
-    organizationName: organization.name,
-    comparison,
-  }, context);
-
-  const judgment = comparison.state === "changed"
-    ? zeroJobJudgment ?? await judgeChangedPage({
+    context,
+  );
+  const zeroJobJudgment = await inspectJobCount(
+    {
       url,
-      notificationTrigger,
+      snapshotDirectory: urlState.snapshotDirectory,
+      currentSnapshot,
       organizationName: organization.name,
       comparison,
-    }, context)
-    : null;
+    },
+    context,
+  );
+
+  const judgment =
+    comparison.state === "changed"
+      ? (zeroJobJudgment ??
+        (await judgeChangedPage(
+          {
+            url,
+            notificationTrigger,
+            organizationName: organization.name,
+            comparison,
+          },
+          context,
+        )))
+      : null;
 
   if (jobListingsExtractorAuditRan) {
     await context.jobListingsExtractorAudits.recordSuccess(urlState.snapshotDirectory);
@@ -353,9 +388,10 @@ async function watchTypedUrl(
         snapshotDirectory: state.snapshotDirectory,
       });
 
-      const renderSettleMs = progress.attempts === 1
-        ? APPLICATION_CONFIG.snapshots.renderSettleMs
-        : APPLICATION_CONFIG.snapshots.retryRenderSettleMs;
+      const renderSettleMs =
+        progress.attempts === 1
+          ? APPLICATION_CONFIG.snapshots.renderSettleMs
+          : APPLICATION_CONFIG.snapshots.retryRenderSettleMs;
       currentSnapshot = await withSpan(
         "capture-snapshot",
         { metadata: { url, attempt: progress.attempts, renderSettleMs } },
@@ -368,17 +404,9 @@ async function watchTypedUrl(
         { snapshot: basename(currentSnapshot) },
       );
 
-      return await (
-        state.state === "configured"
-          ? watchConfiguredUrl(
-            url,
-            notificationTrigger,
-            state,
-            currentSnapshot,
-            context,
-          )
-          : setUpUrl(url, notificationTrigger, state, currentSnapshot, context)
-      );
+      return await (state.state === "configured"
+        ? watchConfiguredUrl(url, notificationTrigger, state, currentSnapshot, context)
+        : setUpUrl(url, notificationTrigger, state, currentSnapshot, context));
     } catch (error: unknown) {
       await preparePageRetry(error, progress.attempts, currentSnapshot, context);
     }
@@ -406,9 +434,9 @@ async function recordSuccessfulPageCheck(
   startedAt: number,
 ): Promise<UrlCheckResult | null> {
   try {
-    await withSpan("record-page-result", { metadata: { url: input.url, result: "success" } }, () => (
-      context.pageState.recordResult(input.url, "success", null)
-    ));
+    await withSpan("record-page-result", { metadata: { url: input.url, result: "success" } }, () =>
+      context.pageState.recordResult(input.url, "success", null),
+    );
     return null;
   } catch (error: unknown) {
     const detail = errorDetail(error);
@@ -424,10 +452,7 @@ async function recordSuccessfulPageCheck(
   }
 }
 
-async function runUrlCheck(
-  input: UrlCheckInput,
-  context: PollContext,
-): Promise<UrlCheckResult> {
+async function runUrlCheck(input: UrlCheckInput, context: PollContext): Promise<UrlCheckResult> {
   const startedAt = performance.now();
   const progress: PageCheckProgress = { attempts: 0 };
 
@@ -439,37 +464,59 @@ async function runUrlCheck(
 
   const spanMetadata = { url: input.url, pageNumber: input.pageNumber, pageCount: input.pageCount };
 
-  return withSpan("check-page", { metadata: spanMetadata }, async (span): Promise<UrlCheckResult> => {
-    let result: UrlWatchResult;
-    try {
-      result = await watchTypedUrl(input.url, input.notificationTrigger, context, progress);
-    } catch (error: unknown) {
-      const outcome = await recordFailedPageCheck(input, context, errorDetail(error), progress.attempts, startedAt);
-      span.update({ metadata: { attempts: progress.attempts, outcome: outcome.state }, output: outcome });
-      return outcome;
-    }
+  return withSpan(
+    "check-page",
+    { metadata: spanMetadata },
+    async (span): Promise<UrlCheckResult> => {
+      let result: UrlWatchResult;
+      try {
+        result = await watchTypedUrl(input.url, input.notificationTrigger, context, progress);
+      } catch (error: unknown) {
+        const outcome = await recordFailedPageCheck(
+          input,
+          context,
+          errorDetail(error),
+          progress.attempts,
+          startedAt,
+        );
+        span.update({
+          metadata: { attempts: progress.attempts, outcome: outcome.state },
+          output: outcome,
+        });
+        return outcome;
+      }
 
-    const recordFailure = await recordSuccessfulPageCheck(input, result, context, progress.attempts, startedAt);
-    if (recordFailure !== null) return recordFailure;
+      const recordFailure = await recordSuccessfulPageCheck(
+        input,
+        result,
+        context,
+        progress.attempts,
+        startedAt,
+      );
+      if (recordFailure !== null) return recordFailure;
 
-    const pageMetadata = {
-      organization: result.organizationName,
-      result: result.state,
-      judgment: result.judgment?.state ?? "not-needed",
-      attempts: progress.attempts,
-    };
+      const pageMetadata = {
+        organization: result.organizationName,
+        result: result.state,
+        judgment: result.judgment?.state ?? "not-needed",
+        attempts: progress.attempts,
+      };
 
-    span.update({ metadata: pageMetadata, output: { state: result.state, judgment: pageMetadata.judgment } });
+      span.update({
+        metadata: pageMetadata,
+        output: { state: result.state, judgment: pageMetadata.judgment },
+      });
 
-    logger.info(PAGE_SUMMARY_MESSAGE, {
-      pageNumber: input.pageNumber,
-      ...pageMetadata,
-      jobListingsExtractorRan: result.jobListingsExtractorRan,
-      durationMs: Math.round(performance.now() - startedAt),
-    });
+      logger.info(PAGE_SUMMARY_MESSAGE, {
+        pageNumber: input.pageNumber,
+        ...pageMetadata,
+        jobListingsExtractorRan: result.jobListingsExtractorRan,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
 
-    return { state: "success", result };
-  });
+      return { state: "success", result };
+    },
+  );
 }
 
 async function recordFailedPageCheck(
@@ -480,9 +527,9 @@ async function recordFailedPageCheck(
   startedAt: number,
 ): Promise<UrlCheckResult> {
   try {
-    await withSpan("record-page-result", { metadata: { url: input.url, result: "failure" } }, () => (
-      context.pageState.recordResult(input.url, "failure", detail)
-    ));
+    await withSpan("record-page-result", { metadata: { url: input.url, result: "failure" } }, () =>
+      context.pageState.recordResult(input.url, "failure", detail),
+    );
 
     logger.warn(PAGE_SUMMARY_MESSAGE, {
       attempts,
@@ -509,7 +556,10 @@ async function recordFailedPageCheck(
   }
 }
 
-async function collectExpiredSnapshotsSafely(context: PollContext, failures: string[]): Promise<void> {
+async function collectExpiredSnapshotsSafely(
+  context: PollContext,
+  failures: string[],
+): Promise<void> {
   try {
     await withSpan("collect-expired-snapshots", {}, () => context.snapshots.collectExpired());
   } catch (error: unknown) {
@@ -538,7 +588,12 @@ export async function watchUrls(
   try {
     const outcome = await withSpan(
       "check-pages",
-      { metadata: { pageCount: input.urls.length, concurrency: APPLICATION_CONFIG.pageChecks.concurrency } },
+      {
+        metadata: {
+          pageCount: input.urls.length,
+          concurrency: APPLICATION_CONFIG.pageChecks.concurrency,
+        },
+      },
       () => runConcurrentPageChecks(input, (checkInput) => runUrlCheck(checkInput, context)),
     );
     ({ results, unresolvedPageCount, failedPageCount } = outcome);
@@ -550,8 +605,13 @@ export async function watchUrls(
     failures.push(detail);
   }
 
-  const matchedPageCount = results.reduce((count, result) => count + Number(result.judgment?.state === "matched"), 0);
-  failures.push(...await withSpan("deliver-job-updates", {}, () => deliverJobUpdates(results, context)));
+  const matchedPageCount = results.reduce(
+    (count, result) => count + Number(result.judgment?.state === "matched"),
+    0,
+  );
+  failures.push(
+    ...(await withSpan("deliver-job-updates", {}, () => deliverJobUpdates(results, context))),
+  );
   await collectExpiredSnapshotsSafely(context, failures);
 
   const summary: LogFields = {
@@ -564,7 +624,8 @@ export async function watchUrls(
     durationMs: Math.round(performance.now() - startedAt),
   };
 
-  const logSummary = failures.length > 0 ? logger.error : unresolvedPageCount > 0 ? logger.warn : logger.info;
+  const logSummary =
+    failures.length > 0 ? logger.error : unresolvedPageCount > 0 ? logger.warn : logger.info;
   logSummary(POLL_SUMMARY_MESSAGE, summary);
 
   if (failures.length > 0) throw new Error(failures.join("\n"));

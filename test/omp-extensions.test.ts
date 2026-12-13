@@ -62,7 +62,9 @@ test("submit-judgment extension validates and atomically writes matched, not-mat
     },
   };
 
-  const extensionUrl = pathToFileURL(resolve(PROJECT_ROOT, ".omp/extensions/submit-judgment.ts")).href;
+  const extensionUrl = pathToFileURL(
+    resolve(PROJECT_ROOT, ".omp/extensions/submit-judgment.ts"),
+  ).href;
   const { default: submitJudgmentExtension } = (await import(extensionUrl)) as ExtensionModule;
 
   submitJudgmentExtension(fakeExtensionApi);

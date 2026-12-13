@@ -2,7 +2,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { createAdminTelegramNotifier, type AdminTelegramNotifier } from "../integrations/telegram.ts";
+import {
+  createAdminTelegramNotifier,
+  type AdminTelegramNotifier,
+} from "../integrations/telegram.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { fail, getUrlSnapshotDirectory } from "../runtime.ts";
 import {
@@ -29,7 +32,10 @@ export type RecordResult = Readonly<{
   notified: boolean;
 }>;
 
-export type PageHealthNotifier = Pick<AdminTelegramNotifier, "sendPageIncident" | "sendPageRecovery">;
+export type PageHealthNotifier = Pick<
+  AdminTelegramNotifier,
+  "sendPageIncident" | "sendPageRecovery"
+>;
 
 const STATE_FILENAME = "failure-state.json";
 const FAILURE_ALERT_THRESHOLD = 6;
@@ -80,10 +86,13 @@ async function sendIncidentAlert(
     logger.info("sent the page incident alert.", { url, organizationName, consecutiveFailures });
     return true;
   } catch (error: unknown) {
-    logger.error("could not send the page watch failure alert. It will be retried on the next failure.", {
-      url,
-      error: errorDetail(error),
-    });
+    logger.error(
+      "could not send the page watch failure alert. It will be retried on the next failure.",
+      {
+        url,
+        error: errorDetail(error),
+      },
+    );
     throw error;
   }
 }
@@ -97,7 +106,11 @@ async function sendRecoveryAlert(
   try {
     const admin = notifier ?? createAdminTelegramNotifier();
     await admin.sendPageRecovery({ organizationName, url, previousConsecutiveFailures });
-    logger.info("sent the page recovery notice.", { url, organizationName, previousConsecutiveFailures });
+    logger.info("sent the page recovery notice.", {
+      url,
+      organizationName,
+      previousConsecutiveFailures,
+    });
     return true;
   } catch (error: unknown) {
     logger.error("could not send the page recovery notice.", { url, error: errorDetail(error) });
@@ -115,7 +128,11 @@ async function notifyHealthTransition(
   notifier: PageHealthNotifier | null,
   retrieveProcessContext: ProcessContextRetriever,
 ): Promise<boolean> {
-  if (result === "failure" && consecutiveFailures >= FAILURE_ALERT_THRESHOLD && !previous.alertSent) {
+  if (
+    result === "failure" &&
+    consecutiveFailures >= FAILURE_ALERT_THRESHOLD &&
+    !previous.alertSent
+  ) {
     const organizationName = await readOrganizationName(snapshotDirectory);
     return sendIncidentAlert(
       notifier,
@@ -176,7 +193,10 @@ export async function recordUrlResult(
     if (result === "failure") {
       logger.warn("saved the unresolved page incident.", { url, consecutiveFailures, alertSent });
     } else if (previous.consecutiveFailures > 0) {
-      logger.info("the page recovered.", { url, previousConsecutiveFailures: previous.consecutiveFailures });
+      logger.info("the page recovered.", {
+        url,
+        previousConsecutiveFailures: previous.consecutiveFailures,
+      });
     }
   }
 

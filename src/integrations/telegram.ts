@@ -33,10 +33,7 @@ import "../runtime.ts";
 const DISABLED_LINK_PREVIEW = { is_disabled: true } as const;
 const PROCESS_LOG_FILENAME = "page-watch.log";
 
-type TelegramEnvironmentName =
-  | "TELEGRAM_BOT_TOKEN"
-  | "TELEGRAM_CHAT_ID"
-  | "TELEGRAM_JOB_CHAT_ID";
+type TelegramEnvironmentName = "TELEGRAM_BOT_TOKEN" | "TELEGRAM_CHAT_ID" | "TELEGRAM_JOB_CHAT_ID";
 
 type TelegramChannel = "admin-chat" | "job-feed" | "debug-chat";
 
@@ -49,7 +46,7 @@ export type TelegramBotConstructor = new (token: string) => Readonly<{
 
 export type DocumentLoader = (path: string, filename: string) => Promise<File>;
 
-export type DeliveryOptions = Readonly<{
+type DeliveryOptions = Readonly<{
   silent?: boolean;
 }>;
 
@@ -63,7 +60,11 @@ export type AdminTelegramNotifier = Readonly<{
 export type JobFeedTelegramNotifier = Readonly<{
   sendJob: (job: JobIdentity, options?: DeliveryOptions) => Promise<void>;
   sendBookmarkRemoval: (job: JobIdentity, options?: DeliveryOptions) => Promise<void>;
-  sendWrapUp: (summaryLine: string, quip: string | null, options?: DeliveryOptions) => Promise<void>;
+  sendWrapUp: (
+    summaryLine: string,
+    quip: string | null,
+    options?: DeliveryOptions,
+  ) => Promise<void>;
 }>;
 
 function requireTelegramEnvironment(name: TelegramEnvironmentName): string {
@@ -141,7 +142,9 @@ async function attachProcessLog(
       document,
       disable_notification: true,
     });
-    logger.info("telegram accepted the process log attachment.", { filename: PROCESS_LOG_FILENAME });
+    logger.info("telegram accepted the process log attachment.", {
+      filename: PROCESS_LOG_FILENAME,
+    });
   } catch (error: unknown) {
     const detail = errorDetail(error);
     logger.error("telegram rejected the process log attachment.", { logPath, error: detail });
@@ -190,7 +193,10 @@ export function createJobFeedTelegramNotifier(
 
   logger.debug("job feed Telegram notifier is ready.", { debugChatEnabled: debugChatId !== null });
 
-  async function deliver(message: TelegramMessage, options: TelegramSendOptions = {}): Promise<void> {
+  async function deliver(
+    message: TelegramMessage,
+    options: TelegramSendOptions = {},
+  ): Promise<void> {
     await sendTelegramMessage(bot, chatId, "job-feed", message, options);
     if (debugChatId === null) return;
 

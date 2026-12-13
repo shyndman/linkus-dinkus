@@ -28,7 +28,12 @@ export type RootTraceOptions = Readonly<{
 }>;
 
 type UpdatableObservation = Readonly<{
-  update: (attributes: { metadata?: Record<string, unknown>; input?: unknown; level?: "ERROR"; statusMessage?: string }) => unknown;
+  update: (attributes: {
+    metadata?: Record<string, unknown>;
+    input?: unknown;
+    level?: "ERROR";
+    statusMessage?: string;
+  }) => unknown;
 }>;
 
 /** Runs a root traced operation with propagated trace name, optional session ID, metadata, and error capture. */
@@ -38,7 +43,9 @@ export async function withRootTrace<T>(
 ): Promise<T> {
   return startActiveObservation(options.traceName, async (span): Promise<T> => {
     if (options.input !== undefined) span.update({ input: options.input });
-    const sessionId = options.sessionId ?? (options.useTraceIdAsSessionId === true ? getActiveTraceId() : undefined);
+    const sessionId =
+      options.sessionId ??
+      (options.useTraceIdAsSessionId === true ? getActiveTraceId() : undefined);
 
     return propagateAttributes(
       {

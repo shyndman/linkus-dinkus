@@ -80,7 +80,10 @@ const ALL_LEVELS_PROGRAM = `import("./src/logger.ts").then(({ logger }) => {
   logger.fatal("fifth.");
 })`;
 
-function runLogProgram(program: string, extraEnvironment: Readonly<Record<string, string>> = {}): SpawnSyncReturns<string> {
+function runLogProgram(
+  program: string,
+  extraEnvironment: Readonly<Record<string, string>> = {},
+): SpawnSyncReturns<string> {
   return spawnSync(process.execPath, ["--import", "tsx", "--eval", program], {
     cwd: process.cwd(),
     encoding: "utf8",
@@ -96,7 +99,9 @@ function parseJsonLines(output: string): readonly Record<string, unknown>[] {
 }
 
 test("emits all five severity levels without meta startup chatter", (): void => {
-  const prettyResult = runLogProgram(ALL_LEVELS_PROGRAM, { [LOG_LEVEL_ENVIRONMENT_VARIABLE]: "debug" });
+  const prettyResult = runLogProgram(ALL_LEVELS_PROGRAM, {
+    [LOG_LEVEL_ENVIRONMENT_VARIABLE]: "debug",
+  });
   assert.equal(prettyResult.status, 0, prettyResult.stderr);
 
   const prettyLines = stripVTControlCharacters(prettyResult.stderr).trimEnd().split("\n");
@@ -116,7 +121,10 @@ test("emits all five severity levels without meta startup chatter", (): void => 
   const entries = parseJsonLines(jsonResult.stderr);
   assert.equal(entries.length, 5);
   assert.deepEqual(
-    entries.map((entry: Record<string, unknown>): readonly [unknown, unknown] => [entry.level, entry.message]),
+    entries.map((entry: Record<string, unknown>): readonly [unknown, unknown] => [
+      entry.level,
+      entry.message,
+    ]),
     [
       ["debug", "first"],
       ["info", "second"],
@@ -129,7 +137,9 @@ test("emits all five severity levels without meta startup chatter", (): void => 
 
 test("accepts both warn and warning in LOG_LEVEL and renders warn", (): void => {
   for (const configuredLevel of ["warn", "warning"]) {
-    const prettyResult = runLogProgram(ALL_LEVELS_PROGRAM, { [LOG_LEVEL_ENVIRONMENT_VARIABLE]: configuredLevel });
+    const prettyResult = runLogProgram(ALL_LEVELS_PROGRAM, {
+      [LOG_LEVEL_ENVIRONMENT_VARIABLE]: configuredLevel,
+    });
     assert.equal(prettyResult.status, 0, prettyResult.stderr);
 
     const prettyLines = stripVTControlCharacters(prettyResult.stderr).trimEnd().split("\n");
@@ -153,7 +163,9 @@ test("accepts both warn and warning in LOG_LEVEL and renders warn", (): void => 
 });
 
 test("fails fast on an unrecognized LOG_LEVEL", (): void => {
-  const result = runLogProgram('import("./src/logger.ts")', { [LOG_LEVEL_ENVIRONMENT_VARIABLE]: "verbose" });
+  const result = runLogProgram('import("./src/logger.ts")', {
+    [LOG_LEVEL_ENVIRONMENT_VARIABLE]: "verbose",
+  });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, new RegExp(LOG_LEVEL_ENVIRONMENT_VARIABLE));
 });

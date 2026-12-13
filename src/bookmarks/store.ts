@@ -24,8 +24,8 @@ export type JobObservation = Readonly<{
   extractionId: string;
 }>;
 
-export type SaveBookmarkResult = "saved" | "already-saved" | "unavailable";
-export type RemoveBookmarkResult = "removed" | "not-saved" | "unavailable";
+type SaveBookmarkResult = "saved" | "already-saved" | "unavailable";
+type RemoveBookmarkResult = "removed" | "not-saved" | "unavailable";
 
 export type BookmarkStore = Readonly<{
   initialize: () => Promise<void>;
@@ -39,12 +39,19 @@ export type BookmarkStore = Readonly<{
   acknowledgeRemoval: (id: string) => Promise<void>;
 }>;
 
-const McpSchema = z.object({ mcpServers: z.object({ "google-sheets": z.object({
-  command: z.string().min(1), args: z.array(z.string()),
-}) }) });
+const McpSchema = z.object({
+  mcpServers: z.object({
+    "google-sheets": z.object({
+      command: z.string().min(1),
+      args: z.array(z.string()),
+    }),
+  }),
+});
 const ObservationSchema = z.strictObject({
-  pageUrl: z.url(), organizationName: z.string().trim().min(1),
-  jobs: z.array(ExtractedJobSchema), extractionId: z.string().min(1),
+  pageUrl: z.url(),
+  organizationName: z.string().trim().min(1),
+  jobs: z.array(ExtractedJobSchema),
+  extractionId: z.string().min(1),
 });
 const SaveResultSchema = z.enum(["saved", "already-saved", "unavailable"]);
 const RemoveResultSchema = z.enum(["removed", "not-saved", "unavailable"]);
@@ -62,26 +69,14 @@ type Command =
   | Readonly<{ action: "observe"; observation: JobObservation }>
   | Readonly<{ action: "acknowledge-removal"; id: string }>;
 
+/** Creates a BookmarkStore backed by the Python SQLite helper script. */
 export function createBookmarkStore(): BookmarkStore {
-  const config = McpSchema.parse(JSON.parse(readFileSync(resolve(PROJECT_ROOT, ".omp/mcp.json"), "utf8")));
-  const { command, args } = config.mcpServers["google-sheets"];
-  const python = command === "uv" ? command : resolve(PROJECT_ROOT, dirname(command), "python");
-  const pythonArgs = command === "uv" ? [...args.slice(0, -1), "python"] : [];
-  const call = async (request: Command): Promise<unknown> => {
-    try {
-      const { stdout, stderr } = await executeFile(python, [
-        ...pythonArgs, HELPER_PATH, APPLICATION_CONFIG.googleSheets.spreadsheetId,
-        STATE_DIRECTORY, JSON.stringify(request),
-      ], { cwd: PROJECT_ROOT });
-      if (stderr) process.stderr.write(stderr);
-      return JSON.parse(stdout) as unknown;
-    } catch (error: unknown) {
-      logger.error("the bookmark operation failed.", { action: request.action, error: errorDetail(error) });
-      throw error;
-    }
-  };
+  const call = createBookmarkRpcCaller();
+
   return {
-    initialize: async () => { await call({ action: "initialize" }); },
+    initialize: async () => {
+      await call({ action: "initialize" });
+    },
     register: async (input, pollTraceId) => {
       const job = JobIdentitySchema.parse(input);
       const token = jobToken(job);
@@ -93,18 +88,66 @@ export function createBookmarkStore(): BookmarkStore {
       });
       return token;
     },
-    save: async (token) => SaveResultSchema.parse(await call({ action: "save", token: JobTokenSchema.parse(token) })),
-    remove: async (token) => RemoveResultSchema.parse(await call({ action: "remove", token: JobTokenSchema.parse(token) })),
-    lookup: async (token) => LookupResultSchema.parse(await call({ action: "lookup", token: JobTokenSchema.parse(token) })),
+    save: async (token) =>
+      SaveResultSchema.parse(await call({ action: "save", token: JobTokenSchema.parse(token) })),
+    remove: async (token) =>
+      RemoveResultSchema.parse(
+        await call({ action: "remove", token: JobTokenSchema.parse(token) }),
+      ),
+    lookup: async (token) =>
+      LookupResultSchema.parse(
+        await call({ action: "lookup", token: JobTokenSchema.parse(token) }),
+      ),
     lookupPollTraceId: async (token) => {
       const pollTraceId = PollTraceIdResultSchema.parse(
         await call({ action: "lookup-poll-trace-id", token: JobTokenSchema.parse(token) }),
       );
-      logger.debug("looked up the originating poll trace ID for a bookmark.", { token, pollTraceId });
+      logger.debug("looked up the originating poll trace ID for a bookmark.", {
+        token,
+        pollTraceId,
+      });
       return pollTraceId;
     },
-    observe: async (observation) => { await call({ action: "observe", observation: ObservationSchema.parse(observation) }); },
+    observe: async (observation) => {
+      await call({ action: "observe", observation: ObservationSchema.parse(observation) });
+    },
     pendingRemovals: async () => RemovalsSchema.parse(await call({ action: "pending-removals" })),
-    acknowledgeRemoval: async (id) => { await call({ action: "acknowledge-removal", id }); },
+    acknowledgeRemoval: async (id) => {
+      await call({ action: "acknowledge-removal", id });
+    },
+  };
+}
+
+/** Resolves the configured Python launcher from `.omp/mcp.json` and returns a JSON RPC caller for `store.py`. */
+function createBookmarkRpcCaller(): (request: Command) => Promise<unknown> {
+  const config = McpSchema.parse(
+    JSON.parse(readFileSync(resolve(PROJECT_ROOT, ".omp/mcp.json"), "utf8")),
+  );
+  const { command, args } = config.mcpServers["google-sheets"];
+  const python = command === "uv" ? command : resolve(PROJECT_ROOT, dirname(command), "python");
+  const pythonArgs = command === "uv" ? [...args.slice(0, -1), "python"] : [];
+
+  return async (request: Command): Promise<unknown> => {
+    try {
+      const { stdout, stderr } = await executeFile(
+        python,
+        [
+          ...pythonArgs,
+          HELPER_PATH,
+          APPLICATION_CONFIG.googleSheets.spreadsheetId,
+          STATE_DIRECTORY,
+          JSON.stringify(request),
+        ],
+        { cwd: PROJECT_ROOT },
+      );
+      if (stderr) process.stderr.write(stderr);
+      return JSON.parse(stdout) as unknown;
+    } catch (error: unknown) {
+      logger.error("the bookmark operation failed.", {
+        action: request.action,
+        error: errorDetail(error),
+      });
+      throw error;
+    }
   };
 }

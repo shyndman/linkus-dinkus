@@ -33,21 +33,22 @@ export type JobListingsExtractorTask = Readonly<{
   url: WatchedUrl;
   snapshotDirectory: SnapshotDirectory;
   currentSnapshot: HtmlSnapshotPath;
-}> & (
-  | Readonly<{
-    reason: "setup";
-    notificationTrigger: NotificationTrigger;
-    organizationNamePath: string;
-  }>
-  | Readonly<{
-    reason: "scheduled-audit";
-    notificationTrigger: NotificationTrigger;
-  }>
-  | Readonly<{
-    reason: "organization-name";
-    organizationNamePath: string;
-  }>
-);
+}> &
+  (
+    | Readonly<{
+        reason: "setup";
+        notificationTrigger: NotificationTrigger;
+        organizationNamePath: string;
+      }>
+    | Readonly<{
+        reason: "scheduled-audit";
+        notificationTrigger: NotificationTrigger;
+      }>
+    | Readonly<{
+        reason: "organization-name";
+        organizationNamePath: string;
+      }>
+  );
 
 export type ChangeJudgeTask = Readonly<{
   url: WatchedUrl;
@@ -65,7 +66,7 @@ export type ZeroJobInspectionTask = Readonly<{
   organizationName: OrganizationName;
 }>;
 
-export type PageStateStore = Readonly<{
+type PageStateStore = Readonly<{
   classify: (url: WatchedUrl) => Promise<UrlStateResult>;
   recordResult: (url: WatchedUrl, result: UrlResult, detail: string | null) => Promise<void>;
 }>;
@@ -75,7 +76,11 @@ export type SnapshotStore = Readonly<{
   extract: (snapshot: HtmlSnapshotPath) => Promise<CanonicalSnapshotPath>;
   jobCount: (snapshot: CanonicalSnapshotPath) => Promise<number>;
   jobs: (snapshot: CanonicalSnapshotPath) => Promise<readonly ExtractedJob[]>;
-  recordInspection: (snapshot: CanonicalSnapshotPath, previousJobCount: number, judgment: JudgmentResult) => Promise<void>;
+  recordInspection: (
+    snapshot: CanonicalSnapshotPath,
+    previousJobCount: number,
+    judgment: JudgmentResult,
+  ) => Promise<void>;
   compare: (snapshotDirectory: SnapshotDirectory) => Promise<SnapshotComparison>;
   collectExpired: () => Promise<void>;
   discardAttempt: (snapshot: HtmlSnapshotPath) => Promise<void>;
@@ -85,11 +90,11 @@ export type OrganizationStore = Readonly<{
   read: (snapshotDirectory: SnapshotDirectory) => Promise<OrganizationName | null>;
 }>;
 
-export type JobListingsExtractor = Readonly<{
+type JobListingsExtractor = Readonly<{
   run: (task: JobListingsExtractorTask) => Promise<void>;
 }>;
 
-export type ChangeJudge = Readonly<{
+type ChangeJudge = Readonly<{
   run: (task: ChangeJudgeTask) => Promise<JudgmentResult>;
 }>;
 
@@ -101,7 +106,7 @@ export type InvalidUrlsNotifier = Readonly<{
   sendInvalidUrls: (alert: InvalidUrlsAlert) => Promise<void>;
 }>;
 
-export type RetryClock = Readonly<{
+type RetryClock = Readonly<{
   wait: (milliseconds: number) => Promise<void>;
 }>;
 

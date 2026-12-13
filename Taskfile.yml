@@ -3,11 +3,73 @@
 version: '3'
 
 tasks:
+  check:
+    desc: Run all lint, formatting, typecheck, unused-code, and test checks
+    cmds:
+      - task: lint
+      - task: format:check
+      - task: typecheck
+      - task: knip
+      - task: test
+
+  lint:
+    desc: Run oxlint across TypeScript and JavaScript files
+    cmds:
+      - pnpm run lint
+
+  format:
+    desc: Format code and JSON files with oxfmt
+    cmds:
+      - pnpm run format
+
+  format:check:
+    desc: Verify code and JSON formatting with oxfmt
+    cmds:
+      - pnpm run format:check
+
+  typecheck:
+    desc: Run TypeScript and Python type checks
+    cmds:
+      - task: typecheck:ts
+      - task: typecheck:py
+
+  typecheck:ts:
+    desc: Run TypeScript typecheck
+    cmds:
+      - pnpm run typecheck
+
+  typecheck:py:
+    desc: Run basedpyright on the Python scheduler service
+    cmds:
+      - uv run --directory service basedpyright
+
+  knip:
+    desc: Check for unused files, dependencies, and exports
+    cmds:
+      - pnpm run knip
+
+  test:
+    desc: Run TypeScript and Python test suites
+    cmds:
+      - task: test:ts
+      - task: test:py
+
+  test:ts:
+    desc: Run TypeScript unit tests
+    cmds:
+      - pnpm test
+
+  test:py:
+    desc: Run Python unit tests
+    cmds:
+      - python3 -m unittest discover --start-directory test --pattern '*_test.py'
+
   run:
     desc: Run all page checks once
     cmds:
       - bin/run-page-watch
     silent: true
+
   dry-run:
     desc: Run all page checks once in dry-run mode
     cmds:

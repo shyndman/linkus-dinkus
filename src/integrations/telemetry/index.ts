@@ -15,10 +15,7 @@ export {
   type OmpRunTelemetryOptions,
   type OmpTelemetryEnvironment,
 } from "./omp.ts";
-export {
-  withTelemetry,
-  type TelemetryOptions,
-} from "./runtime.ts";
+export { withTelemetry, type TelemetryOptions } from "./runtime.ts";
 export {
   getActiveTraceId,
   withEvaluatorSpan,

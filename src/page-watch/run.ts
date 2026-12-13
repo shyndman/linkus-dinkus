@@ -19,15 +19,18 @@ import {
   printDryRunDirectory,
   type DryRunWorkspace,
 } from "./dry-run.ts";
-import {
-  NotificationTriggerSchema,
-  WatchedUrlSchema,
-  type WatchedUrl,
-} from "./domain.ts";
+import { NotificationTriggerSchema, WatchedUrlSchema, type WatchedUrl } from "./domain.ts";
 import { createAdminTelegramNotifier } from "../integrations/telegram.ts";
 import type { InvalidUrlsAlert } from "../integrations/telegram-format.ts";
-import { createInvalidUrlCellStyler, type InvalidUrlCellOffset } from "../integrations/style-invalid-urls.ts";
-import type { ConfigurationSource, InvalidUrlsNotifier, PageWatchConfiguration } from "./context.ts";
+import {
+  createInvalidUrlCellStyler,
+  type InvalidUrlCellOffset,
+} from "../integrations/style-invalid-urls.ts";
+import type {
+  ConfigurationSource,
+  InvalidUrlsNotifier,
+  PageWatchConfiguration,
+} from "./context.ts";
 import { watchUrls } from "./watch-urls.ts";
 
 const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
@@ -42,8 +45,6 @@ export type PageWatchRunOptions = Readonly<{
   dryRun: boolean;
 }>;
 
-
-
 const McpConfigurationSchema = z.object({
   mcpServers: z.object({
     "google-sheets": z.object({
@@ -54,24 +55,36 @@ const McpConfigurationSchema = z.object({
 });
 const ToolTextResultSchema = z.object({
   isError: z.boolean().optional(),
-  content: z.array(z.looseObject({
-    type: z.string(),
-    text: z.string().optional(),
-  })),
+  content: z.array(
+    z.looseObject({
+      type: z.string(),
+      text: z.string().optional(),
+    }),
+  ),
 });
 const CellMatrixSchema = z.array(z.array(z.unknown()));
 const CLOCK_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const MARKDOWN_JSON_FENCE_PATTERN = /^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/i;
-const ClockTimesSchema = z.array(z.string().regex(CLOCK_TIME_PATTERN, "times must use 24-hour HH:MM"))
+const ClockTimesSchema = z
+  .array(z.string().regex(CLOCK_TIME_PATTERN, "times must use 24-hour HH:MM"))
   .min(1)
   .refine((times) => new Set(times).size === times.length, "times within one job must be unique");
-const WeekdaySchema = z.enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
+const WeekdaySchema = z.enum([
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+]);
 const ScheduleJobSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("cyclic"), intervalMinutes: z.int().min(1) }),
   z.strictObject({ kind: z.literal("daily"), times: ClockTimesSchema }),
   z.strictObject({
     kind: z.literal("weekly"),
-    days: z.array(WeekdaySchema)
+    days: z
+      .array(WeekdaySchema)
       .min(1)
       .refine((days) => new Set(days).size === days.length, "days within one job must be unique"),
     times: ClockTimesSchema,
@@ -84,12 +97,12 @@ type ScheduleParseResult =
   | Readonly<{ state: "valid"; schedule: PageWatchSchedule }>
   | Readonly<{ state: "invalid"; detail: string }>;
 
-
-
 type McpServerConfiguration = z.infer<typeof McpConfigurationSchema>["mcpServers"]["google-sheets"];
 
 type ToolClient = Readonly<{
-  callTool(request: Readonly<{ name: string; arguments: Readonly<Record<string, string>> }>): Promise<unknown>;
+  callTool(
+    request: Readonly<{ name: string; arguments: Readonly<Record<string, string>> }>,
+  ): Promise<unknown>;
 }>;
 
 type PollFrequencyDependencies = Readonly<{
@@ -127,18 +140,27 @@ function getToolText(result: unknown, toolName: string): string {
   return item.text;
 }
 
-async function callSheetTool(client: ToolClient, name: string, arguments_: Readonly<Record<string, string>>): Promise<string> {
+async function callSheetTool(
+  client: ToolClient,
+  name: string,
+  arguments_: Readonly<Record<string, string>>,
+): Promise<string> {
   const startedAt = performance.now();
   const fields = { tool: name, range: arguments_.range_notation };
   logger.debug("calling a Google Sheets tool.", fields);
   try {
     const result: unknown = await client.callTool({ name, arguments: arguments_ });
     const text = getToolText(result, name);
-    logger.debug("Google Sheets tool returned.", { ...fields, durationMs: Math.round(performance.now() - startedAt) });
+    logger.debug("Google Sheets tool returned.", {
+      ...fields,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
     return text;
   } catch (error: unknown) {
     logger.error("Google Sheets tool failed.", {
-      ...fields, durationMs: Math.round(performance.now() - startedAt), error: errorDetail(error),
+      ...fields,
+      durationMs: Math.round(performance.now() - startedAt),
+      error: errorDetail(error),
     });
     throw error;
   }
@@ -228,7 +250,11 @@ async function handleInvalidUrlEntries(
     invalidEntryCount: invalidEntries.length,
     validUrlCount,
   });
-  const alert = buildInvalidUrlsAlert(APPLICATION_CONFIG.googleSheets.urlsRange, invalidEntries, validUrlCount);
+  const alert = buildInvalidUrlsAlert(
+    APPLICATION_CONFIG.googleSheets.urlsRange,
+    invalidEntries,
+    validUrlCount,
+  );
   if (dryRun) {
     logger.info("[dry-run] skipped sending invalid-URL notification and styling invalid cells.", {
       invalidEntryCount: invalidEntries.length,
@@ -240,7 +266,10 @@ async function handleInvalidUrlEntries(
   const notifier = notifyInvalidInput ?? createAdminTelegramNotifier();
   await notifier.sendInvalidUrls(alert);
   await styleInvalidCells(
-    invalidEntries.map((entry: InvalidUrlEntry): InvalidUrlCellOffset => ({ row: entry.row, column: entry.column })),
+    invalidEntries.map((entry: InvalidUrlEntry): InvalidUrlCellOffset => ({
+      row: entry.row,
+      column: entry.column,
+    })),
   );
 }
 
@@ -256,8 +285,16 @@ export async function readConfigurationAndWriteTimestamp(
     range_notation: rangeName,
   });
   const [notificationTriggerText, pollFrequencyText, urlsText] = await Promise.all([
-    callSheetTool(client, "read_cells", sheetArguments(APPLICATION_CONFIG.googleSheets.notificationTriggerRange)),
-    callSheetTool(client, "read_cells", sheetArguments(APPLICATION_CONFIG.googleSheets.pollFrequencyRange)),
+    callSheetTool(
+      client,
+      "read_cells",
+      sheetArguments(APPLICATION_CONFIG.googleSheets.notificationTriggerRange),
+    ),
+    callSheetTool(
+      client,
+      "read_cells",
+      sheetArguments(APPLICATION_CONFIG.googleSheets.pollFrequencyRange),
+    ),
     callSheetTool(client, "read_cells", sheetArguments(APPLICATION_CONFIG.googleSheets.urlsRange)),
   ]);
   logger.debug("Google Sheets returned all three configuration ranges.");
@@ -274,16 +311,31 @@ export async function readConfigurationAndWriteTimestamp(
     logger.debug("updated the last-check cell.", { dateTime });
   }
 
-  const { urls, invalidEntries } = readUrlCells(urlsText, APPLICATION_CONFIG.googleSheets.urlsRange);
+  const { urls, invalidEntries } = readUrlCells(
+    urlsText,
+    APPLICATION_CONFIG.googleSheets.urlsRange,
+  );
   if (invalidEntries.length > 0) {
-    await handleInvalidUrlEntries(invalidEntries, urls.length, dryRun, notifyInvalidInput, styleInvalidCells);
+    await handleInvalidUrlEntries(
+      invalidEntries,
+      urls.length,
+      dryRun,
+      notifyInvalidInput,
+      styleInvalidCells,
+    );
   }
   logger.info("loaded the watched pages from Google Sheets.", { pageCount: urls.length });
   return {
     notificationTrigger: NotificationTriggerSchema.parse(
-      readSingleTextCell(notificationTriggerText, APPLICATION_CONFIG.googleSheets.notificationTriggerRange),
+      readSingleTextCell(
+        notificationTriggerText,
+        APPLICATION_CONFIG.googleSheets.notificationTriggerRange,
+      ),
     ),
-    pollFrequency: readSingleTextCell(pollFrequencyText, APPLICATION_CONFIG.googleSheets.pollFrequencyRange),
+    pollFrequency: readSingleTextCell(
+      pollFrequencyText,
+      APPLICATION_CONFIG.googleSheets.pollFrequencyRange,
+    ),
     urls,
   };
 }
@@ -328,9 +380,9 @@ export function buildSchedulePrompt(
     "Convert this schedule to scheduler jobs.",
     "Return only a JSON object with one key named jobs, holding a non-empty array of job objects.",
     "Each job object has exactly one of these shapes:",
-    "{\"kind\": \"cyclic\", \"intervalMinutes\": 15} runs repeatedly at that interval, at every hour of every day.",
-    "{\"kind\": \"daily\", \"times\": [\"09:00\", \"13:30\"]} runs every day at each listed time.",
-    "{\"kind\": \"weekly\", \"days\": [\"monday\", \"friday\"], \"times\": [\"09:00\"]} runs on each listed day at each listed time.",
+    '{"kind": "cyclic", "intervalMinutes": 15} runs repeatedly at that interval, at every hour of every day.',
+    '{"kind": "daily", "times": ["09:00", "13:30"]} runs every day at each listed time.',
+    '{"kind": "weekly", "days": ["monday", "friday"], "times": ["09:00"]} runs on each listed day at each listed time.',
     "Times use 24-hour HH:MM. Days use lowercase English weekday names.",
     "Times within one job must be unique, and days within one job must be unique.",
     "To limit runs to certain hours or days, list every run time explicitly in a daily or weekly job.",
@@ -349,7 +401,10 @@ export function buildSchedulePrompt(
   return promptParts.join("\n");
 }
 
-async function requestSchedule(pollFrequency: string, validationError: string | null): Promise<string> {
+async function requestSchedule(
+  pollFrequency: string,
+  validationError: string | null,
+): Promise<string> {
   const timeZone = resolveSchedulerTimeZone();
   logger.info(
     validationError === null
@@ -394,7 +449,8 @@ function createPollFrequencyDependencies(
     scheduleExists: (): boolean => existsSync(schedulePath),
     requestSchedule,
     installSchedule: (schedule: PageWatchSchedule): void => installSchedule(schedulePath, schedule),
-    writeCachedText: (pollFrequency: string): void => writeCachedPollFrequency(inputPath, pollFrequency),
+    writeCachedText: (pollFrequency: string): void =>
+      writeCachedPollFrequency(inputPath, pollFrequency),
   };
 }
 
@@ -413,7 +469,9 @@ export async function syncPollFrequency(
   logger.debug("initial schedule validation finished.", { result: result.state });
   if (result.state === "invalid") {
     logger.warn("the schedule failed validation.", { error: result.detail });
-    result = parseScheduleResponse(await dependencies.requestSchedule(pollFrequency, result.detail));
+    result = parseScheduleResponse(
+      await dependencies.requestSchedule(pollFrequency, result.detail),
+    );
     logger.debug("corrected schedule validation finished.", { result: result.state });
     if (result.state === "invalid") {
       logger.error("the corrected schedule failed validation.", { error: result.detail });
@@ -440,9 +498,8 @@ function createGoogleSheetsConfigurationSource(
     : undefined;
 
   return {
-    readAndRecordCheck: async (): Promise<PageWatchConfiguration> => (
-      readConfigurationAndWriteTimestamp(client, notifyInvalidInput, styleInvalidCells, { dryRun })
-    ),
+    readAndRecordCheck: async (): Promise<PageWatchConfiguration> =>
+      readConfigurationAndWriteTimestamp(client, notifyInvalidInput, styleInvalidCells, { dryRun }),
   };
 }
 
@@ -461,15 +518,25 @@ async function loadPollConfiguration(dryRun: boolean): Promise<PageWatchConfigur
   let succeeded = false;
 
   try {
-    const configuration = await withSpan("load-configuration", { metadata: { dryRun } }, async (span) => {
-      await client.connect(transport);
-      logger.info("connected to Google Sheets.");
+    const configuration = await withSpan(
+      "load-configuration",
+      { metadata: { dryRun } },
+      async (span) => {
+        await client.connect(transport);
+        logger.info("connected to Google Sheets.");
 
-      const configurationSource = createGoogleSheetsConfigurationSource(client, mcpServer, dryRun);
-      const loaded = await configurationSource.readAndRecordCheck();
-      span.update({ output: { pageCount: loaded.urls.length, pollFrequency: loaded.pollFrequency } });
-      return loaded;
-    });
+        const configurationSource = createGoogleSheetsConfigurationSource(
+          client,
+          mcpServer,
+          dryRun,
+        );
+        const loaded = await configurationSource.readAndRecordCheck();
+        span.update({
+          output: { pageCount: loaded.urls.length, pollFrequency: loaded.pollFrequency },
+        });
+        return loaded;
+      },
+    );
 
     succeeded = true;
     return configuration;
@@ -514,14 +581,19 @@ async function closeGoogleSheetsClient(client: Client, throwOnError: boolean): P
 /** Syncs `schedule.json` from `pollFrequency` inside a `sync-poll-frequency` span. */
 async function syncPollSchedule(pollFrequency: string, snapshotRoot: string): Promise<void> {
   await withSpan("sync-poll-frequency", { input: { pollFrequency } }, async (span) => {
-    const changed = await syncPollFrequency(pollFrequency, createPollFrequencyDependencies(snapshotRoot));
+    const changed = await syncPollFrequency(
+      pollFrequency,
+      createPollFrequencyDependencies(snapshotRoot),
+    );
     span.update({ output: { changed } });
   });
 }
 
 /** Orchestrates one poll: prepares dry-run state if requested, loads configuration, syncs schedule, and checks pages. */
 async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<PollSummaryOutput> {
-  const dryRunWorkspace: DryRunWorkspace | null = options.dryRun ? await prepareDryRunWorkspace() : null;
+  const dryRunWorkspace: DryRunWorkspace | null = options.dryRun
+    ? await prepareDryRunWorkspace()
+    : null;
   if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
 
   try {
@@ -529,9 +601,10 @@ async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<Pol
     const snapshotRoot = dryRunWorkspace?.snapshotRoot ?? DEFAULT_SNAPSHOTS_ROOT;
     await syncPollSchedule(configuration.pollFrequency, snapshotRoot);
 
-    const pollContext = dryRunWorkspace === null
-      ? createDefaultPollContext()
-      : createDryRunPollContext(dryRunWorkspace.snapshotRoot);
+    const pollContext =
+      dryRunWorkspace === null
+        ? createDefaultPollContext()
+        : createDryRunPollContext(dryRunWorkspace.snapshotRoot);
 
     const results = await watchUrls(
       { notificationTrigger: configuration.notificationTrigger, urls: configuration.urls },
@@ -552,7 +625,9 @@ export async function runPageWatch(
   options: PageWatchRunOptions = { dryRun: false },
 ): Promise<void> {
   logger.info(
-    options.dryRun ? "starting the page-watch application in dry-run mode." : "starting the page-watch application.",
+    options.dryRun
+      ? "starting the page-watch application in dry-run mode."
+      : "starting the page-watch application.",
   );
 
   await withRootTrace(

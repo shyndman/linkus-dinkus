@@ -60,7 +60,9 @@ function createStubDecisionModel(
 
 test("classifyChangeJudgment applies failure threshold before match threshold", (): void => {
   assert.deepEqual(classifyChangeJudgment(TRIGGER_MATCH_THRESHOLD, 0.1), { state: "matched" });
-  assert.deepEqual(classifyChangeJudgment(TRIGGER_MATCH_THRESHOLD - 0.01, 0.1), { state: "not-matched" });
+  assert.deepEqual(classifyChangeJudgment(TRIGGER_MATCH_THRESHOLD - 0.01, 0.1), {
+    state: "not-matched",
+  });
 
   const failed = classifyChangeJudgment(0.95, EXTRACTION_FAILURE_THRESHOLD);
   assert.equal(failed.state, "failure");
@@ -78,9 +80,7 @@ test("runChangeJudge sends canonical_markdown_diff state and maps probabilities 
   );
 
   assert.deepEqual(matched, { state: "matched" });
-  assert.deepEqual(capturedState, [
-    { type: "json", value: buildChangeJudgeState(SAMPLE_TASK) },
-  ]);
+  assert.deepEqual(capturedState, [{ type: "json", value: buildChangeJudgeState(SAMPLE_TASK) }]);
 
   const notMatched = await runChangeJudge(SAMPLE_TASK, createStubDecisionModel(0.08, 0.05));
   assert.deepEqual(notMatched, { state: "not-matched" });
