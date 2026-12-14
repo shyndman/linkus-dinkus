@@ -80,8 +80,8 @@ def _seed_sample_data(store: HistoryStore) -> None:
       ),
     )
     _ = conn.execute(
-      "UPDATE runs SET page_count = 1, succeeded_count = 0, failed_count = 1, changed_count = 0 WHERE id = ?",
-      ("run-abc12345",),
+      "UPDATE runs SET page_count = 1, succeeded_count = 0, failed_count = 1, changed_count = 0, trace_url = ? WHERE id = ?",
+      ("https://langfuse.example/project/proj-1/traces/trace-abc", "run-abc12345"),
     )
 
   store.finish_run("run-abc12345", finished, 60_000, "failed", 1, "fatal process tail")
@@ -120,7 +120,7 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
       self.assertEqual(log_fields.llm_input_tokens, 200)
       self.assertEqual(log_fields.llm_output_tokens, 50)
 
-      server = WebServer(store, metrics)
+      server = WebServer(store, metrics, langfuse_base_url="https://langfuse.example/")
       async with TestClient(TestServer(server.build_app())) as client:
         health = await client.get("/healthz")
         self.assertEqual(health.status, 200)
@@ -132,6 +132,8 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Acme Corp", overview_html)
         self.assertIn("Active Page Incidents", overview_html)
         self.assertIn("run-abc1", overview_html)
+        self.assertIn('href="https://langfuse.example"', overview_html)
+        self.assertIn('href="https://langfuse.example/project/proj-1/traces/trace-abc"', overview_html)
 
         run_resp = await client.get("/runs/run-abc12345")
         self.assertEqual(run_resp.status, 200)
@@ -141,6 +143,8 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Stack trace", run_html)
         self.assertIn("fatal process tail", run_html)
         self.assertIn("gemini-test", run_html)
+        self.assertIn("Open in Langfuse", run_html)
+        self.assertIn('href="https://langfuse.example/project/proj-1/traces/trace-abc"', run_html)
 
         page_resp = await client.get("/pages/acme-example-jobs")
         self.assertEqual(page_resp.status, 200)

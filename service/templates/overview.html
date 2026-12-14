@@ -261,7 +261,12 @@
         {% if run.changed_count > 0 %}{% set _ = run_tokens.append("changed") %}{% endif %}
         <tr class="{{ 'row-failed' if run.status in ('failed', 'timed_out') else ('row-changed' if run.changed_count > 0 else '') }}"
             data-status="{{ run_tokens | join(' ') }}">
-          <td class="mono nowrap"><a href="/runs/{{ run.id }}">{{ run.id[:8] }}</a></td>
+          <td class="mono nowrap">
+            <a href="/runs/{{ run.id }}">{{ run.id[:8] }}</a>
+            {% if run.trace_url %}
+              <span class="sub-tag"><a href="{{ run.trace_url }}" target="_blank" rel="noopener noreferrer">Trace ↗</a></span>
+            {% endif %}
+          </td>
           <td class="nowrap">
             {% if run.status == "succeeded" %}
               <span class="badge badge-ok">Succeeded</span>

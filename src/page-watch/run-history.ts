@@ -171,6 +171,13 @@ export class RunHistoryStore {
     statement.run(runId, startedAt);
   }
 
+  recordRunTraceUrl(runId: string, traceUrl: string): void {
+    this.ensureRun(runId);
+
+    const statement = this.database.prepare(`UPDATE runs SET trace_url = ? WHERE id = ?`);
+    statement.run(traceUrl, runId);
+  }
+
   updateRunSummary(summary: RunSummaryUpdate): void {
     this.ensureRun(summary.runId);
 
@@ -270,6 +277,21 @@ export function recordPageCheckBestEffort(entry: Omit<PageCheckHistoryEntry, "ru
   } catch (error: unknown) {
     logger.warn("could not record page check in run history.", {
       url: entry.url,
+      error: errorDetail(error),
+    });
+  }
+}
+
+export function recordRunTraceUrlBestEffort(traceUrl: string): void {
+  const runId = activeRunId();
+  if (runId === null) {
+    return;
+  }
+
+  try {
+    getSharedRunHistoryStore().recordRunTraceUrl(runId, traceUrl);
+  } catch (error: unknown) {
+    logger.warn("could not record trace URL in run history.", {
       error: errorDetail(error),
     });
   }

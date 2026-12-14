@@ -12,6 +12,7 @@ manual run trigger:
 """
 
 import datetime as dt
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -116,6 +117,7 @@ class OverviewContext(TypedDict):
 
   title: str
   active_nav: str
+  langfuse_url: str | None
   snapshot: MetricsSnapshot
   incidents: list[PageSummary]
   pages: list[PageSummary]
@@ -134,6 +136,7 @@ class RunDetailContext(TypedDict):
 
   title: str
   active_nav: str
+  langfuse_url: str | None
   run: RunRecord
   page_checks: list[PageCheckRecord]
   outcome_counts: OutcomeCounts
@@ -149,6 +152,7 @@ class PageDetailContext(TypedDict):
 
   title: str
   active_nav: str
+  langfuse_url: str | None
   page: PageSummary
   checks: list[PageCheckRecord]
   page_stats: PageHistoryStats
@@ -160,6 +164,7 @@ class NotFoundContext(TypedDict):
 
   title: str
   active_nav: str
+  langfuse_url: str | None
   heading: str
   message: str
 
@@ -303,6 +308,16 @@ def create_template_environment(templates_dir: Path = TEMPLATES_DIR) -> Environm
   return environment
 
 
+LANGFUSE_BASE_URL_ENVIRONMENT_VARIABLE = "LANGFUSE_BASE_URL"
+
+
+def _normalize_optional_url(raw: str | None) -> str | None:
+  if not raw:
+    return None
+  stripped = raw.strip().rstrip("/")
+  return stripped or None
+
+
 class WebServer:
   def __init__(
     self,
@@ -312,12 +327,18 @@ class WebServer:
     port: int = DEFAULT_WEB_PORT,
     templates_dir: Path = TEMPLATES_DIR,
     trigger_run: TriggerRunCallback | None = None,
+    langfuse_base_url: str | None = None,
   ) -> None:
     self.store: HistoryStore = store
     self.metrics: LinkusMetrics = metrics
     self.host: str = host
     self.port: int = port
     self._trigger_run: TriggerRunCallback | None = trigger_run
+    self._langfuse_url: str | None = _normalize_optional_url(
+      langfuse_base_url
+      if langfuse_base_url is not None
+      else os.environ.get(LANGFUSE_BASE_URL_ENVIRONMENT_VARIABLE)
+    )
     self._templates: Environment = create_template_environment(templates_dir)
     self._runner: web.AppRunner | None = None
 
@@ -353,6 +374,7 @@ class WebServer:
     context: NotFoundContext = {
       "title": f"{heading} — Linkus Dinkus",
       "active_nav": "",
+      "langfuse_url": self._langfuse_url,
       "heading": heading,
       "message": message,
     }
@@ -379,6 +401,7 @@ class WebServer:
     context: OverviewContext = {
       "title": "Linkus Dinkus",
       "active_nav": "overview",
+      "langfuse_url": self._langfuse_url,
       "snapshot": self.metrics.snapshot(),
       "incidents": incidents,
       "pages": pages,
@@ -422,6 +445,7 @@ class WebServer:
     context: RunDetailContext = {
       "title": f"Run {run.id[:RUN_ID_DISPLAY_LENGTH]} — Linkus Dinkus",
       "active_nav": "",
+      "langfuse_url": self._langfuse_url,
       "run": run,
       "page_checks": sorted_checks,
       "outcome_counts": _summarize_outcomes(sorted_checks),
@@ -445,6 +469,7 @@ class WebServer:
     context: PageDetailContext = {
       "title": f"{label} — Linkus Dinkus",
       "active_nav": "",
+      "langfuse_url": self._langfuse_url,
       "page": page,
       "checks": checks,
       "page_stats": _compute_page_stats(checks),

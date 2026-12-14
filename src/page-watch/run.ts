@@ -11,6 +11,8 @@ import { APPLICATION_CONFIG } from "../config.ts";
 import { createLanguageModel } from "../integrations/ai.ts";
 import {
   buildActiveTraceContextMeta,
+  getActiveTraceId,
+  resolveLangfuseTraceUrl,
   withRetrieverSpan,
   withRootTrace,
   withSpan,
@@ -37,7 +39,7 @@ import type {
   InvalidUrlsNotifier,
   PageWatchConfiguration,
 } from "./context.ts";
-import { recordLlmCallBestEffort } from "./run-history.ts";
+import { recordLlmCallBestEffort, recordRunTraceUrlBestEffort } from "./run-history.ts";
 import { watchUrls, type WatchSummary } from "./watch-urls.ts";
 
 const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
@@ -565,6 +567,14 @@ export async function runPageWatch(
       metadata: { dryRun: String(options.dryRun) },
     },
     async (pollSpan): Promise<void> => {
+      const traceId = getActiveTraceId();
+      if (traceId !== undefined) {
+        const traceUrl = await resolveLangfuseTraceUrl(traceId);
+        if (traceUrl !== null) {
+          recordRunTraceUrlBestEffort(traceUrl);
+        }
+      }
+
       const { summary, failures } = await executeTracedPageWatch(options);
       pollSpan.update({ output: summary });
       if (failures.length > 0) {

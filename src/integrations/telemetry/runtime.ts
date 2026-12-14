@@ -19,6 +19,7 @@ import { readLangfuseConfig, type LangfuseConfig } from "./config.ts";
 import { OtlpProxy } from "./otlp-proxy.ts";
 
 const SHUTDOWN_TIMEOUT_MS = 5_000;
+const TRACE_URL_TIMEOUT_MS = 3_000;
 const SERVICE_NAME = "linkus-dinkus";
 
 export type TelemetryOptions = Readonly<{
@@ -94,6 +95,39 @@ export async function withTelemetry<T>(
 /** Returns the active scoped telemetry runtime, or `undefined` when telemetry is disabled or uninitialized. */
 export function getActiveTelemetryRuntime(): TelemetryRuntime | undefined {
   return telemetryRuntimeStorage.getStore();
+}
+
+/**
+ * Resolves the Langfuse UI deep link for `traceId` via the active telemetry client.
+ * Returns `null` when telemetry is inactive, times out, or fails to resolve the project ID.
+ */
+export async function resolveLangfuseTraceUrl(traceId: string): Promise<string | null> {
+  const runtime = getActiveTelemetryRuntime();
+  if (runtime === undefined) {
+    return null;
+  }
+
+  try {
+    const outcome = await raceWithTimeout(
+      runtime.client.getTraceUrl(traceId),
+      TRACE_URL_TIMEOUT_MS,
+    );
+    if (outcome.status === "timed-out") {
+      logger.warn("timed out resolving Langfuse trace URL.", {
+        traceId,
+        timeoutMs: TRACE_URL_TIMEOUT_MS,
+      });
+      return null;
+    }
+
+    return outcome.value;
+  } catch (error: unknown) {
+    logger.warn("could not resolve Langfuse trace URL.", {
+      traceId,
+      error: errorDetail(error),
+    });
+    return null;
+  }
 }
 
 /** Builds the OpenTelemetry tracer provider configured to export spans to Langfuse. */
