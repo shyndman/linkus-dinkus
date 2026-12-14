@@ -1,22 +1,40 @@
 {% extends "base.html" %}
 
 {% block content %}
+{% if notice %}
+  <div class="notice {{ 'notice-ok' if notice_kind == 'ok' else '' }}">{{ notice }}</div>
+{% endif %}
+
 <section>
   <div class="cards">
     <div class="card">
-      <div class="card-label">Supervisor</div>
-      <div class="card-value">
-        {% if snapshot.run_in_progress %}
-          <span class="badge badge-info">Run in progress</span>
-        {% else %}
-          <span class="badge badge-ok">Idle</span>
-        {% endif %}
+      <div>
+        <div class="card-top">
+          <div class="card-label">Supervisor</div>
+          {% if can_trigger_run %}
+            <form method="post" action="/runs/trigger" class="inline-form">
+              <button type="submit" class="btn btn-sm btn-primary" {{ 'disabled' if snapshot.run_in_progress else '' }}>
+                {{ 'Running…' if snapshot.run_in_progress else 'Run now' }}
+              </button>
+            </form>
+          {% endif %}
+        </div>
+        <div class="card-value">
+          {% if snapshot.run_in_progress %}
+            <span class="badge badge-info">Run in progress</span>
+          {% else %}
+            <span class="badge badge-ok">Idle</span>
+          {% endif %}
+        </div>
       </div>
       <div class="card-sub">
         {% if snapshot.run_in_progress and snapshot.active_run_started_at %}
-          Started {{ snapshot.active_run_started_at }}
+          Started <time data-relative datetime="{{ snapshot.active_run_started_at }}">{{ snapshot.active_run_started_at | utc_time }}</time>
+          {% if snapshot.active_run_id %}
+            &middot; <a href="/runs/{{ snapshot.active_run_id }}" class="mono">{{ snapshot.active_run_id[:8] }}</a>
+          {% endif %}
         {% elif snapshot.next_run_at %}
-          Next Run: {{ snapshot.next_run_at }}
+          Next Run <time data-relative datetime="{{ snapshot.next_run_at }}">{{ snapshot.next_run_at | utc_time }}</time>
         {% else %}
           No Run scheduled yet
         {% endif %}
@@ -24,22 +42,27 @@
     </div>
 
     <div class="card">
-      <div class="card-label">Last Run</div>
-      <div class="card-value">
-        {% if snapshot.last_run_status == "succeeded" %}
-          <span class="badge badge-ok">Succeeded</span>
-        {% elif snapshot.last_run_status == "failed" or snapshot.last_run_status == "timed_out" %}
-          <span class="badge badge-err">{{ snapshot.last_run_status }}</span>
-        {% elif snapshot.last_run_status %}
-          <span class="badge badge-info">{{ snapshot.last_run_status }}</span>
-        {% else %}
-          <span class="muted">None yet</span>
-        {% endif %}
+      <div>
+        <div class="card-label">Last Run</div>
+        <div class="card-value">
+          {% if snapshot.last_run_status == "succeeded" %}
+            <span class="badge badge-ok">Succeeded</span>
+          {% elif snapshot.last_run_status == "failed" or snapshot.last_run_status == "timed_out" %}
+            <span class="badge badge-err">{{ snapshot.last_run_status | status_label }}</span>
+          {% elif snapshot.last_run_status %}
+            <span class="badge badge-info">{{ snapshot.last_run_status | status_label }}</span>
+          {% else %}
+            <span class="muted">None yet</span>
+          {% endif %}
+        </div>
       </div>
       <div class="card-sub">
         {% if snapshot.last_run_id %}
           <a href="/runs/{{ snapshot.last_run_id }}" class="mono">{{ snapshot.last_run_id[:8] }}</a>
           &middot; {{ snapshot.last_run_duration_ms | duration_ms }}
+          {% if snapshot.last_run_finished_at %}
+            &middot; <time data-relative datetime="{{ snapshot.last_run_finished_at }}">{{ snapshot.last_run_finished_at | utc_time }}</time>
+          {% endif %}
         {% else %}
           Waiting for first Run
         {% endif %}
@@ -47,122 +70,242 @@
     </div>
 
     <div class="card">
-      <div class="card-label">Active Page Incidents</div>
-      <div class="card-value">
-        {% if snapshot.active_incident_count > 0 %}
-          <span class="badge badge-err">{{ snapshot.active_incident_count }}</span>
-        {% else %}
-          <span class="badge badge-ok">0</span>
+      <div>
+        <div class="card-label">Active Page Incidents</div>
+        <div class="card-value">
+          {% if snapshot.active_incident_count > 0 %}
+            <span class="badge badge-err">{{ snapshot.active_incident_count }} active</span>
+          {% else %}
+            <span class="badge badge-ok">0 active</span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="card-sub">
+        {{ page_health.total }} watched
+        {% if page_health.total > 0 %}
+          &middot; {{ page_health.ok + page_health.changed }} healthy{% if page_health.changed %} ({{ page_health.changed }} changed){% endif %}{% if page_health.failed + page_health.incidents %} &middot; {{ page_health.failed + page_health.incidents }} failing{% endif %}
         {% endif %}
       </div>
-      <div class="card-sub">{{ pages | length }} watched pages</div>
     </div>
 
     <div class="card">
-      <div class="card-label">LLM Tokens (Since Start)</div>
-      <div class="card-value">{{ snapshot.total_llm_input_tokens + snapshot.total_llm_output_tokens }}</div>
-      <div class="card-sub">{{ snapshot.total_llm_input_tokens }} in / {{ snapshot.total_llm_output_tokens }} out</div>
+      <div>
+        <div class="card-label">LLM Tokens (Since Start)</div>
+        <div class="card-value">{{ (snapshot.total_llm_input_tokens + snapshot.total_llm_output_tokens) | intcomma }}</div>
+      </div>
+      <div class="card-sub">
+        {{ snapshot.total_llm_input_tokens | intcomma }} in &middot; {{ snapshot.total_llm_output_tokens | intcomma }} out
+      </div>
     </div>
   </div>
 </section>
 
 {% if incidents %}
 <section>
-  <h2>Active Page Incidents</h2>
+  <div class="section-head">
+    <h2>Active Page Incidents</h2>
+    <span class="section-meta">{{ incidents | length }} {{ 'page' if incidents | length == 1 else 'pages' }}</span>
+  </div>
   <div class="alert-box">
-    {% for page in incidents %}
-      <div>
-        <strong><a href="/pages/{{ page.slug }}">{{ page.organization_name or page.slug }}</a></strong>
-        — {{ page.consecutive_failures }} consecutive failures
-        {% if page.last_error_message %}
-          <span class="mono">({{ page.last_error_message }})</span>
-        {% endif %}
-      </div>
-    {% endfor %}
+    <ul class="alert-list">
+      {% for page in incidents %}
+      <li class="alert-item">
+        <div class="alert-item-main">
+          <div>
+            <a href="/pages/{{ page.slug }}">{{ page.organization_name or page.slug }}</a>
+            &mdash; {{ page.consecutive_failures }} consecutive failures
+          </div>
+          {% if page.last_error_message %}
+            <div class="alert-error mono">{{ page.last_error_message }}</div>
+          {% endif %}
+        </div>
+        <a href="/pages/{{ page.slug }}" class="btn btn-sm">Inspect</a>
+      </li>
+      {% endfor %}
+    </ul>
   </div>
 </section>
 {% endif %}
 
-<section>
-  <h2>Watched Pages</h2>
+<section data-filter-group>
+  <div class="section-head">
+    <h2>Watched Pages</h2>
+    <span class="section-meta">{{ page_health.total }} total</span>
+  </div>
   {% if pages %}
-  <table>
-    <thead>
-      <tr>
-        <th>Organization</th>
-        <th>Status</th>
-        <th>Failures</th>
-        <th>Last Success</th>
-        <th>Last Duration</th>
-        <th>Last Error</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for page in pages %}
-      <tr>
-        <td>
-          <a href="/pages/{{ page.slug }}"><strong>{{ page.organization_name or page.slug }}</strong></a>
-          <div class="muted mono">{{ page.url }}</div>
-        </td>
-        <td>
-          {% if page.incident_active %}
-            <span class="badge badge-err">incident</span>
-          {% elif page.latest_outcome == "failed" %}
-            <span class="badge badge-warn">failed</span>
-          {% elif page.latest_outcome == "changed" %}
-            <span class="badge badge-info">changed</span>
-          {% else %}
-            <span class="badge badge-ok">{{ page.latest_outcome }}</span>
-          {% endif %}
-        </td>
-        <td>{{ page.consecutive_failures }}</td>
-        <td class="mono">{{ page.last_success_at or "—" }}</td>
-        <td>{{ page.last_duration_ms | duration_ms }}</td>
-        <td class="mono">{{ page.last_error_message or "—" }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="toolbar">
+    <div class="filter-pills">
+      <button type="button" class="pill active" data-filter="all">All <span class="pill-count">{{ page_health.total }}</span></button>
+      {% if page_health.incidents %}
+        <button type="button" class="pill" data-filter="incident">Incidents <span class="pill-count">{{ page_health.incidents }}</span></button>
+      {% endif %}
+      {% if page_health.failed or page_health.incidents %}
+        <button type="button" class="pill" data-filter="failed">Failed <span class="pill-count">{{ page_health.failed + page_health.incidents }}</span></button>
+      {% endif %}
+      {% if page_health.changed %}
+        <button type="button" class="pill" data-filter="changed">Changed <span class="pill-count">{{ page_health.changed }}</span></button>
+      {% endif %}
+      <button type="button" class="pill" data-filter="ok">Healthy <span class="pill-count">{{ page_health.ok + page_health.changed }}</span></button>
+    </div>
+    <div class="toolbar-right">
+      <input type="search" class="search-input" data-search placeholder="Filter organization, URL, or error…" aria-label="Filter watched pages">
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th data-sort="text">Organization</th>
+          <th data-sort="text">Status</th>
+          <th data-sort="num" class="num">Failures</th>
+          <th data-sort="text">Last Success</th>
+          <th data-sort="num" class="num">Duration</th>
+          <th>Last Error</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for page in pages %}
+        {% set status_tokens = [] %}
+        {% if page.incident_active %}
+          {% set _ = status_tokens.append("incident") %}
+          {% set _ = status_tokens.append("failed") %}
+          {% set row_class = "row-incident" %}
+        {% elif page.latest_outcome == "failed" %}
+          {% set _ = status_tokens.append("failed") %}
+          {% set row_class = "row-failed" %}
+        {% elif page.latest_outcome == "changed" %}
+          {% set _ = status_tokens.append("changed") %}
+          {% set _ = status_tokens.append("ok") %}
+          {% set row_class = "row-changed" %}
+        {% else %}
+          {% set _ = status_tokens.append("ok") %}
+          {% set row_class = "" %}
+        {% endif %}
+        <tr class="{{ row_class }}"
+            data-status="{{ status_tokens | join(' ') }}"
+            data-search-text="{{ (page.organization_name or page.slug) }} {{ page.url }} {{ page.last_error_message or '' }}">
+          <td class="col-org" data-sort-val="{{ (page.organization_name or page.slug) | lower }}">
+            <a href="/pages/{{ page.slug }}" class="org-title">{{ page.organization_name or page.slug }}</a>
+            <a href="{{ page.url }}" target="_blank" rel="noopener noreferrer" class="url-link mono" title="{{ page.url }}">{{ page.url | short_url }} ↗</a>
+          </td>
+          <td class="nowrap" data-sort-val="{{ '0' if page.incident_active else ('1' if page.latest_outcome == 'failed' else ('2' if page.latest_outcome == 'changed' else '3')) }}">
+            {% if page.incident_active %}
+              <span class="badge badge-err">Incident</span>
+            {% elif page.latest_outcome == "failed" %}
+              <span class="badge badge-warn">Failed</span>
+            {% elif page.latest_outcome == "changed" %}
+              <span class="badge badge-info">Changed</span>
+            {% else %}
+              <span class="badge badge-ok">{{ page.latest_outcome | status_label }}</span>
+            {% endif %}
+          </td>
+          <td class="num" data-sort-val="{{ page.consecutive_failures }}">{{ page.consecutive_failures }}</td>
+          <td class="nowrap" data-sort-val="{{ page.last_success_at or '' }}">
+            {% if page.last_success_at %}
+              <time data-relative datetime="{{ page.last_success_at }}">{{ page.last_success_at | utc_time }}</time>
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td class="num" data-sort-val="{{ page.last_duration_ms }}">{{ page.last_duration_ms | duration_ms }}</td>
+          <td class="col-error">
+            {% if page.last_error_message %}
+              <div class="error-clamp mono" title="{{ page.last_error_message }}">{{ page.last_error_message }}</div>
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        <tr class="table-empty-filter">
+          <td colspan="6">No watched pages match the current filter.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
   {% else %}
     <p class="empty">No Page checks recorded yet.</p>
   {% endif %}
 </section>
 
-<section>
-  <h2>Recent Runs</h2>
+<section data-filter-group>
+  <div class="section-head">
+    <h2>Recent Runs</h2>
+    <span class="section-meta">Showing {{ runs | length }}{% if has_more_runs %}+{% endif %}</span>
+  </div>
   {% if runs %}
-  <table>
-    <thead>
-      <tr>
-        <th>Run</th>
-        <th>Status</th>
-        <th>Started</th>
-        <th>Duration</th>
-        <th>Pages (ok / failed / changed)</th>
-        <th>LLM (calls / tokens)</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for run in runs %}
-      <tr>
-        <td class="mono"><a href="/runs/{{ run.id }}">{{ run.id[:8] }}</a></td>
-        <td>
-          {% if run.status == "succeeded" %}
-            <span class="badge badge-ok">succeeded</span>
-          {% elif run.status == "running" %}
-            <span class="badge badge-info">running</span>
-          {% else %}
-            <span class="badge badge-err">{{ run.status }}</span>
-          {% endif %}
-        </td>
-        <td class="mono">{{ run.started_at }}</td>
-        <td>{{ run.duration_ms | duration_ms }}</td>
-        <td>{{ run.succeeded_count }} / {{ run.failed_count }} / {{ run.changed_count }}</td>
-        <td>{{ run.llm_call_count }} / {{ run.llm_input_tokens + run.llm_output_tokens }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="toolbar">
+    <div class="filter-pills">
+      <button type="button" class="pill active" data-filter="all">All <span class="pill-count">{{ runs | length }}</span></button>
+      <button type="button" class="pill" data-filter="failed">Failed</button>
+      <button type="button" class="pill" data-filter="succeeded">Succeeded</button>
+      <button type="button" class="pill" data-filter="changed">With changes</button>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Status</th>
+          <th>Started</th>
+          <th class="num">Duration</th>
+          <th>Pages</th>
+          <th class="num">LLM</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in runs %}
+        {% set run_tokens = [run.status] %}
+        {% if run.status == "timed_out" %}{% set _ = run_tokens.append("failed") %}{% endif %}
+        {% if run.changed_count > 0 %}{% set _ = run_tokens.append("changed") %}{% endif %}
+        <tr class="{{ 'row-failed' if run.status in ('failed', 'timed_out') else ('row-changed' if run.changed_count > 0 else '') }}"
+            data-status="{{ run_tokens | join(' ') }}">
+          <td class="mono nowrap"><a href="/runs/{{ run.id }}">{{ run.id[:8] }}</a></td>
+          <td class="nowrap">
+            {% if run.status == "succeeded" %}
+              <span class="badge badge-ok">Succeeded</span>
+            {% elif run.status == "running" %}
+              <span class="badge badge-info">Running</span>
+            {% else %}
+              <span class="badge badge-err">{{ run.status | status_label }}</span>
+            {% endif %}
+          </td>
+          <td class="nowrap">
+            <time data-relative datetime="{{ run.started_at }}">{{ run.started_at | utc_time }}</time>
+          </td>
+          <td class="num">{{ run.duration_ms | duration_ms }}</td>
+          <td class="nowrap">
+            <div class="mini-stats">
+              <span class="badge badge-ok">{{ run.succeeded_count }} ok</span>
+              {% if run.failed_count > 0 %}
+                <span class="badge badge-err">{{ run.failed_count }} failed</span>
+              {% endif %}
+              {% if run.changed_count > 0 %}
+                <span class="badge badge-info">{{ run.changed_count }} changed</span>
+              {% endif %}
+            </div>
+          </td>
+          <td class="num">
+            {% if run.llm_call_count > 0 %}
+              {{ run.llm_call_count | intcomma }} &middot; {{ (run.llm_input_tokens + run.llm_output_tokens) | intcomma }} tok
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        <tr class="table-empty-filter">
+          <td colspan="6">No runs match the current filter.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  {% if has_more_runs %}
+    <div class="show-more-wrap">
+      <a href="/?runs={{ next_runs_limit }}" class="btn">Show more runs</a>
+    </div>
+  {% endif %}
   {% else %}
     <p class="empty">No Runs recorded yet.</p>
   {% endif %}
