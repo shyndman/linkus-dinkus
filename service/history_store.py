@@ -48,6 +48,7 @@ class RunRecord:
   failed_count: int
   changed_count: int
   log_tail: str | None
+  trace_url: str | None = None
   llm_input_tokens: int = 0
   llm_output_tokens: int = 0
   llm_call_count: int = 0
@@ -132,6 +133,7 @@ def _row_to_run(row: sqlite3.Row) -> RunRecord:
     failed_count=int(row["failed_count"]),
     changed_count=int(row["changed_count"]),
     log_tail=str(row["log_tail"]) if row["log_tail"] is not None else None,
+    trace_url=str(row["trace_url"]) if "trace_url" in keys and row["trace_url"] is not None else None,
     llm_input_tokens=int(row["llm_input_tokens"]) if "llm_input_tokens" in keys else 0,
     llm_output_tokens=int(row["llm_output_tokens"]) if "llm_output_tokens" in keys else 0,
     llm_call_count=int(row["llm_call_count"]) if "llm_call_count" in keys else 0,

@@ -31,6 +31,7 @@ test("RunHistoryStore persists runs, page checks, and LLM calls", () => {
     const store = new RunHistoryStore(dbPath);
 
     store.ensureRun("run-1", "2026-12-03T10:00:00.000Z");
+    store.recordRunTraceUrl("run-1", "https://langfuse.example/project/proj-1/traces/trace-1");
     store.recordPageCheck({
       runId: "run-1",
       url: "https://example.com/careers",
@@ -74,6 +75,7 @@ test("RunHistoryStore persists runs, page checks, and LLM calls", () => {
     >;
     assert.equal(run.page_count, 1);
     assert.equal(run.failed_count, 1);
+    assert.equal(run.trace_url, "https://langfuse.example/project/proj-1/traces/trace-1");
 
     const check = reader
       .prepare("SELECT * FROM page_checks WHERE run_id = ?")

@@ -33,6 +33,11 @@
         </span>
       </div>
     </div>
+    {% if run.trace_url %}
+    <div class="page-header-actions">
+      <a href="{{ run.trace_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Open in Langfuse ↗</a>
+    </div>
+    {% endif %}
   </div>
 
   <div class="cards">
