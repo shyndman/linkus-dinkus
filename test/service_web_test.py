@@ -17,7 +17,14 @@ if str(SERVICE_DIR) not in sys.path:
 from history_store import HistoryStore
 from metrics import LinkusMetrics
 from migrate_db import migrate_database
-from web_server import WebServer
+from web_server import (
+  WebServer,
+  format_duration_ms,
+  format_intcomma,
+  format_short_url,
+  format_status_label,
+  format_utc_timestamp,
+)
 
 
 def _seed_sample_data(store: HistoryStore) -> None:
@@ -166,6 +173,84 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
       self.assertEqual(deleted, 1)
       runs = store.list_recent_runs()
       self.assertEqual([r.id for r in runs], ["recent-run"])
+
+  def test_formatting_helpers(self) -> None:
+    self.assertEqual(format_duration_ms(None), "—")
+    self.assertEqual(format_duration_ms(420), "420 ms")
+    self.assertEqual(format_duration_ms(12_340), "12.3 s")
+    self.assertEqual(format_duration_ms(245_000), "4m 5s")
+    self.assertEqual(format_duration_ms(4_500_000), "1h 15m")
+
+    self.assertEqual(format_intcomma(None), "—")
+    self.assertEqual(format_intcomma(19260), "19,260")
+
+    self.assertEqual(format_status_label("timed_out"), "Timed out")
+    self.assertEqual(format_status_label("succeeded"), "Succeeded")
+    self.assertEqual(format_status_label(None), "—")
+
+    long_url = (
+      "https://www.natureunited.ca/about-us/careers/"
+      "?gad_source=1&gclid=CjwKCAjwifjvBhBKEiwAyx4K9nt-cq4i81OeryB8v67QbNGN5uiLhdfMTdwYe"
+    )
+    shortened = format_short_url(long_url)
+    self.assertEqual(shortened, "natureunited.ca/about-us/careers?…")
+    self.assertEqual(format_utc_timestamp("2026-12-13T22:46:10+00:00"), "2026-12-13 22:46 UTC")
+    self.assertEqual(format_utc_timestamp(None), "—")
+
+  async def test_adjacent_runs_trigger_and_styled_404(self) -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+      db_path = Path(tmpdir) / "page-watch.sqlite"
+      _ = migrate_database(db_path)
+      store = HistoryStore(db_path)
+
+      base = dt.datetime(2026, 12, 13, 12, 0, tzinfo=dt.UTC)
+      for idx, run_id in enumerate(["run-older-1", "run-middle-2", "run-newer-3"]):
+        ts = (base + dt.timedelta(hours=idx)).isoformat()
+        store.start_run(run_id, ts)
+        store.finish_run(run_id, ts, 1000, "succeeded", 0, None)
+
+      self.assertEqual(store.get_adjacent_run_ids("run-middle-2"), ("run-older-1", "run-newer-3"))
+      self.assertEqual(store.get_adjacent_run_ids("run-older-1"), (None, "run-middle-2"))
+      self.assertEqual(store.get_adjacent_run_ids("run-newer-3"), ("run-middle-2", None))
+
+      metrics = LinkusMetrics()
+      metrics.hydrate_from_store(store)
+
+      trigger_results = [True, False]
+
+      async def fake_trigger() -> bool:
+        return trigger_results.pop(0)
+
+      server = WebServer(store, metrics, trigger_run=fake_trigger)
+      async with TestClient(TestServer(server.build_app())) as client:
+        mid_resp = await client.get("/runs/run-middle-2")
+        self.assertEqual(mid_resp.status, 200)
+        mid_html = await mid_resp.text()
+        self.assertIn("/runs/run-older-1", mid_html)
+        self.assertIn("/runs/run-newer-3", mid_html)
+
+        missing_page = await client.get("/pages/does-not-exist")
+        self.assertEqual(missing_page.status, 404)
+        missing_html = await missing_page.text()
+        self.assertIn("Page not found", missing_html)
+        self.assertIn("Back to Overview", missing_html)
+
+        trig1 = await client.post("/runs/trigger", allow_redirects=False)
+        self.assertEqual(trig1.status, 303)
+        self.assertEqual(trig1.headers["Location"], "/?triggered=1")
+
+        trig2 = await client.post("/runs/trigger", allow_redirects=False)
+        self.assertEqual(trig2.status, 303)
+        self.assertEqual(trig2.headers["Location"], "/?already_running=1")
+
+        flash_resp = await client.get("/?triggered=1")
+        self.assertEqual(flash_resp.status, 200)
+        self.assertIn("Manual Run started", await flash_resp.text())
+
+      unconfigured_server = WebServer(store, metrics)
+      async with TestClient(TestServer(unconfigured_server.build_app())) as client:
+        unavailable = await client.post("/runs/trigger")
+        self.assertEqual(unavailable.status, 503)
 
 
 if __name__ == "__main__":

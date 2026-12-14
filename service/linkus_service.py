@@ -186,6 +186,13 @@ class Service:
     self.children: set[asyncio.subprocess.Process] = set()
     self.installed_schedule_text: str | None = None
 
+  async def trigger_page_watch(self) -> bool:
+    if self.page_watch_lock.locked():
+      return False
+
+    _ = self.scheduler.once(dt.timedelta(), self.run_page_watch, alias="manual page watch")
+    return True
+
   async def run_page_watch(self) -> None:
     if self.page_watch_lock.locked():
       log.warning("skipping a page watch because the previous one is still running")
@@ -410,17 +417,23 @@ async def run(timezone: ZoneInfo) -> None:
   metrics = LinkusMetrics()
   metrics.hydrate_from_store(history_store)
 
-  web_host = os.environ.get(WEB_HOST_ENVIRONMENT_VARIABLE, DEFAULT_WEB_HOST)
-  web_port = int(os.environ.get(WEB_PORT_ENVIRONMENT_VARIABLE, str(DEFAULT_WEB_PORT)))
-  web_server = WebServer(history_store, metrics, host=web_host, port=web_port)
-  await web_server.start()
-
   service = Service(
     timezone,
     Scheduler(tzinfo=timezone, logger=logging.getLogger("scheduler")),
     history_store,
     metrics,
   )
+
+  web_host = os.environ.get(WEB_HOST_ENVIRONMENT_VARIABLE, DEFAULT_WEB_HOST)
+  web_port = int(os.environ.get(WEB_PORT_ENVIRONMENT_VARIABLE, str(DEFAULT_WEB_PORT)))
+  web_server = WebServer(
+    history_store,
+    metrics,
+    host=web_host,
+    port=web_port,
+    trigger_run=service.trigger_page_watch,
+  )
+  await web_server.start()
   log.info("Linkus Dinkus is starting", timezone=str(timezone), project_root=str(PROJECT_ROOT))
 
   if SCHEDULE_PATH.exists():

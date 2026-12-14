@@ -368,6 +368,41 @@ class HistoryStore:
       [_row_to_llm_call(row) for row in llm_rows],
     )
 
+  def get_adjacent_run_ids(self, run_id: str) -> tuple[str | None, str | None]:
+    """Returns `(older_run_id, newer_run_id)` relative to `run_id` by start time."""
+    with self._connect() as connection:
+      target = connection.execute(
+        "SELECT id, started_at FROM runs WHERE id = ?",
+        (run_id,),
+      ).fetchone()
+      if target is None:
+        return None, None
+
+      started_at = str(target["started_at"])
+      older = connection.execute(
+        """
+        SELECT id FROM runs
+        WHERE (started_at < ?) OR (started_at = ? AND id < ?)
+        ORDER BY started_at DESC, id DESC
+        LIMIT 1
+        """,
+        (started_at, started_at, run_id),
+      ).fetchone()
+      newer = connection.execute(
+        """
+        SELECT id FROM runs
+        WHERE (started_at > ?) OR (started_at = ? AND id > ?)
+        ORDER BY started_at ASC, id ASC
+        LIMIT 1
+        """,
+        (started_at, started_at, run_id),
+      ).fetchone()
+
+    return (
+      str(older["id"]) if older is not None else None,
+      str(newer["id"]) if newer is not None else None,
+    )
+
   def summarize_llm_calls(self, llm_calls: list[LlmCallRecord]) -> list[LlmUsageSummary]:
     grouped: dict[tuple[str, str], list[LlmCallRecord]] = {}
     for call in llm_calls:
