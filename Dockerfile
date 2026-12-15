@@ -104,6 +104,7 @@ COPY migrations/ migrations/
 COPY src/ src/
 COPY service/*.py service/
 COPY service/templates/ service/templates/
+COPY service/static/ service/static/
 
 RUN ln --symbolic /var/lib/linkus-dinkus snapshots
 

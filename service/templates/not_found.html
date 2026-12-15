@@ -2,10 +2,11 @@
 
 {% block content %}
 <section>
-  <div class="card" style="max-width: 540px; margin: 2rem auto; text-align: center; padding: 2rem 1.5rem;">
-    <div class="card-label">404</div>
-    <h1 style="margin-top: 0.4rem;">{{ heading }}</h1>
-    <p class="muted" style="margin: 0.6rem 0 1.25rem; overflow-wrap: anywhere;">{{ message }}</p>
+  <div class="card not-found-panel">
+    <img src="/static/lair-emblem.webp" alt="" class="not-found-emblem" width="92" height="92">
+    <div class="not-found-code">404</div>
+    <h1>{{ heading }}</h1>
+    <p class="muted not-found-msg">{{ message }}</p>
     <div>
       <a href="/" class="btn btn-primary">&larr; Back to Overview</a>
     </div>

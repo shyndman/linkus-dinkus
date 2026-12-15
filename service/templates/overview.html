@@ -5,6 +5,24 @@
   <div class="notice {{ 'notice-ok' if notice_kind == 'ok' else '' }}">{{ notice }}</div>
 {% endif %}
 
+<section class="lair-hero" aria-label="Linkus Dinkus's Lair">
+  <img src="/static/cave-lair-banner.webp" alt="" class="lair-hero-img" width="1344" height="756">
+  <div class="lair-hero-scrim" aria-hidden="true"></div>
+  <div class="lair-hero-content">
+    <span class="lair-hero-kicker">Cave Watch &middot; Page Monitor</span>
+    <h1 class="lair-hero-title">Linkus Dinkus's Lair</h1>
+    <p class="lair-hero-sub">
+      {% if snapshot.run_in_progress %}
+        Something stirs in the dark &mdash; a Run is currently prowling {{ page_health.total }} watched {{ 'page' if page_health.total == 1 else 'pages' }}.
+      {% elif snapshot.active_incident_count > 0 %}
+        {{ snapshot.active_incident_count }} active {{ 'incident' if snapshot.active_incident_count == 1 else 'incidents' }} bleeding on the cavern floor across {{ page_health.total }} watched {{ 'page' if page_health.total == 1 else 'pages' }}.
+      {% else %}
+        All quiet in the cavern &mdash; {{ page_health.total }} watched {{ 'page' if page_health.total == 1 else 'pages' }} under surveillance.
+      {% endif %}
+    </p>
+  </div>
+</section>
+
 <section>
   <div class="cards">
     <div class="card">
@@ -107,22 +125,25 @@
     <span class="section-meta">{{ incidents | length }} {{ 'page' if incidents | length == 1 else 'pages' }}</span>
   </div>
   <div class="alert-box">
-    <ul class="alert-list">
-      {% for page in incidents %}
-      <li class="alert-item">
-        <div class="alert-item-main">
-          <div>
-            <a href="/pages/{{ page.slug }}">{{ page.organization_name or page.slug }}</a>
-            &mdash; {{ page.consecutive_failures }} consecutive failures
+    <div class="alert-layout">
+      <img src="/static/incident-skull.webp" alt="" class="alert-art" width="84" height="84">
+      <ul class="alert-list">
+        {% for page in incidents %}
+        <li class="alert-item">
+          <div class="alert-item-main">
+            <div>
+              <a href="/pages/{{ page.slug }}">{{ page.organization_name or page.slug }}</a>
+              &mdash; {{ page.consecutive_failures }} consecutive failures
+            </div>
+            {% if page.last_error_message %}
+              <div class="alert-error mono">{{ page.last_error_message }}</div>
+            {% endif %}
           </div>
-          {% if page.last_error_message %}
-            <div class="alert-error mono">{{ page.last_error_message }}</div>
-          {% endif %}
-        </div>
-        <a href="/pages/{{ page.slug }}" class="btn btn-sm">Inspect</a>
-      </li>
-      {% endfor %}
-    </ul>
+          <a href="/pages/{{ page.slug }}" class="btn btn-sm">Inspect</a>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
   </div>
 </section>
 {% endif %}

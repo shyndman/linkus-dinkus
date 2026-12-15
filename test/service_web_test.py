@@ -134,6 +134,14 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("run-abc1", overview_html)
         self.assertIn('href="https://langfuse.example"', overview_html)
         self.assertIn('href="https://langfuse.example/project/proj-1/traces/trace-abc"', overview_html)
+        self.assertIn("/static/cave-lair-banner.webp", overview_html)
+        self.assertIn("/static/lair-emblem.webp", overview_html)
+        self.assertIn("/static/incident-skull.webp", overview_html)
+
+        for asset_name in ("cave-lair-banner.webp", "lair-emblem.webp", "incident-skull.webp"):
+          asset_resp = await client.get(f"/static/{asset_name}")
+          self.assertEqual(asset_resp.status, 200)
+          self.assertGreater(len(await asset_resp.read()), 0)
 
         run_resp = await client.get("/runs/run-abc12345")
         self.assertEqual(run_resp.status, 200)
