@@ -5,6 +5,7 @@
   <div class="notice {{ 'notice-ok' if notice_kind == 'ok' else '' }}">{{ notice }}</div>
 {% endif %}
 
+{% set watched_label = page_health.total ~ ' watched ' ~ ('page' if page_health.total == 1 else 'pages') %}
 <section class="lair-hero" aria-label="Linkus Dinkus's Lair">
   <img src="/static/cave-lair-banner.webp" alt="" class="lair-hero-img" width="1344" height="756">
   <div class="lair-hero-scrim" aria-hidden="true"></div>
@@ -13,11 +14,13 @@
     <h1 class="lair-hero-title">Linkus Dinkus's Lair</h1>
     <p class="lair-hero-sub">
       {% if snapshot.run_in_progress %}
-        Something stirs in the dark &mdash; a Run is currently prowling {{ page_health.total }} watched {{ 'page' if page_health.total == 1 else 'pages' }}.
+        Something stirs in the dark &mdash; a Poll is currently prowling {{ watched_label }}.
       {% elif snapshot.active_incident_count > 0 %}
-        {{ snapshot.active_incident_count }} active {{ 'incident' if snapshot.active_incident_count == 1 else 'incidents' }} bleeding on the cavern floor across {{ page_health.total }} watched {{ 'page' if page_health.total == 1 else 'pages' }}.
+        {{ snapshot.active_incident_count }} active {{ 'incident' if snapshot.active_incident_count == 1 else 'incidents' }} bleeding on the cavern floor across {{ watched_label }}.
+      {% elif page_health.failed > 0 %}
+        {{ page_health.failed }} failing {{ 'page' if page_health.failed == 1 else 'pages' }} rattling the bones across {{ watched_label }}.
       {% else %}
-        All quiet in the cavern &mdash; {{ page_health.total }} watched {{ 'page' if page_health.total == 1 else 'pages' }} under surveillance.
+        All quiet in the cavern &mdash; {{ watched_label }} under surveillance.
       {% endif %}
     </p>
   </div>
@@ -126,7 +129,7 @@
   </div>
   <div class="alert-box">
     <div class="alert-layout">
-      <img src="/static/incident-skull.webp" alt="" class="alert-art" width="84" height="84">
+      <img src="/static/incident-skull.webp" alt="" class="alert-art ink-art" width="84" height="84">
       <ul class="alert-list">
         {% for page in incidents %}
         <li class="alert-item">
