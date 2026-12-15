@@ -105,7 +105,9 @@ recreation (`up -d --force-recreate`).
 To build locally without credentials:
 
 ```sh
-docker build --pull -t linkus-dinkus:local .
+docker build --pull \
+  --build-arg OMP_VERSION="$(npm view @oh-my-pi/pi-coding-agent version)" \
+  -t linkus-dinkus:local .
 LINKUS_IMAGE=linkus-dinkus:local docker compose \
   --env-file /etc/linkus-dinkus/container.env up -d
 ```

@@ -93,9 +93,8 @@ COPY --from=camoufox /opt/linkus-dinkus/.tools/camoufox-cli/ .tools/camoufox-cli
 COPY --from=camoufox --chown=linkus-dinkus:linkus-dinkus /usr/lib/linkus-dinkus/cache/ /usr/lib/linkus-dinkus/cache/
 COPY --from=service-dependencies /opt/linkus-dinkus/service/.venv/ service/.venv/
 
-ARG OMP_CACHE_BUST=latest
-RUN : "${OMP_CACHE_BUST}" \
-    && npm install --global --omit=dev @oh-my-pi/pi-coding-agent
+ARG OMP_VERSION=latest
+RUN npm install --global --omit=dev "@oh-my-pi/pi-coding-agent@${OMP_VERSION}"
 
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml AGENTS.md omp.yml tsconfig.json ./
 COPY .omp/mcp.container.json .omp/mcp.json
