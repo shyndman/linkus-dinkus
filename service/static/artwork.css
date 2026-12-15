@@ -19,20 +19,10 @@
   left: 34%;
   width: 138px;
 }
-.art-ov-jaw {
-  top: -40px;
-  left: 59%;
-  width: 106px;
-}
 .art-ov-rib-skull {
   top: -54px;
   right: 16px;
   width: 158px;
-}
-.art-ov-splatter-cards {
-  top: 12px;
-  right: -58px;
-  width: 108px;
 }
 .art-ov-arm-under {
   bottom: -38px;
@@ -52,9 +42,9 @@
   width: 82px;
 }
 .art-inc-intestines {
-  bottom: -24px;
-  right: -76px;
-  width: 156px;
+  bottom: -14px;
+  right: -136px;
+  width: 164px;
 }
 .art-inc-puddle {
   bottom: -22px;
@@ -90,15 +80,10 @@
   right: 175px;
   width: 138px;
 }
-.art-ov-sneaker-left {
-  bottom: 20px;
-  left: -88px;
-  width: 118px;
-}
 .art-ov-intestines-right {
-  top: 44px;
-  right: -106px;
-  width: 150px;
+  top: 38px;
+  right: -136px;
+  width: 162px;
 }
 .art-ov-puddle-runs {
   bottom: -22px;
@@ -216,23 +201,16 @@
   right: -8px;
   width: 245px;
 }
-.art-floor-right-bones {
-  bottom: 4px;
-  right: 226px;
-  width: 128px;
-}
 
 @media (max-width: 1340px) {
   .gore-art--margin {
     display: none;
   }
-  .art-floor-left-shoe,
-  .art-floor-right-bones {
+  .art-floor-left-shoe {
     display: none;
   }
 }
 @media (max-width: 900px) {
-  .art-ov-jaw,
   .art-ov-arm-under,
   .art-ov-foot-under,
   .art-ov-crossed-top,
