@@ -1,0 +1,9 @@
+{% macro page_status_badge(page, incident_label="Incident") -%} {%- if page.incident_active -%}
+<span class="badge badge-incident">{{ incident_label }}</span>
+{%- elif page.latest_outcome == "failed" -%}
+<span class="badge badge-err">Failed</span>
+{%- elif page.latest_outcome == "changed" -%}
+<span class="badge badge-info">Changed</span>
+{%- else -%}
+<span class="badge badge-ok">{{ page.latest_outcome | status_label }}</span>
+{%- endif -%} {%- endmacro %}

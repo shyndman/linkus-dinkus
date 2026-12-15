@@ -1,13 +1,37 @@
-{% extends "base.html" %}
-
-{% block content %}
+{% extends "base.html" %} {% block content %}
 <section>
-  <div class="card" style="max-width: 540px; margin: 2rem auto; text-align: center; padding: 2rem 1.5rem;">
-    <div class="card-label">404</div>
-    <h1 style="margin-top: 0.4rem;">{{ heading }}</h1>
-    <p class="muted" style="margin: 0.6rem 0 1.25rem; overflow-wrap: anywhere;">{{ message }}</p>
-    <div>
-      <a href="/" class="btn btn-primary">&larr; Back to Overview</a>
+  <div class="not-found-stage">
+    <img
+      src="/static/images/ribcage-skull.webp"
+      alt=""
+      aria-hidden="true"
+      class="gore-art art-404-top"
+    />
+    <img
+      src="/static/images/reaching-hand-left.webp"
+      alt=""
+      aria-hidden="true"
+      class="gore-art art-404-left"
+    />
+    <img
+      src="/static/images/reaching-hand-right.webp"
+      alt=""
+      aria-hidden="true"
+      class="gore-art art-404-right"
+    />
+    <img
+      src="/static/images/blood-puddle-wide.webp"
+      alt=""
+      aria-hidden="true"
+      class="gore-art art-404-bottom"
+    />
+    <div class="card not-found-card">
+      <div class="card-label">404</div>
+      <h1 style="margin-top: 0.4rem">{{ heading }}</h1>
+      <p class="muted" style="margin: 0.6rem 0 1.25rem; overflow-wrap: anywhere">{{ message }}</p>
+      <div>
+        <a href="/" class="btn btn-primary">&larr; Back to Overview</a>
+      </div>
     </div>
   </div>
 </section>

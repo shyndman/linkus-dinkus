@@ -1,6 +1,7 @@
 """Tests for HistoryStore, LinkusMetrics, and the aiohttp WebServer."""
 
 import datetime as dt
+import re
 import sqlite3
 import sys
 import tempfile
@@ -161,6 +162,38 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("linkus_runs_total", metrics_text)
         self.assertIn("linkus_active_incidents 1.0", metrics_text)
         self.assertIn("linkus_llm_tokens_total", metrics_text)
+
+        # Verify grayscale/light-only chrome and every static asset resolves cleanly.
+        self.assertNotIn("theme-toggle-btn", overview_html)
+        self.assertNotIn("brand-dot", overview_html)
+        self.assertIn("badge-incident", overview_html)
+
+        missing_html = await missing_run.text()
+        all_html = f"{overview_html}\n{run_html}\n{page_html}\n{missing_html}"
+        static_paths = sorted(set(re.findall(r'src="(/static/images/[^"]+)"', all_html)))
+        expected_images = sorted(
+          f"/static/images/{p.name}" for p in (SERVICE_DIR / "static" / "images").glob("*.webp")
+        )
+        self.assertEqual(len(expected_images), 17)
+        self.assertEqual(static_paths, expected_images)
+        for path in static_paths:
+          asset_resp = await client.get(path)
+          self.assertEqual(asset_resp.status, 200, f"Expected 200 for {path}")
+          self.assertEqual(asset_resp.content_type, "image/webp", f"Unexpected MIME type for {path}")
+          self.assertGreater(len(await asset_resp.read()), 0)
+
+        for static_file in (
+          "/static/layout.css",
+          "/static/components.css",
+          "/static/artwork.css",
+          "/static/dashboard.js",
+        ):
+          static_resp = await client.get(static_file)
+          self.assertEqual(static_resp.status, 200, f"Expected 200 for {static_file}")
+          self.assertGreater(len(await static_resp.read()), 0)
+
+        missing_static = await client.get("/static/images/does-not-exist.webp")
+        self.assertEqual(missing_static.status, 404)
 
   def test_prune_old_runs(self) -> None:
     with tempfile.TemporaryDirectory() as tmpdir:

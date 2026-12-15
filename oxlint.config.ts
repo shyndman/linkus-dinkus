@@ -43,7 +43,7 @@ export default defineConfig({
       },
     ],
   },
-  ignorePatterns: ["node_modules/**", "service/**", "snapshots/**", ".worktrees/**"],
+  ignorePatterns: ["node_modules/**", "service/.venv/**", "snapshots/**", ".worktrees/**"],
   overrides: [
     {
       // Pre-existing oversized file tracked for splitting in Issue #18.

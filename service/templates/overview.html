@@ -1,11 +1,16 @@
 {% extends "base.html" %}
+{% from "_macros.html" import page_status_badge %}
 
 {% block content %}
 {% if notice %}
   <div class="notice {{ 'notice-ok' if notice_kind == 'ok' else '' }}">{{ notice }}</div>
 {% endif %}
 
-<section>
+<section class="art-stage cards-section">
+  <img src="/static/images/ribcage-peeking.webp" alt="" aria-hidden="true" class="gore-art art-ov-ribcage">
+  <img src="/static/images/ribcage-skull.webp" alt="" aria-hidden="true" class="gore-art art-ov-rib-skull">
+  <img src="/static/images/severed-arm.webp" alt="" aria-hidden="true" class="gore-art art-ov-arm-under">
+  <img src="/static/images/severed-bare-foot.webp" alt="" aria-hidden="true" class="gore-art art-ov-foot-under">
   <div class="cards">
     <div class="card">
       <div>
@@ -74,7 +79,7 @@
         <div class="card-label">Active Page Incidents</div>
         <div class="card-value">
           {% if snapshot.active_incident_count > 0 %}
-            <span class="badge badge-err">{{ snapshot.active_incident_count }} active</span>
+            <span class="badge badge-incident">{{ snapshot.active_incident_count }} active</span>
           {% else %}
             <span class="badge badge-ok">0 active</span>
           {% endif %}
@@ -106,23 +111,28 @@
     <h2>Active Page Incidents</h2>
     <span class="section-meta">{{ incidents | length }} {{ 'page' if incidents | length == 1 else 'pages' }}</span>
   </div>
-  <div class="alert-box">
-    <ul class="alert-list">
-      {% for page in incidents %}
-      <li class="alert-item">
-        <div class="alert-item-main">
-          <div>
-            <a href="/pages/{{ page.slug }}">{{ page.organization_name or page.slug }}</a>
-            &mdash; {{ page.consecutive_failures }} consecutive failures
+  <div class="art-stage">
+    <img src="/static/images/anatomical-heart.webp" alt="" aria-hidden="true" class="gore-art art-inc-heart">
+    <img src="/static/images/viscera-intestines.webp" alt="" aria-hidden="true" class="gore-art gore-art--margin art-inc-intestines">
+    <img src="/static/images/blood-puddle-wide.webp" alt="" aria-hidden="true" class="gore-art art-inc-puddle">
+    <div class="alert-box">
+      <ul class="alert-list">
+        {% for page in incidents %}
+        <li class="alert-item">
+          <div class="alert-item-main">
+            <div>
+              <a href="/pages/{{ page.slug }}">{{ page.organization_name or page.slug }}</a>
+              &mdash; {{ page.consecutive_failures }} consecutive failures
+            </div>
+            {% if page.last_error_message %}
+              <div class="alert-error mono">{{ page.last_error_message }}</div>
+            {% endif %}
           </div>
-          {% if page.last_error_message %}
-            <div class="alert-error mono">{{ page.last_error_message }}</div>
-          {% endif %}
-        </div>
-        <a href="/pages/{{ page.slug }}" class="btn btn-sm">Inspect</a>
-      </li>
-      {% endfor %}
-    </ul>
+          <a href="/pages/{{ page.slug }}" class="btn btn-sm">Inspect</a>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
   </div>
 </section>
 {% endif %}
@@ -151,12 +161,17 @@
       <input type="search" class="search-input" data-search placeholder="Filter organization, URL, or error…" aria-label="Filter watched pages">
     </div>
   </div>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th data-sort="text">Organization</th>
-          <th data-sort="text">Status</th>
+  <div class="art-stage">
+    <img src="/static/images/reaching-hand-left.webp" alt="" aria-hidden="true" class="gore-art gore-art--margin art-ov-hand-left">
+    <img src="/static/images/reaching-hand-right.webp" alt="" aria-hidden="true" class="gore-art gore-art--margin art-ov-hand-right">
+    <img src="/static/images/organs-viscera-cluster.webp" alt="" aria-hidden="true" class="gore-art gore-art--margin art-ov-organs-left" loading="lazy">
+    <img src="/static/images/crushed-glasses-watch.webp" alt="" aria-hidden="true" class="gore-art art-ov-glasses-under" loading="lazy">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-sort="text">Organization</th>
+            <th data-sort="text">Status</th>
           <th data-sort="num" class="num">Failures</th>
           <th data-sort="text">Last Success</th>
           <th data-sort="num" class="num">Duration</th>
@@ -189,15 +204,7 @@
             <a href="{{ page.url }}" target="_blank" rel="noopener noreferrer" class="url-link mono" title="{{ page.url }}">{{ page.url | short_url }} ↗</a>
           </td>
           <td class="nowrap" data-sort-val="{{ '0' if page.incident_active else ('1' if page.latest_outcome == 'failed' else ('2' if page.latest_outcome == 'changed' else '3')) }}">
-            {% if page.incident_active %}
-              <span class="badge badge-err">Incident</span>
-            {% elif page.latest_outcome == "failed" %}
-              <span class="badge badge-warn">Failed</span>
-            {% elif page.latest_outcome == "changed" %}
-              <span class="badge badge-info">Changed</span>
-            {% else %}
-              <span class="badge badge-ok">{{ page.latest_outcome | status_label }}</span>
-            {% endif %}
+            {{ page_status_badge(page) }}
           </td>
           <td class="num" data-sort-val="{{ page.consecutive_failures }}">{{ page.consecutive_failures }}</td>
           <td class="nowrap" data-sort-val="{{ page.last_success_at or '' }}">
@@ -222,6 +229,7 @@
         </tr>
       </tbody>
     </table>
+    </div>
   </div>
   {% else %}
     <p class="empty">No Page checks recorded yet.</p>
@@ -242,11 +250,15 @@
       <button type="button" class="pill" data-filter="changed">With changes</button>
     </div>
   </div>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>Run</th>
+  <div class="art-stage">
+    <img src="/static/images/crossed-bones.webp" alt="" aria-hidden="true" class="gore-art art-ov-crossed-top" loading="lazy">
+    <img src="/static/images/viscera-intestines.webp" alt="" aria-hidden="true" class="gore-art gore-art--margin art-ov-intestines-right" loading="lazy">
+    <img src="/static/images/blood-puddle-wide.webp" alt="" aria-hidden="true" class="gore-art art-ov-puddle-runs" loading="lazy">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Run</th>
           <th>Status</th>
           <th>Started</th>
           <th class="num">Duration</th>
@@ -305,6 +317,7 @@
         </tr>
       </tbody>
     </table>
+    </div>
   </div>
   {% if has_more_runs %}
     <div class="show-more-wrap">
