@@ -327,7 +327,6 @@ class WebServer:
     host: str = DEFAULT_WEB_HOST,
     port: int = DEFAULT_WEB_PORT,
     templates_dir: Path = TEMPLATES_DIR,
-    static_dir: Path = STATIC_DIR,
     trigger_run: TriggerRunCallback | None = None,
     langfuse_base_url: str | None = None,
   ) -> None:
@@ -342,7 +341,6 @@ class WebServer:
       else os.environ.get(LANGFUSE_BASE_URL_ENVIRONMENT_VARIABLE)
     )
     self._templates: Environment = create_template_environment(templates_dir)
-    self._static_dir: Path = static_dir
     self._runner: web.AppRunner | None = None
 
   def build_app(self) -> web.Application:
@@ -353,7 +351,7 @@ class WebServer:
     _ = app.router.add_get("/pages/{slug}", self.handle_page_detail)
     _ = app.router.add_get("/metrics", self.handle_metrics)
     _ = app.router.add_get("/healthz", self.handle_healthz)
-    _ = app.router.add_static("/static", self._static_dir)
+    _ = app.router.add_static("/static", STATIC_DIR)
     return app
 
   async def start(self) -> None:
@@ -364,7 +362,7 @@ class WebServer:
     site = web.TCPSite(runner, host=self.host, port=self.port)
     await site.start()
     self._runner = runner
-    log.info("web server listening", host=self.host, port=self.port)
+    log.info("web server listening", host=self.host, port=self.port, static_dir=str(STATIC_DIR))
 
   async def stop(self) -> None:
     if self._runner is None:
