@@ -89,6 +89,13 @@ jobs:
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 
+      - name: Resolve latest omp version
+        id: omp
+        run: |
+          version="$(npm view @oh-my-pi/pi-coding-agent version)"
+          test -n "$version"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
       - name: Build image for validation
         uses: docker/build-push-action@v7.3.0
         with:
@@ -97,6 +104,8 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: linkus-dinkus:validation
+          build-args: |
+            OMP_CACHE_BUST=${{ steps.omp.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -137,6 +146,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ steps.image.outputs.tags }}
+          build-args: |
+            OMP_CACHE_BUST=${{ steps.omp.outputs.version }}
           cache-from: type=gha
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

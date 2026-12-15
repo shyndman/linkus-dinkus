@@ -31,8 +31,7 @@ COPY --from=node /usr/local/ /usr/local/
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 
 RUN corepack enable pnpm \
-    && corepack prepare pnpm@11.24.0 --activate \
-    && npm install --global --omit=dev @oh-my-pi/pi-coding-agent
+    && corepack prepare pnpm@11.24.0 --activate
 
 # Python virtual environments link to the runtime base's /usr/bin/python3, so the final image needs that same interpreter.
 FROM runtime-base AS python-build
@@ -93,6 +92,10 @@ COPY --from=spreadsheet-mcp /opt/linkus-dinkus/.tools/spreadsheet-mcp/ .tools/sp
 COPY --from=camoufox /opt/linkus-dinkus/.tools/camoufox-cli/ .tools/camoufox-cli/
 COPY --from=camoufox --chown=linkus-dinkus:linkus-dinkus /usr/lib/linkus-dinkus/cache/ /usr/lib/linkus-dinkus/cache/
 COPY --from=service-dependencies /opt/linkus-dinkus/service/.venv/ service/.venv/
+
+ARG OMP_CACHE_BUST=latest
+RUN : "${OMP_CACHE_BUST}" \
+    && npm install --global --omit=dev @oh-my-pi/pi-coding-agent
 
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml AGENTS.md omp.yml tsconfig.json ./
 COPY .omp/mcp.container.json .omp/mcp.json
