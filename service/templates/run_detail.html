@@ -40,7 +40,10 @@
     {% endif %}
   </div>
 
-  <div class="cards">
+  <div class="art-stage">
+    <img src="/static/images/ribcage-peeking.webp" alt="" aria-hidden="true" class="gore-art art-det-ribcage">
+    <img src="/static/images/jawbone-teeth-eyeball.webp" alt="" aria-hidden="true" class="gore-art art-det-jaw">
+    <div class="cards">
     <div class="card">
       <div>
         <div class="card-label">Status</div>
@@ -86,6 +89,7 @@
       <div class="card-sub">{{ run.llm_input_tokens | intcomma }} in &middot; {{ run.llm_output_tokens | intcomma }} out</div>
     </div>
   </div>
+  </div>
 </section>
 
 <section data-filter-group>
@@ -117,11 +121,14 @@
       {% endif %}
     </div>
   </div>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th data-sort="text">Page</th>
+  <div class="table-stage">
+    <img src="/static/images/reaching-hand-left.webp" alt="" aria-hidden="true" class="gore-art gore-art--margin art-det-hand-left">
+    <img src="/static/images/blood-splatter-corner.webp" alt="" aria-hidden="true" class="gore-art gore-art--margin art-det-splatter-right">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-sort="text">Page</th>
           <th data-sort="text">Outcome</th>
           <th data-sort="num" class="num">Attempts</th>
           <th data-sort="num" class="num">Duration</th>
@@ -183,6 +190,7 @@
         </tr>
       </tbody>
     </table>
+    </div>
   </div>
   {% else %}
     <p class="empty">No Page checks recorded for this Run.</p>
@@ -197,11 +205,13 @@
     {% endif %}
   </div>
   {% if llm_summary %}
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>Purpose</th>
+  <div class="table-stage">
+    <img src="/static/images/crushed-glasses-watch.webp" alt="" aria-hidden="true" class="gore-art art-det-glasses-under" loading="lazy">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Purpose</th>
           <th>Model</th>
           <th class="num">Calls</th>
           <th class="num">Input Tokens</th>
@@ -231,6 +241,7 @@
         </tr>
       </tfoot>
     </table>
+    </div>
   </div>
   {% else %}
     <p class="empty">No LLM calls recorded for this Run.</p>

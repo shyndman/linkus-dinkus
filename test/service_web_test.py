@@ -1,6 +1,7 @@
 """Tests for HistoryStore, LinkusMetrics, and the aiohttp WebServer."""
 
 import datetime as dt
+import re
 import sqlite3
 import sys
 import tempfile
@@ -161,6 +162,21 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("linkus_runs_total", metrics_text)
         self.assertIn("linkus_active_incidents 1.0", metrics_text)
         self.assertIn("linkus_llm_tokens_total", metrics_text)
+
+        # Verify grayscale/light-only chrome and every referenced static image resolves cleanly.
+        self.assertNotIn("theme-toggle-btn", overview_html)
+        self.assertNotIn("brand-dot", overview_html)
+        self.assertIn("badge-incident", overview_html)
+
+        missing_html = await missing_run.text()
+        all_html = f"{overview_html}\n{run_html}\n{page_html}\n{missing_html}"
+        static_paths = sorted(set(re.findall(r'src="(/static/images/[^"]+)"', all_html)))
+        self.assertGreaterEqual(len(static_paths), 15)
+        for path in static_paths:
+          asset_resp = await client.get(path)
+          self.assertEqual(asset_resp.status, 200, f"Expected 200 for {path}")
+          self.assertEqual(asset_resp.content_type, "image/webp", f"Unexpected MIME type for {path}")
+          self.assertGreater(len(await asset_resp.read()), 0)
 
   def test_prune_old_runs(self) -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
