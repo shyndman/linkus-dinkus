@@ -204,7 +204,7 @@ test("routes job cards only to the job feed with UTF-16 exact entities and store
   );
 });
 
-test("formats bookmark removals, wrap-ups, and Style B summaries cleanly", async (): Promise<void> => {
+test("formats bookmark removals and Style B summaries cleanly", async (): Promise<void> => {
   await withEnv(
     {
       TELEGRAM_BOT_TOKEN: "test-token",
@@ -229,16 +229,9 @@ test("formats bookmark removals, wrap-ups, and Style B summaries cleanly", async
         },
         { silent: true },
       );
-      await feed.sendWrapUp("1 bookmark removed.", null, { silent: true });
-      await feed.sendWrapUp("1 new posting.", "Keep the porch light off.", { silent: true });
 
       assert.ok(messages[0]?.text.includes("Bookmark removed"));
       assert.ok(!messages[0]?.text.includes("six consecutive"));
-      assert.equal(messages[1]?.text, "1 bookmark removed.\n\n— Linkus Dinkus");
-      assert.equal(
-        messages[2]?.text,
-        "1 new posting.\n\nKeep the porch light off.\n\n— Linkus Dinkus",
-      );
     },
   );
 
@@ -256,7 +249,7 @@ test("formats bookmark removals, wrap-ups, and Style B summaries cleanly", async
   );
 });
 
-test("mirrors job cards, bookmark removals, and wrap-ups to the debug chat when configured", async (): Promise<void> => {
+test("mirrors job cards and bookmark removals to the debug chat when configured", async (): Promise<void> => {
   await withEnv(
     {
       TELEGRAM_BOT_TOKEN: "test-token",
@@ -289,36 +282,25 @@ test("mirrors job cards, bookmark removals, and wrap-ups to the debug chat when 
 
       await feed.sendJob(job, { silent: true });
       await feed.sendBookmarkRemoval(job, { silent: true });
-      await feed.sendWrapUp("1 new job listing.", null, { silent: true });
 
       assert.equal(registerCalls, 1);
-      assert.equal(messages.length, 6);
+      assert.equal(messages.length, 4);
       assert.deepEqual(
         messages.map((message) => message.chat_id),
-        [
-          "job-feed-chat",
-          "debug-chat",
-          "job-feed-chat",
-          "debug-chat",
-          "job-feed-chat",
-          "debug-chat",
-        ],
+        ["job-feed-chat", "debug-chat", "job-feed-chat", "debug-chat"],
       );
 
-      const [feedJob, debugJob, feedRemoval, debugRemoval, feedWrapUp, debugWrapUp] = messages;
+      const [feedJob, debugJob, feedRemoval, debugRemoval] = messages;
       assert.ok(
         feedJob !== undefined &&
           debugJob !== undefined &&
           feedRemoval !== undefined &&
-          debugRemoval !== undefined &&
-          feedWrapUp !== undefined &&
-          debugWrapUp !== undefined,
+          debugRemoval !== undefined,
       );
       assert.deepEqual({ ...debugJob, chat_id: feedJob.chat_id }, feedJob);
       assert.equal(debugJob.disable_notification, true);
 
       assert.deepEqual({ ...debugRemoval, chat_id: feedRemoval.chat_id }, feedRemoval);
-      assert.deepEqual({ ...debugWrapUp, chat_id: feedWrapUp.chat_id }, feedWrapUp);
     },
   );
 });
@@ -340,7 +322,15 @@ test("skips debug mirroring when TELEGRAM_DEBUG_JOB_CHAT_ID is empty or matches 
           BotClass,
         );
 
-        await feed.sendWrapUp("No updates.", null, { silent: true });
+        await feed.sendBookmarkRemoval(
+          {
+            organizationName: "Veritree",
+            title: "Field Lead",
+            link: "https://apply.workable.com/veritree/j/field-lead/",
+            pageUrl: "https://apply.workable.com/veritree/",
+          },
+          { silent: true },
+        );
         assert.equal(messages.length, 1);
         assert.equal(messages[0]?.chat_id, "job-feed-chat");
       },
@@ -373,10 +363,9 @@ test("ignores debug chat delivery errors while keeping job feed delivery failure
 
       await resilientFeed.sendJob(job);
       await resilientFeed.sendBookmarkRemoval(job);
-      await resilientFeed.sendWrapUp("1 new job listing.", null, { silent: true });
       assert.deepEqual(
         debugFailingBot.messages.map((message) => message.chat_id),
-        ["job-feed-chat", "job-feed-chat", "job-feed-chat"],
+        ["job-feed-chat", "job-feed-chat"],
       );
 
       const jobFeedFailingBot = createCapturingBot("job-feed-chat");

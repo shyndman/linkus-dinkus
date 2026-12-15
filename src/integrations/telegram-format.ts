@@ -209,18 +209,6 @@ export function formatBookmarkRemovalMessage(job: JobIdentity): TelegramMessage 
   return builder.build();
 }
 
-export function formatWrapUpMessage(summaryLine: string, quip: string | null): TelegramMessage {
-  const builder = new TelegramMessageBuilder();
-  builder.append(summaryLine);
-
-  if (quip !== null && quip.trim().length > 0) {
-    builder.append("\n\n").append(quip.trim());
-  }
-
-  builder.append("\n\n").italic(SIGNATURE_TEXT);
-  return builder.build();
-}
-
 export function formatJobSummaryMessage(
   job: Pick<JobIdentity, "organizationName" | "title">,
   bullets: readonly SummaryBullet[],

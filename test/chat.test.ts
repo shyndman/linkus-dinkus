@@ -1,81 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createJobSummarizer, parseSummaryBullets } from "../src/chat/summarize-job.ts";
 import { buildJobDescriptionDocument } from "../src/job-descriptions/schema.ts";
 import { jobToken } from "../src/page-watch/jobs.ts";
-import {
-  buildWrapUpQuipPrompt,
-  createWrapUpBuilder,
-  formatFactualSummary,
-  type PollUpdateSummary,
-} from "../src/chat/wrap-up.ts";
-
-const SAMPLE_SUMMARY: PollUpdateSummary = {
-  addedJobs: [
-    { organizationName: "Veritree", title: "Restoration Lead" },
-    { organizationName: "BC Invasives", title: "Field Coordinator" },
-  ],
-  removedBookmarks: [{ organizationName: "Veritree", title: "Old Role" }],
-};
-
-test("formats flat factual summaries and omits URLs from the quip prompt", (): void => {
-  const line = formatFactualSummary(SAMPLE_SUMMARY);
-  assert.equal(line, "2 new postings across 2 organizations, 1 bookmark removed.");
-
-  const prompt = buildWrapUpQuipPrompt(SAMPLE_SUMMARY, line);
-  assert.ok(prompt.includes("Veritree: Restoration Lead"));
-  assert.ok(prompt.includes("BC Invasives: Field Coordinator"));
-  assert.ok(prompt.includes("Veritree: Old Role"));
-  assert.ok(!prompt.includes("https://"));
-});
-
-test("generates at most one wrap-up quip per local calendar day and falls back on LLM errors", async (): Promise<void> => {
-  const root = await mkdtemp(join(tmpdir(), "wrap-up-test-"));
-  let currentDate = new Date(2026, 11, 2, 9, 0, 0);
-  let calls = 0;
-  let shouldFail = true;
-
-  try {
-    const builder = createWrapUpBuilder({
-      snapshotRoot: root,
-      now: () => currentDate,
-      generateQuip: async () => {
-        calls += 1;
-        if (shouldFail) throw new Error("gateway timeout");
-        return "Two new links. Both still warm.";
-      },
-    });
-
-    // Failure falls back to flat summary and does not consume the daily quip allowance.
-    const failed = await builder.build(SAMPLE_SUMMARY);
-    assert.equal(failed.quip, null);
-    assert.equal(calls, 1);
-
-    // Succeeds once for Dec 2.
-    shouldFail = false;
-    const firstOfDay = await builder.build(SAMPLE_SUMMARY);
-    assert.equal(firstOfDay.quip, "Two new links. Both still warm.");
-    assert.equal(calls, 2);
-
-    // Second active poll on Dec 2 stays flat without calling the LLM.
-    currentDate = new Date(2026, 11, 2, 16, 30, 0);
-    const secondOfDay = await builder.build(SAMPLE_SUMMARY);
-    assert.equal(secondOfDay.quip, null);
-    assert.equal(calls, 2);
-
-    // Next local calendar day (Dec 3) generates a fresh quip.
-    currentDate = new Date(2026, 11, 3, 8, 15, 0);
-    const nextDay = await builder.build(SAMPLE_SUMMARY);
-    assert.equal(nextDay.quip, "Two new links. Both still warm.");
-    assert.equal(calls, 3);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
 
 test("parses Style B bullets and rejects UNAVAILABLE or malformed model output", (): void => {
   assert.deepEqual(

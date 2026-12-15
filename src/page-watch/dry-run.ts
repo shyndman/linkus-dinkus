@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { BookmarkStore, JobObservation } from "../bookmarks/store.ts";
-import { formatFactualSummary } from "../chat/wrap-up.ts";
 import {
   runJobDescriptionExtractor,
   runJobListingsExtractor,
@@ -55,7 +54,6 @@ const EXCLUDED_SNAPSHOT_ENTRIES: ReadonlySet<string> = new Set([
   "bookmarks",
   JOB_DESCRIPTIONS_DIRECTORY_NAME,
   "page-watch.log",
-  "last-quip-date.txt",
 ]);
 const LINKED_PROJECT_ENTRIES: readonly string[] = ["node_modules", "package.json"];
 const DRY_RUN_BOOKMARK_TOKEN = "0".repeat(40);
@@ -198,9 +196,6 @@ function createDryRunJobFeedNotifier(
         title: job.title,
       });
     },
-    sendWrapUp: async (summaryLine: string, quip: string | null): Promise<void> => {
-      logger.info("[dry-run] would send a poll wrap-up to the job feed.", { summaryLine, quip });
-    },
   };
 }
 
@@ -228,9 +223,6 @@ export function createDryRunPollContext(snapshotRoot: string): PollContext {
     jobDescriptionExtractor: { run: runJobDescriptionExtractor },
     jobDescriptions,
     jobFeed: createDryRunJobFeedNotifier(jobDescriptions),
-    wrapUp: {
-      build: async (summary) => ({ summaryLine: formatFactualSummary(summary), quip: null }),
-    },
     bookmarks: createDryRunBookmarkStore(),
     retryClock: {
       wait: async (milliseconds: number): Promise<void> => {

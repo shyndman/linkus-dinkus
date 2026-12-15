@@ -20,7 +20,6 @@ import {
   formatPageIncidentMessage,
   formatPageRecoveryMessage,
   formatProcessFailureMessage,
-  formatWrapUpMessage,
   type InvalidUrlsAlert,
   type PageIncidentAlert,
   type PageRecoveryAlert,
@@ -60,11 +59,6 @@ export type AdminTelegramNotifier = Readonly<{
 export type JobFeedTelegramNotifier = Readonly<{
   sendJob: (job: JobIdentity, options?: DeliveryOptions) => Promise<void>;
   sendBookmarkRemoval: (job: JobIdentity, options?: DeliveryOptions) => Promise<void>;
-  sendWrapUp: (
-    summaryLine: string,
-    quip: string | null,
-    options?: DeliveryOptions,
-  ) => Promise<void>;
 }>;
 
 function requireTelegramEnvironment(name: TelegramEnvironmentName): string {
@@ -233,9 +227,6 @@ export function createJobFeedTelegramNotifier(
     },
     sendBookmarkRemoval: async (job, options = {}): Promise<void> => {
       await deliver(formatBookmarkRemovalMessage(job), options);
-    },
-    sendWrapUp: async (summaryLine, quip, options = {}): Promise<void> => {
-      await deliver(formatWrapUpMessage(summaryLine, quip), options);
     },
   };
 }

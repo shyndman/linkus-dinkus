@@ -30,7 +30,7 @@ const MIGRATION_FILENAME_PATTERN = /^(\d+)_.*\.sql$/;
 export type PageCheckOutcome = "unchanged" | "changed" | "initial" | "failed";
 
 /** Logical purpose of an LLM invocation recorded for metrics and dashboard breakdowns. */
-export type LlmCallPurpose = "schedule" | "extractor" | "judge" | "zero-job-inspection" | "wrap-up";
+export type LlmCallPurpose = "schedule" | "extractor" | "judge" | "zero-job-inspection";
 
 /** Persisted record of a single Page check within a Run. */
 export type PageCheckHistoryEntry = Readonly<{

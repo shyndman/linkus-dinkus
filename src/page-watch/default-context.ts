@@ -1,6 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { createBookmarkStore } from "../bookmarks/store.ts";
-import { createWrapUpBuilder } from "../chat/wrap-up.ts";
 import {
   runJobDescriptionExtractor,
   runJobListingsExtractor,
@@ -71,7 +70,6 @@ export function createDefaultPollContext(): PollContext {
     jobDescriptionExtractor: { run: runJobDescriptionExtractor },
     jobDescriptions,
     jobFeed: createJobFeedTelegramNotifier(bookmarks, jobDescriptions),
-    wrapUp: createWrapUpBuilder(),
     bookmarks,
     retryClock: {
       wait: async (milliseconds: number): Promise<void> => {

@@ -1,5 +1,4 @@
 import type { BookmarkStore } from "../bookmarks/store.ts";
-import type { WrapUpBuilder } from "../chat/wrap-up.ts";
 import type { JobDescriptionExtractionTask } from "../integrations/agents.ts";
 import type { InvalidUrlsAlert } from "../integrations/telegram-format.ts";
 import type { JobFeedTelegramNotifier } from "../integrations/telegram.ts";
@@ -130,7 +129,6 @@ export type PollContext = Readonly<{
   jobDescriptionExtractor: JobDescriptionExtractor;
   jobDescriptions: JobDescriptionStore;
   jobFeed: JobFeedTelegramNotifier;
-  wrapUp: WrapUpBuilder;
   bookmarks: BookmarkStore;
   retryClock: RetryClock;
 }>;

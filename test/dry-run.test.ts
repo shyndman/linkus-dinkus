@@ -146,7 +146,6 @@ exec node --import tsx "$script_dir/extract.ts" "$@"
       link: "https://jobs.example/role-1",
       pageUrl: url,
     });
-    await context.jobFeed.sendWrapUp("1 new posting.", null, { silent: true });
     await context.bookmarks.observe({
       pageUrl: url,
       organizationName: "Example",

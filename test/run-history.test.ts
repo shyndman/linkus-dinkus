@@ -52,7 +52,7 @@ test("RunHistoryStore persists runs, page checks, and LLM calls", () => {
     store.recordLlmCall({
       runId: "run-1",
       pageSlug: "example-com-careers",
-      purpose: "wrap-up",
+      purpose: "judge",
       model: "test-model",
       inputTokens: 120,
       outputTokens: 45,
@@ -89,7 +89,7 @@ test("RunHistoryStore persists runs, page checks, and LLM calls", () => {
       string,
       unknown
     >;
-    assert.equal(llm.purpose, "wrap-up");
+    assert.equal(llm.purpose, "judge");
     assert.equal(llm.input_tokens, 120);
     assert.equal(llm.output_tokens, 45);
     reader.close();

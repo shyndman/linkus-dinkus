@@ -71,7 +71,7 @@ def _seed_sample_data(store: HistoryStore) -> None:
       (
         "run-abc12345",
         None,
-        "wrap-up",
+        "judge",
         "gemini-test",
         200,
         50,

@@ -32,7 +32,7 @@ The browser-equipped agent that navigates to a newly discovered job listing and 
 _Avoid_: Extraction agent, detail agent
 
 **Job feed**:
-The Telegram chat for new job listings, bookmark removals, and poll wrap-ups.
+The Telegram chat for new job listings and bookmark removals.
 _Avoid_: Page-change chat, notification chat
 
 **Job listing**:
@@ -58,7 +58,7 @@ The bundle of stores, extractors, judges, notifiers, and clocks supplied to a po
 _Avoid_: PageWatchDependencies, ports
 
 **Quip**:
-A short (1–2 sentence) in-character remark generated in the Linkus Dinkus persona, either appended once per day to a poll wrap-up in the job feed or generated ad hoc via `bin/quip`.
+A short (1–2 sentence) in-character remark generated ad hoc in the Linkus Dinkus persona via `bin/quip`.
 
 **Zero-job inspector**:
 The agent invoked during a **Poll** when a watched page's count drops from nonzero to zero, to verify whether the page is legitimately empty rather than a blocked or incomplete capture.

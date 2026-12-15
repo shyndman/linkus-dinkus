@@ -11,11 +11,9 @@ import type { UrlWatchResult } from "./evaluate-page.ts";
 
 type DeliveryState = {
   sentCount: number;
-  addedJobs: JobIdentity[];
-  removedBookmarks: JobIdentity[];
 };
 
-/** Delivers matched job cards, bookmark observations, removal notices, and the trailing wrap-up for a poll. */
+/** Delivers matched job cards, bookmark observations, and removal notices for a poll. */
 export async function deliverJobUpdates(
   results: readonly UrlWatchResult[],
   context: PollContext,
@@ -23,8 +21,6 @@ export async function deliverJobUpdates(
   const failures: string[] = [];
   const state: DeliveryState = {
     sentCount: 0,
-    addedJobs: [],
-    removedBookmarks: [],
   };
 
   await extractJobDescriptionsForMatches(results, context);
@@ -44,7 +40,6 @@ export async function deliverJobUpdates(
   }
 
   await sendBookmarkRemovalsSpan(context, state, failures);
-  await sendDailyWrapUp(context, state, failures);
 
   return failures;
 }
@@ -204,7 +199,6 @@ async function sendJobCards(
       },
     );
     state.sentCount += 1;
-    state.addedJobs.push(job);
   }
 }
 
@@ -219,7 +213,6 @@ async function sendPendingBookmarkRemovals(
       await context.jobFeed.sendBookmarkRemoval(removal.job, { silent: state.sentCount > 0 });
       state.sentCount += 1;
       removedCount += 1;
-      state.removedBookmarks.push(removal.job);
       await context.bookmarks.acknowledgeRemoval(removal.id);
     }
   } catch (error: unknown) {
@@ -228,45 +221,4 @@ async function sendPendingBookmarkRemovals(
     failures.push(`bookmarked job removal: ${detail}`);
   }
   return removedCount;
-}
-
-async function sendDailyWrapUp(
-  context: PollContext,
-  state: DeliveryState,
-  failures: string[],
-): Promise<void> {
-  if (state.sentCount === 0) return;
-
-  try {
-    await withToolSpan(
-      "send-wrap-up",
-      {
-        input: {
-          addedCount: state.addedJobs.length,
-          removedCount: state.removedBookmarks.length,
-          messageCount: state.sentCount,
-        },
-        metadata: { messageCount: state.sentCount },
-      },
-      async (tool) => {
-        const wrapUp = await context.wrapUp.build({
-          addedJobs: state.addedJobs,
-          removedBookmarks: state.removedBookmarks,
-        });
-        tool.update({
-          metadata: { includedQuip: wrapUp.quip !== null },
-          output: { summaryLine: wrapUp.summaryLine, quip: wrapUp.quip },
-        });
-        await context.jobFeed.sendWrapUp(wrapUp.summaryLine, wrapUp.quip, { silent: true });
-        logger.info("sent the trailing poll wrap-up to the job feed.", {
-          messageCount: state.sentCount,
-          includedQuip: wrapUp.quip !== null,
-        });
-      },
-    );
-  } catch (error: unknown) {
-    const detail = errorDetail(error);
-    logger.error("could not deliver the poll wrap-up.", { error: detail });
-    failures.push(`poll wrap-up: ${detail}`);
-  }
 }

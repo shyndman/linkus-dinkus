@@ -285,17 +285,6 @@ function makeDependencies(
           `send-removal:${job.organizationName}:${job.title}${options?.silent ? ":silent" : ""}`,
         );
       },
-      sendWrapUp: async (summaryLine, quip, options) => {
-        calls.push(
-          `send-wrap-up:${summaryLine}:${quip ?? "flat"}${options?.silent ? ":silent" : ""}`,
-        );
-      },
-    },
-    wrapUp: {
-      build: async (summary) => ({
-        summaryLine: `${summary.addedJobs.length} jobs/${summary.removedBookmarks.length} removals`,
-        quip: null,
-      }),
     },
     bookmarks: {
       initialize: async () => {},
@@ -932,13 +921,13 @@ test("surfaces notification delivery failures instead of classifying them as unr
   assert.deepEqual(results, ["success"]);
 });
 
-test("silences messages after the first in a burst and sends a trailing wrap-up only on active polls", async () => {
+test("silences job messages after the first in a burst and sends nothing on quiet polls", async () => {
   const quietCalls: string[] = [];
   await runCleanPoll(
     { urls: [URL], notificationTrigger: "new jobs" },
     makeDependencies(quietCalls),
   );
-  assert.ok(!quietCalls.some((call) => call.startsWith("send-wrap-up:")));
+  assert.ok(!quietCalls.some((call) => call.startsWith("send-job:")));
 
   const activeCalls: string[] = [];
   const activeDeps = makeDependencies(activeCalls, {
@@ -954,11 +943,10 @@ test("silences messages after the first in a burst and sends a trailing wrap-up 
   });
   await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, activeDeps);
   assert.deepEqual(
-    activeCalls.filter((call) => call.startsWith("send-job:") || call.startsWith("send-wrap-up:")),
+    activeCalls.filter((call) => call.startsWith("send-job:")),
     [
       "send-job:Example Company:Role A:https://example.com/jobs/a",
       "send-job:Example Company:Role B:https://example.com/jobs/b:silent",
-      "send-wrap-up:2 jobs/0 removals:flat:silent",
     ],
   );
 });
