@@ -8,7 +8,8 @@
   "trailingComma": "all",
   "ignorePatterns": [
     "pnpm-lock.yaml",
-    "service/**",
+    "service/.venv/**",
+    "service/templates/**",
     "snapshots/**",
     "**/*.md",
     "**/*.yml",

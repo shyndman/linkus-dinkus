@@ -1,0 +1,268 @@
+/* Decorative victim-imagery positioning and responsive visibility rules for the Linkus Dinkus dashboard. */
+
+.art-stage {
+  position: relative;
+}
+.gore-art {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  z-index: 1;
+  max-width: none;
+  height: auto;
+  display: block;
+}
+
+/* Overview summary card decorations */
+.art-ov-ribcage {
+  top: -46px;
+  left: 34%;
+  width: 138px;
+}
+.art-ov-jaw {
+  top: -40px;
+  left: 59%;
+  width: 106px;
+}
+.art-ov-rib-skull {
+  top: -54px;
+  right: 16px;
+  width: 158px;
+}
+.art-ov-splatter-cards {
+  top: 12px;
+  right: -58px;
+  width: 108px;
+}
+.art-ov-arm-under {
+  bottom: -38px;
+  left: 14%;
+  width: 136px;
+}
+.art-ov-foot-under {
+  bottom: -36px;
+  left: 71.5%;
+  width: 78px;
+}
+
+/* Active Page Incidents alert decorations */
+.art-inc-heart {
+  top: -46px;
+  right: 96px;
+  width: 82px;
+}
+.art-inc-intestines {
+  bottom: -24px;
+  right: -76px;
+  width: 156px;
+}
+.art-inc-puddle {
+  bottom: -22px;
+  left: 28px;
+  width: 190px;
+}
+
+/* Overview Watched Pages table decorations */
+.art-ov-hand-left {
+  top: 64px;
+  left: -102px;
+  width: 132px;
+}
+.art-ov-hand-right {
+  top: 52px;
+  right: -104px;
+  width: 132px;
+}
+.art-ov-organs-left {
+  bottom: 18px;
+  left: -102px;
+  width: 148px;
+}
+.art-ov-glasses-under {
+  bottom: -42px;
+  right: 112px;
+  width: 116px;
+}
+
+/* Overview Recent Runs table decorations */
+.art-ov-crossed-top {
+  top: -48px;
+  right: 175px;
+  width: 138px;
+}
+.art-ov-sneaker-left {
+  bottom: 20px;
+  left: -88px;
+  width: 118px;
+}
+.art-ov-intestines-right {
+  top: 44px;
+  right: -106px;
+  width: 150px;
+}
+.art-ov-puddle-runs {
+  bottom: -22px;
+  left: 42%;
+  width: 190px;
+}
+
+/* Detail view decorations (Run Detail & Page Detail) */
+.art-det-ribcage {
+  top: -38px;
+  left: 34%;
+  width: 122px;
+}
+.art-det-jaw {
+  top: -36px;
+  right: 28px;
+  width: 102px;
+}
+.art-det-heart {
+  top: -42px;
+  left: 38%;
+  width: 78px;
+}
+.art-det-rib-skull {
+  top: -42px;
+  right: 18px;
+  width: 134px;
+}
+.art-det-foot-strip {
+  top: -44px;
+  right: 220px;
+  width: 70px;
+}
+.art-det-hand-left {
+  top: 56px;
+  left: -98px;
+  width: 126px;
+}
+.art-det-hand-right {
+  top: 48px;
+  right: -98px;
+  width: 126px;
+}
+.art-det-splatter-right {
+  top: 26px;
+  right: -56px;
+  width: 96px;
+}
+.art-det-arm-left {
+  bottom: 18px;
+  left: -108px;
+  width: 142px;
+}
+.art-det-glasses-under {
+  bottom: -44px;
+  right: 136px;
+  width: 114px;
+}
+
+/* 404 vignette */
+.not-found-stage {
+  max-width: 540px;
+  margin: 4.5rem auto 2rem;
+  position: relative;
+}
+.not-found-card {
+  text-align: center;
+  padding: 2.25rem 1.75rem;
+}
+.art-404-top {
+  top: -78px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 184px;
+}
+.art-404-left {
+  top: 50%;
+  left: -96px;
+  transform: translateY(-50%);
+  width: 124px;
+}
+.art-404-right {
+  top: 48%;
+  right: -96px;
+  transform: translateY(-50%);
+  width: 124px;
+}
+.art-404-bottom {
+  bottom: -24px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 240px;
+}
+
+/* Page bottom corner piles */
+.page-floor-art {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.art-floor-left-main {
+  bottom: 0;
+  left: -12px;
+  width: 250px;
+}
+.art-floor-left-shoe {
+  bottom: 4px;
+  left: 222px;
+  width: 94px;
+}
+.art-floor-right-main {
+  bottom: 0;
+  right: -8px;
+  width: 245px;
+}
+.art-floor-right-bones {
+  bottom: 4px;
+  right: 226px;
+  width: 128px;
+}
+
+@media (max-width: 1340px) {
+  .gore-art--margin {
+    display: none;
+  }
+  .art-floor-left-shoe,
+  .art-floor-right-bones {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .art-ov-jaw,
+  .art-ov-arm-under,
+  .art-ov-foot-under,
+  .art-ov-crossed-top,
+  .art-det-jaw,
+  .art-det-heart,
+  .art-404-left,
+  .art-404-right {
+    display: none;
+  }
+  .art-floor-left-main,
+  .art-floor-right-main {
+    width: 175px;
+  }
+}
+@media (max-width: 640px) {
+  .art-ov-rib-skull {
+    width: 120px;
+    top: -40px;
+  }
+  .art-ov-ribcage,
+  .art-ov-glasses-under,
+  .art-inc-heart,
+  .art-det-ribcage,
+  .art-det-rib-skull,
+  .art-det-glasses-under,
+  .art-det-foot-strip {
+    display: none;
+  }
+  .art-floor-left-main,
+  .art-floor-right-main {
+    width: 132px;
+  }
+}

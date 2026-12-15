@@ -1,14 +1,11 @@
-{% extends "base.html" %}
-
-{% block content %}
+{% extends "base.html" %} {% block content %}
 <div class="breadcrumb">
   <a href="/">&larr; Overview</a>
   <div class="page-header-actions">
     {% if prev_run_id %}
-      <a href="/runs/{{ prev_run_id }}" class="btn btn-sm">&larr; Older Run</a>
-    {% endif %}
-    {% if next_run_id %}
-      <a href="/runs/{{ next_run_id }}" class="btn btn-sm">Newer Run &rarr;</a>
+    <a href="/runs/{{ prev_run_id }}" class="btn btn-sm">&larr; Older Run</a>
+    {% endif %} {% if next_run_id %}
+    <a href="/runs/{{ next_run_id }}" class="btn btn-sm">Newer Run &rarr;</a>
     {% endif %}
   </div>
 </div>
@@ -19,11 +16,11 @@
       <div class="page-header-title">
         <h1>Run <span class="mono">{{ run.id[:8] }}</span></h1>
         {% if run.status == "succeeded" %}
-          <span class="badge badge-ok">Succeeded</span>
+        <span class="badge badge-ok">Succeeded</span>
         {% elif run.status == "running" %}
-          <span class="badge badge-info">Running</span>
+        <span class="badge badge-info">Running</span>
         {% else %}
-          <span class="badge badge-err">{{ run.status | status_label }}</span>
+        <span class="badge badge-err">{{ run.status | status_label }}</span>
         {% endif %}
       </div>
       <div class="page-header-sub">
@@ -35,60 +32,80 @@
     </div>
     {% if run.trace_url %}
     <div class="page-header-actions">
-      <a href="{{ run.trace_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Open in Langfuse ↗</a>
+      <a href="{{ run.trace_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm"
+        >Open in Langfuse ↗</a
+      >
     </div>
     {% endif %}
   </div>
 
   <div class="art-stage">
-    <img src="/static/images/ribcage-peeking.webp" alt="" aria-hidden="true" class="gore-art art-det-ribcage">
-    <img src="/static/images/jawbone-teeth-eyeball.webp" alt="" aria-hidden="true" class="gore-art art-det-jaw">
+    <img
+      src="/static/images/ribcage-peeking.webp"
+      alt=""
+      aria-hidden="true"
+      class="gore-art art-det-ribcage"
+    />
+    <img
+      src="/static/images/jawbone-teeth-eyeball.webp"
+      alt=""
+      aria-hidden="true"
+      class="gore-art art-det-jaw"
+    />
     <div class="cards">
-    <div class="card">
-      <div>
-        <div class="card-label">Status</div>
-        <div class="card-value">
-          {% if run.status == "succeeded" %}
+      <div class="card">
+        <div>
+          <div class="card-label">Status</div>
+          <div class="card-value">
+            {% if run.status == "succeeded" %}
             <span class="badge badge-ok">Succeeded</span>
-          {% elif run.status == "running" %}
+            {% elif run.status == "running" %}
             <span class="badge badge-info">Running</span>
-          {% else %}
+            {% else %}
             <span class="badge badge-err">{{ run.status | status_label }}</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="card-sub">
+          Exit status: {{ run.exit_status if run.exit_status is not none else "—" }}
+        </div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-label">Duration</div>
+          <div class="card-value">{{ run.duration_ms | duration_ms }}</div>
+        </div>
+        <div class="card-sub">
+          Started
+          <time data-local datetime="{{ run.started_at }}">{{ run.started_at | utc_time }}</time> {%
+          if run.finished_at %} &middot;
+          <time data-relative datetime="{{ run.finished_at }}"
+            >{{ run.finished_at | utc_time }}</time
+          >
           {% endif %}
         </div>
       </div>
-      <div class="card-sub">Exit status: {{ run.exit_status if run.exit_status is not none else "—" }}</div>
-    </div>
 
-    <div class="card">
-      <div>
-        <div class="card-label">Duration</div>
-        <div class="card-value">{{ run.duration_ms | duration_ms }}</div>
+      <div class="card">
+        <div>
+          <div class="card-label">Page Checks</div>
+          <div class="card-value">{{ run.succeeded_count }} ok / {{ run.failed_count }} failed</div>
+        </div>
+        <div class="card-sub">{{ run.changed_count }} changed of {{ run.page_count }}</div>
       </div>
-      <div class="card-sub">
-        Started <time data-local datetime="{{ run.started_at }}">{{ run.started_at | utc_time }}</time>
-        {% if run.finished_at %}
-          &middot; <time data-relative datetime="{{ run.finished_at }}">{{ run.finished_at | utc_time }}</time>
-        {% endif %}
-      </div>
-    </div>
 
-    <div class="card">
-      <div>
-        <div class="card-label">Page Checks</div>
-        <div class="card-value">{{ run.succeeded_count }} ok / {{ run.failed_count }} failed</div>
+      <div class="card">
+        <div>
+          <div class="card-label">LLM Usage</div>
+          <div class="card-value">{{ run.llm_call_count | intcomma }} calls</div>
+        </div>
+        <div class="card-sub">
+          {{ run.llm_input_tokens | intcomma }} in &middot; {{ run.llm_output_tokens | intcomma }}
+          out
+        </div>
       </div>
-      <div class="card-sub">{{ run.changed_count }} changed of {{ run.page_count }}</div>
     </div>
-
-    <div class="card">
-      <div>
-        <div class="card-label">LLM Usage</div>
-        <div class="card-value">{{ run.llm_call_count | intcomma }} calls</div>
-      </div>
-      <div class="card-sub">{{ run.llm_input_tokens | intcomma }} in &middot; {{ run.llm_output_tokens | intcomma }} out</div>
-    </div>
-  </div>
   </div>
 </section>
 
@@ -100,71 +117,108 @@
   {% if page_checks %}
   <div class="toolbar">
     <div class="filter-pills">
-      <button type="button" class="pill active" data-filter="all">All <span class="pill-count">{{ outcome_counts.total }}</span></button>
+      <button type="button" class="pill active" data-filter="all">
+        All <span class="pill-count">{{ outcome_counts.total }}</span>
+      </button>
       {% if outcome_counts.failed %}
-        <button type="button" class="pill" data-filter="failed">Failed <span class="pill-count">{{ outcome_counts.failed }}</span></button>
-      {% endif %}
-      {% if outcome_counts.changed %}
-        <button type="button" class="pill" data-filter="changed">Changed <span class="pill-count">{{ outcome_counts.changed }}</span></button>
-      {% endif %}
-      {% if outcome_counts.unchanged %}
-        <button type="button" class="pill" data-filter="unchanged">Unchanged <span class="pill-count">{{ outcome_counts.unchanged }}</span></button>
-      {% endif %}
-      {% if outcome_counts.initial %}
-        <button type="button" class="pill" data-filter="initial">Initial <span class="pill-count">{{ outcome_counts.initial }}</span></button>
+      <button type="button" class="pill" data-filter="failed">
+        Failed <span class="pill-count">{{ outcome_counts.failed }}</span>
+      </button>
+      {% endif %} {% if outcome_counts.changed %}
+      <button type="button" class="pill" data-filter="changed">
+        Changed <span class="pill-count">{{ outcome_counts.changed }}</span>
+      </button>
+      {% endif %} {% if outcome_counts.unchanged %}
+      <button type="button" class="pill" data-filter="unchanged">
+        Unchanged <span class="pill-count">{{ outcome_counts.unchanged }}</span>
+      </button>
+      {% endif %} {% if outcome_counts.initial %}
+      <button type="button" class="pill" data-filter="initial">
+        Initial <span class="pill-count">{{ outcome_counts.initial }}</span>
+      </button>
       {% endif %}
     </div>
     <div class="toolbar-right">
-      <input type="search" class="search-input" data-search placeholder="Filter page or error…" aria-label="Filter page checks">
+      <input
+        type="search"
+        class="search-input"
+        data-search
+        placeholder="Filter page or error…"
+        aria-label="Filter page checks"
+      />
       {% if has_expandable_details %}
-        <button type="button" class="btn btn-sm" data-toggle-details>Expand all details</button>
+      <button type="button" class="btn btn-sm" data-toggle-details>Expand all details</button>
       {% endif %}
     </div>
   </div>
-  <div class="table-stage">
-    <img src="/static/images/reaching-hand-left.webp" alt="" aria-hidden="true" class="gore-art gore-art--margin art-det-hand-left">
-    <img src="/static/images/blood-splatter-corner.webp" alt="" aria-hidden="true" class="gore-art gore-art--margin art-det-splatter-right">
+  <div class="art-stage">
+    <img
+      src="/static/images/reaching-hand-left.webp"
+      alt=""
+      aria-hidden="true"
+      class="gore-art gore-art--margin art-det-hand-left"
+    />
+    <img
+      src="/static/images/blood-splatter-corner.webp"
+      alt=""
+      aria-hidden="true"
+      class="gore-art gore-art--margin art-det-splatter-right"
+    />
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
             <th data-sort="text">Page</th>
-          <th data-sort="text">Outcome</th>
-          <th data-sort="num" class="num">Attempts</th>
-          <th data-sort="num" class="num">Duration</th>
-          <th>Error / Details</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for check in page_checks %}
-        <tr class="{{ 'row-failed' if check.outcome == 'failed' else ('row-changed' if check.outcome == 'changed' else '') }}"
+            <th data-sort="text">Outcome</th>
+            <th data-sort="num" class="num">Attempts</th>
+            <th data-sort="num" class="num">Duration</th>
+            <th>Error / Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for check in page_checks %}
+          <tr
+            class="{{ 'row-failed' if check.outcome == 'failed' else ('row-changed' if check.outcome == 'changed' else '') }}"
             data-status="{{ check.outcome }}"
-            data-search-text="{{ (check.organization_name or check.slug) }} {{ check.url }} {{ check.error_message or '' }}">
-          <td class="col-org" data-sort-val="{{ (check.organization_name or check.slug) | lower }}">
-            <a href="/pages/{{ check.slug }}" class="org-title">{{ check.organization_name or check.slug }}</a>
-            <a href="{{ check.url }}" target="_blank" rel="noopener noreferrer" class="url-link mono" title="{{ check.url }}">{{ check.url | short_url }} ↗</a>
-          </td>
-          <td class="nowrap" data-sort-val="{{ check.outcome }}">
-            {% if check.outcome == "failed" %}
+            data-search-text="{{ (check.organization_name or check.slug) }} {{ check.url }} {{ check.error_message or '' }}"
+          >
+            <td
+              class="col-org"
+              data-sort-val="{{ (check.organization_name or check.slug) | lower }}"
+            >
+              <a href="/pages/{{ check.slug }}" class="org-title"
+                >{{ check.organization_name or check.slug }}</a
+              >
+              <a
+                href="{{ check.url }}"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="url-link mono"
+                title="{{ check.url }}"
+                >{{ check.url | short_url }} ↗</a
+              >
+            </td>
+            <td class="nowrap" data-sort-val="{{ check.outcome }}">
+              {% if check.outcome == "failed" %}
               <span class="badge badge-err">Failed</span>
-            {% elif check.outcome == "changed" %}
+              {% elif check.outcome == "changed" %}
               <span class="badge badge-info">Changed</span>
-            {% else %}
+              {% else %}
               <span class="badge badge-ok">{{ check.outcome | status_label }}</span>
-            {% endif %}
-            {% if check.judgment_state %}
+              {% endif %} {% if check.judgment_state %}
               <span class="sub-tag mono">{{ check.judgment_state }}</span>
-            {% endif %}
-          </td>
-          <td class="num" data-sort-val="{{ check.attempts }}">{{ check.attempts }}</td>
-          <td class="num" data-sort-val="{{ check.duration_ms }}">{{ check.duration_ms | duration_ms }}</td>
-          <td class="col-error">
-            {% if check.error_message %}
+              {% endif %}
+            </td>
+            <td class="num" data-sort-val="{{ check.attempts }}">{{ check.attempts }}</td>
+            <td class="num" data-sort-val="{{ check.duration_ms }}">
+              {{ check.duration_ms | duration_ms }}
+            </td>
+            <td class="col-error">
+              {% if check.error_message %}
               <div class="error-full mono">{{ check.error_message }}</div>
-            {% else %}
+              {% else %}
               <span class="muted">—</span>
-            {% endif %}
-            {% if check.error_stack %}
+              {% endif %} {% if check.error_stack %}
               <details>
                 <summary>Stack trace</summary>
                 <div class="pre-wrap">
@@ -172,8 +226,7 @@
                   <pre>{{ check.error_stack }}</pre>
                 </div>
               </details>
-            {% endif %}
-            {% if check.log_excerpt %}
+              {% endif %} {% if check.log_excerpt %}
               <details>
                 <summary>Page log excerpt</summary>
                 <div class="pre-wrap">
@@ -181,19 +234,19 @@
                   <pre>{{ check.log_excerpt }}</pre>
                 </div>
               </details>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-        <tr class="table-empty-filter">
-          <td colspan="5">No page checks match the current filter.</td>
-        </tr>
-      </tbody>
-    </table>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+          <tr class="table-empty-filter">
+            <td colspan="5">No page checks match the current filter.</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   </div>
   {% else %}
-    <p class="empty">No Page checks recorded for this Run.</p>
+  <p class="empty">No Page checks recorded for this Run.</p>
   {% endif %}
 </section>
 
@@ -201,50 +254,59 @@
   <div class="section-head">
     <h2>LLM Usage</h2>
     {% if llm_summary %}
-      <span class="section-meta">{{ llm_totals.call_count | intcomma }} calls &middot; {{ (llm_totals.input_tokens + llm_totals.output_tokens) | intcomma }} total tokens</span>
+    <span class="section-meta"
+      >{{ llm_totals.call_count | intcomma }} calls &middot; {{ (llm_totals.input_tokens +
+      llm_totals.output_tokens) | intcomma }} total tokens</span
+    >
     {% endif %}
   </div>
   {% if llm_summary %}
-  <div class="table-stage">
-    <img src="/static/images/crushed-glasses-watch.webp" alt="" aria-hidden="true" class="gore-art art-det-glasses-under" loading="lazy">
+  <div class="art-stage">
+    <img
+      src="/static/images/crushed-glasses-watch.webp"
+      alt=""
+      aria-hidden="true"
+      class="gore-art art-det-glasses-under"
+      loading="lazy"
+    />
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
             <th>Purpose</th>
-          <th>Model</th>
-          <th class="num">Calls</th>
-          <th class="num">Input Tokens</th>
-          <th class="num">Output Tokens</th>
-          <th class="num">Total Duration</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in llm_summary %}
-        <tr>
-          <td class="mono nowrap">{{ row.purpose }}</td>
-          <td class="mono nowrap">{{ row.model }}</td>
-          <td class="num">{{ row.call_count | intcomma }}</td>
-          <td class="num">{{ row.input_tokens | intcomma }}</td>
-          <td class="num">{{ row.output_tokens | intcomma }}</td>
-          <td class="num">{{ row.total_duration_ms | duration_ms }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-      <tfoot>
-        <tr>
-          <td colspan="2">Total</td>
-          <td class="num">{{ llm_totals.call_count | intcomma }}</td>
-          <td class="num">{{ llm_totals.input_tokens | intcomma }}</td>
-          <td class="num">{{ llm_totals.output_tokens | intcomma }}</td>
-          <td class="num">{{ llm_totals.total_duration_ms | duration_ms }}</td>
-        </tr>
-      </tfoot>
-    </table>
+            <th>Model</th>
+            <th class="num">Calls</th>
+            <th class="num">Input Tokens</th>
+            <th class="num">Output Tokens</th>
+            <th class="num">Total Duration</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in llm_summary %}
+          <tr>
+            <td class="mono nowrap">{{ row.purpose }}</td>
+            <td class="mono nowrap">{{ row.model }}</td>
+            <td class="num">{{ row.call_count | intcomma }}</td>
+            <td class="num">{{ row.input_tokens | intcomma }}</td>
+            <td class="num">{{ row.output_tokens | intcomma }}</td>
+            <td class="num">{{ row.total_duration_ms | duration_ms }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="2">Total</td>
+            <td class="num">{{ llm_totals.call_count | intcomma }}</td>
+            <td class="num">{{ llm_totals.input_tokens | intcomma }}</td>
+            <td class="num">{{ llm_totals.output_tokens | intcomma }}</td>
+            <td class="num">{{ llm_totals.total_duration_ms | duration_ms }}</td>
+          </tr>
+        </tfoot>
+      </table>
     </div>
   </div>
   {% else %}
-    <p class="empty">No LLM calls recorded for this Run.</p>
+  <p class="empty">No LLM calls recorded for this Run.</p>
   {% endif %}
 </section>
 
@@ -252,11 +314,12 @@
 <section>
   <div class="section-head">
     <h2>Process Log Tail</h2>
-    <button type="button" class="btn btn-sm" data-copy-text="{{ run.log_tail }}">Copy log tail</button>
+    <button type="button" class="btn btn-sm" data-copy-text="{{ run.log_tail }}">
+      Copy log tail
+    </button>
   </div>
   <div class="pre-wrap">
     <pre class="log-tail-pre">{{ run.log_tail }}</pre>
   </div>
 </section>
-{% endif %}
-{% endblock %}
+{% endif %} {% endblock %}

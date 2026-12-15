@@ -353,8 +353,7 @@ class WebServer:
     _ = app.router.add_get("/pages/{slug}", self.handle_page_detail)
     _ = app.router.add_get("/metrics", self.handle_metrics)
     _ = app.router.add_get("/healthz", self.handle_healthz)
-    if self._static_dir.is_dir():
-      _ = app.router.add_static("/static", self._static_dir)
+    _ = app.router.add_static("/static", self._static_dir)
     return app
 
   async def start(self) -> None:
