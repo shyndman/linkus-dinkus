@@ -7,7 +7,7 @@ import { parsePageWatchArguments } from "../src/page-watch/main.ts";
 import { runJobDescriptionExtractor } from "../src/integrations/agents.ts";
 import { buildJobDescriptionDocument } from "../src/job-descriptions/schema.ts";
 import { JOB_DESCRIPTIONS_DIRECTORY_NAME } from "../src/job-descriptions/store.ts";
-import { createDryRunPollContext, prepareDryRunWorkspace } from "../src/page-watch/dry-run.ts";
+import { createDryRunContext, prepareDryRunWorkspace } from "../src/page-watch/dry-run.ts";
 import { HtmlSnapshotPathSchema, WatchedUrlSchema } from "../src/page-watch/domain.ts";
 import { jobToken } from "../src/page-watch/jobs.ts";
 import { readConfigurationAndWriteTimestamp } from "../src/page-watch/run.ts";
@@ -39,7 +39,7 @@ test("skips Google Sheets writes, invalid-cell styling, and notifications in dry
       }
       const rangeName = request.arguments.range_notation;
       if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "pollFrequency") return textResult([["every 15 minutes"]]);
+      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
       if (rangeName === "urls") return textResult([["https://one.example"], ["not a url"]]);
       throw new Error(`Unexpected range: ${rangeName}`);
     },
@@ -62,7 +62,7 @@ test("skips Google Sheets writes, invalid-cell styling, and notifications in dry
 
   assert.deepEqual(configuration, {
     notificationTrigger: "new job",
-    pollFrequency: "every 15 minutes",
+    runFrequency: "every 15 minutes",
     urls: ["https://one.example"],
   });
   assert.deepEqual(toolCalls, ["read_cells", "read_cells", "read_cells"]);
@@ -80,7 +80,7 @@ test("copies snapshots to a temp workspace, excludes bookmarks, preserves symlin
     await mkdir(join(sourceRoot, "bookmarks"), { recursive: true });
     await writeFile(join(sourceRoot, "bookmarks", "state.json"), "{}\n", "utf8");
     await writeFile(join(sourceRoot, "page-watch.log"), "old log\n", "utf8");
-    await writeFile(join(sourceRoot, "poll-frequency-input.txt"), "every hour", "utf8");
+    await writeFile(join(sourceRoot, "run-frequency-input.txt"), "every hour", "utf8");
 
     const sourceHtml = await storeHtmlSnapshot(
       sourceSiteDir,
@@ -114,11 +114,11 @@ exec node --import tsx "$script_dir/extract.ts" "$@"
     assert.equal(await pathExists(join(workspace.snapshotRoot, "bookmarks")), false);
     assert.equal(await pathExists(join(workspace.snapshotRoot, "page-watch.log")), false);
     assert.equal(
-      await readFile(join(workspace.snapshotRoot, "poll-frequency-input.txt"), "utf8"),
+      await readFile(join(workspace.snapshotRoot, "run-frequency-input.txt"), "utf8"),
       "every hour",
     );
 
-    const context = createDryRunPollContext(workspace.snapshotRoot);
+    const context = createDryRunContext(workspace.snapshotRoot);
     const state = await context.pageState.classify(url);
     assert.equal(state.state, "configured");
     assert.equal(isAbsolute(state.snapshotDirectory), true);
@@ -184,7 +184,7 @@ test("excludes production job-descriptions from dry-run copy and isolates dry-ru
       false,
     );
 
-    const context = createDryRunPollContext(workspace.snapshotRoot);
+    const context = createDryRunContext(workspace.snapshotRoot);
     assert.equal(context.jobDescriptionExtractor.run, runJobDescriptionExtractor);
     assert.equal(
       context.jobDescriptions.directory,

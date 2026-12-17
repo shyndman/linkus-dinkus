@@ -7,7 +7,7 @@ import {
   buildSchedulePrompt,
   parseScheduleResponse,
   readConfigurationAndWriteTimestamp,
-  syncPollFrequency,
+  syncRunFrequency,
   type PageWatchSchedule,
 } from "../src/page-watch/run.ts";
 import type { InvalidUrlCellOffset } from "../src/integrations/style-invalid-urls.ts";
@@ -64,7 +64,7 @@ test("accepts valid URL entries without error notifications or error styling", a
       if (request.name === "write_cells") return textResult({ updated_cells: 1 });
       const rangeName = request.arguments.range_notation;
       if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "pollFrequency") return textResult([["every 15 minutes"]]);
+      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
       if (rangeName === "urls")
         return textResult([["https://one.example"], ["https://two.example"]]);
       throw new Error(`Unexpected range: ${rangeName}`);
@@ -82,7 +82,7 @@ test("accepts valid URL entries without error notifications or error styling", a
 
   assert.deepEqual(configuration, {
     notificationTrigger: "new job",
-    pollFrequency: "every 15 minutes",
+    runFrequency: "every 15 minutes",
     urls: ["https://one.example", "https://two.example"],
   });
   assert.deepEqual(notifications, []);
@@ -95,7 +95,7 @@ test("skips invalid URL entries and notifies the admin with their locations", as
       if (request.name === "write_cells") return textResult({ updated_cells: 1 });
       const rangeName = request.arguments.range_notation;
       if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "pollFrequency") return textResult([["every 15 minutes"]]);
+      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
       if (rangeName === "urls") {
         return textResult([["https://one.example"], ["not a url"], ["https://two.example"]]);
       }
@@ -126,7 +126,7 @@ test("reports that no pages will be checked when every URL entry is invalid", as
       if (request.name === "write_cells") return textResult({ updated_cells: 1 });
       const rangeName = request.arguments.range_notation;
       if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "pollFrequency") return textResult([["every 15 minutes"]]);
+      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
       if (rangeName === "urls") return textResult([["oops"], [""]]);
       throw new Error(`Unexpected range: ${rangeName}`);
     },
@@ -159,7 +159,7 @@ test("propagates admin notification failures instead of suppressing them", async
       if (request.name === "write_cells") return textResult({ updated_cells: 1 });
       const rangeName = request.arguments.range_notation;
       if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "pollFrequency") return textResult([["every 15 minutes"]]);
+      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
       if (rangeName === "urls") return textResult([["not a url"]]);
       throw new Error(`Unexpected range: ${rangeName}`);
     },
@@ -182,7 +182,7 @@ test("notifies even when marking the invalid cells fails, then propagates the st
       if (request.name === "write_cells") return textResult({ updated_cells: 1 });
       const rangeName = request.arguments.range_notation;
       if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "pollFrequency") return textResult([["every 15 minutes"]]);
+      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
       if (rangeName === "urls") return textResult([["not a url"]]);
       throw new Error(`Unexpected range: ${rangeName}`);
     },
@@ -246,7 +246,7 @@ test("rejects schedules the scheduler cannot register", (): void => {
 test("does no schedule work when the spreadsheet text matches", async (): Promise<void> => {
   const calls: string[] = [];
 
-  const changed = await syncPollFrequency("every 15 minutes", {
+  const changed = await syncRunFrequency("every 15 minutes", {
     readCachedText: (): string => "every 15 minutes",
     scheduleExists: (): boolean => true,
     requestSchedule: async (): Promise<string> => {
@@ -268,7 +268,7 @@ test("does no schedule work when the spreadsheet text matches", async (): Promis
 test("caches changed text only after the schedule update succeeds", async (): Promise<void> => {
   const calls: string[] = [];
 
-  const changed = await syncPollFrequency("every 15 minutes", {
+  const changed = await syncRunFrequency("every 15 minutes", {
     readCachedText: (): string => "every hour",
     scheduleExists: (): boolean => true,
     requestSchedule: async (text: string, validationError: string | null): Promise<string> => {
@@ -295,7 +295,7 @@ test("does not cache changed text when saving the schedule fails", async (): Pro
   let wroteCache = false;
 
   await assert.rejects(async (): Promise<void> => {
-    await syncPollFrequency("every 15 minutes", {
+    await syncRunFrequency("every 15 minutes", {
       readCachedText: (): string => "every hour",
       scheduleExists: (): boolean => true,
       requestSchedule: async (): Promise<string> => JSON.stringify(EVERY_FIFTEEN_MINUTES),
@@ -314,7 +314,7 @@ test("asks the model to correct an invalid schedule with the validation error", 
   const calls: string[] = [];
   const validationErrors: (string | null)[] = [];
 
-  const changed = await syncPollFrequency("business hours", {
+  const changed = await syncRunFrequency("business hours", {
     readCachedText: (): string => "all day",
     scheduleExists: (): boolean => true,
     requestSchedule: async (_text: string, validationError: string | null): Promise<string> => {
@@ -340,10 +340,10 @@ test("asks the model to correct an invalid schedule with the validation error", 
   ]);
 });
 
-test("converts previously cached poll frequency when schedule.json is absent", async (): Promise<void> => {
+test("converts previously cached run frequency when schedule.json is absent", async (): Promise<void> => {
   const calls: string[] = [];
 
-  const changed = await syncPollFrequency("every 15 minutes", {
+  const changed = await syncRunFrequency("every 15 minutes", {
     readCachedText: (): string => "every 15 minutes",
     scheduleExists: (): boolean => false,
     requestSchedule: async (): Promise<string> => {
@@ -366,7 +366,7 @@ test("does not save a schedule or cache text when the corrected schedule is stil
   let saved = false;
 
   await assert.rejects(async (): Promise<void> => {
-    await syncPollFrequency("every hour", {
+    await syncRunFrequency("every hour", {
       readCachedText: (): null => null,
       scheduleExists: (): boolean => false,
       requestSchedule: async (): Promise<string> => '{"jobs":[{"kind":"hourly"}]}',
@@ -394,7 +394,7 @@ test("propagates W3C traceparent in MCP _meta when telemetry is active", async (
       if (request.name === "write_cells") return textResult({ updated_cells: 1 });
       const rangeName = request.arguments.range_notation;
       if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "pollFrequency") return textResult([["every 15 minutes"]]);
+      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
       if (rangeName === "urls") return textResult([["https://one.example"]]);
       throw new Error(`Unexpected range: ${rangeName}`);
     },
@@ -410,7 +410,7 @@ test("propagates W3C traceparent in MCP _meta when telemetry is active", async (
       },
       async (): Promise<void> => {
         await withTelemetry({}, () =>
-          withRootTrace({ traceName: "poll" }, async () => {
+          withRootTrace({ traceName: "run" }, async () => {
             const { notifier } = collectingNotifier();
             const { styleInvalidCells } = collectingStyler();
             await readConfigurationAndWriteTimestamp(client, notifier, styleInvalidCells, {

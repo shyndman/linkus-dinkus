@@ -20,7 +20,7 @@ import type { UrlStateResult } from "./url-state.ts";
 
 export type PageWatchConfiguration = Readonly<{
   notificationTrigger: NotificationTrigger;
-  pollFrequency: string;
+  runFrequency: string;
   urls: readonly WatchedUrl[];
 }>;
 
@@ -113,7 +113,7 @@ type RetryClock = Readonly<{
   wait: (milliseconds: number) => Promise<void>;
 }>;
 
-export type PollContext = Readonly<{
+export type RunContext = Readonly<{
   pageState: PageStateStore;
   snapshots: SnapshotStore;
   jobListingsExtractorAudits: Readonly<{

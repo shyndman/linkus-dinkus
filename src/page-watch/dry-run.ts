@@ -1,4 +1,4 @@
-/** Dry-run Poll context and isolated temporary snapshot workspace builder. */
+/** Dry-run Run context and isolated temporary snapshot workspace builder. */
 
 import { cp, mkdir, mkdtemp, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -44,7 +44,7 @@ import {
 } from "./domain.ts";
 import { jobToken, type JobIdentity } from "./jobs.ts";
 import { readOrganizationName } from "./organization-name.ts";
-import type { OrganizationStore, PollContext, SnapshotStore } from "./context.ts";
+import type { OrganizationStore, RunContext, SnapshotStore } from "./context.ts";
 import { recordUrlResult, type PageHealthNotifier } from "./record-result.ts";
 import { getUrlState } from "./url-state.ts";
 
@@ -97,7 +97,7 @@ function createDryRunBookmarkStore(): BookmarkStore {
     initialize: async (): Promise<void> => {
       logger.debug("[dry-run] skipped bookmark store initialization.");
     },
-    register: async (job: JobIdentity, _pollTraceId?: string): Promise<string> => {
+    register: async (job: JobIdentity, _runTraceId?: string): Promise<string> => {
       logger.info("[dry-run] skipped registering a job bookmark.", {
         organization: job.organizationName,
         title: job.title,
@@ -114,7 +114,7 @@ function createDryRunBookmarkStore(): BookmarkStore {
       return "removed";
     },
     lookup: async (): Promise<JobIdentity | null> => null,
-    lookupPollTraceId: async (): Promise<string | null> => null,
+    lookupRunTraceId: async (): Promise<string | null> => null,
     observe: async (observation: JobObservation): Promise<void> => {
       logger.info("[dry-run] skipped recording observed jobs in the bookmark store.", {
         organization: observation.organizationName,
@@ -179,7 +179,7 @@ function createDryRunAdminNotifier(): PageHealthNotifier {
 
 function createDryRunJobFeedNotifier(
   jobDescriptions: Pick<JobDescriptionStore, "exists">,
-): PollContext["jobFeed"] {
+): RunContext["jobFeed"] {
   return {
     sendJob: async (job: JobIdentity): Promise<void> => {
       const hasJobDescription = await jobDescriptions.exists(jobToken(job));
@@ -199,7 +199,7 @@ function createDryRunJobFeedNotifier(
   };
 }
 
-export function createDryRunPollContext(snapshotRoot: string): PollContext {
+export function createDryRunContext(snapshotRoot: string): RunContext {
   const resolveSnapshotDirectory = (url: string): Promise<string> =>
     getUrlSnapshotDirectory(url, snapshotRoot);
   const dryRunAdminNotifier = createDryRunAdminNotifier();

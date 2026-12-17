@@ -9,7 +9,7 @@ export type ApplicationConfig = Readonly<{
   googleSheets: Readonly<{
     spreadsheetId: string;
     notificationTriggerRange: string;
-    pollFrequencyRange: string;
+    runFrequencyRange: string;
     urlsRange: string;
     lastCheckDateTimeRange: string;
   }>;
@@ -40,7 +40,7 @@ export const APPLICATION_CONFIG = {
   googleSheets: {
     spreadsheetId: "1885pAekZfP__9yGRXhCJU5_N8jAzoXUi6IyHaPf149E",
     notificationTriggerRange: "notificationTrigger",
-    pollFrequencyRange: "pollFrequency",
+    runFrequencyRange: "runFrequency",
     urlsRange: "urls",
     lastCheckDateTimeRange: "lastCheckDateTime",
   },

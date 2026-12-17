@@ -35,7 +35,7 @@ import type {
   ChangeJudgeTask,
   JobDescriptionExtractor,
   JobListingsExtractorTask,
-  PollContext,
+  RunContext,
   ZeroJobInspectionTask,
 } from "../src/page-watch/context.ts";
 import type { JobDescriptionExtractionTask } from "../src/integrations/agents.ts";
@@ -109,7 +109,7 @@ type DependencyOverrides = Readonly<{
 function makeDependencies(
   calls: string[],
   overrides: Partial<DependencyOverrides> = {},
-): PollContext {
+): RunContext {
   const classifyUrl =
     overrides.classifyUrl ??
     (async () => {
@@ -292,7 +292,7 @@ function makeDependencies(
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => null,
-      lookupPollTraceId: async () => null,
+      lookupRunTraceId: async () => null,
       observe: async () => {},
       pendingRemovals: async () => [],
       acknowledgeRemoval: async () => {},
@@ -303,9 +303,9 @@ function makeDependencies(
 
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1_000;
 
-async function runCleanPoll(
+async function executeCleanRun(
   input: WatchInput,
-  context: PollContext,
+  context: RunContext,
 ): Promise<readonly UrlWatchResult[]> {
   const outcome = await watchUrls(input, context);
   assert.deepEqual(outcome.summary.failures, []);
@@ -468,7 +468,7 @@ test("keeps failed judgments out of accepted results and records the reason", as
     },
   });
 
-  const results = await runCleanPoll(
+  const results = await executeCleanRun(
     { notificationTrigger: "notify for new jobs", urls: [URL] },
     operations,
   );
@@ -508,7 +508,7 @@ test("sends a separate message for each added job across pages", async (): Promi
     }),
   });
 
-  await runCleanPoll(
+  await executeCleanRun(
     {
       notificationTrigger: "notify for new jobs",
       urls: [firstUrl, secondUrl],
@@ -548,7 +548,7 @@ test("sends matched judgments when another page check fails", async (): Promise<
     }),
   });
 
-  const results = await runCleanPoll(
+  const results = await executeCleanRun(
     {
       notificationTrigger: "notify for new jobs",
       urls: [matchedUrl, failedUrl],
@@ -640,7 +640,7 @@ test("records each URL result exactly once", async (): Promise<void> => {
   const calls: string[] = [];
   const operations = makeDependencies(calls);
 
-  const results = await runCleanPoll(
+  const results = await executeCleanRun(
     { notificationTrigger: "notify for new jobs", urls: [URL] },
     operations,
   );
@@ -663,7 +663,7 @@ test("retries a page stream after extraction failures", async (): Promise<void> 
     },
   });
 
-  const results = await runCleanPoll(
+  const results = await executeCleanRun(
     { notificationTrigger: "notify for new jobs", urls: [URL] },
     dependencies,
   );
@@ -701,7 +701,7 @@ test("recovers an incomplete capture with a longer render wait on retry", async 
     },
   });
 
-  const results = await runCleanPoll(
+  const results = await executeCleanRun(
     { notificationTrigger: "notify for new jobs", urls: [URL] },
     dependencies,
   );
@@ -711,7 +711,7 @@ test("recovers an incomplete capture with a longer render wait on retry", async 
   assert.equal(calls.includes("record-failure"), false);
 });
 
-test("finishes a poll with unresolved pages after recording their alerts", async (): Promise<void> => {
+test("finishes a run with unresolved pages after recording their alerts", async (): Promise<void> => {
   const calls: string[] = [];
   const operations = makeDependencies(calls, {
     capturePage: async (): Promise<never> => {
@@ -719,7 +719,7 @@ test("finishes a poll with unresolved pages after recording their alerts", async
     },
   });
 
-  const results = await runCleanPoll(
+  const results = await executeCleanRun(
     { notificationTrigger: "notify for new jobs", urls: [URL] },
     operations,
   );
@@ -805,7 +805,7 @@ test("inspects a drop to zero and accepts confirmed closure without running the 
       throw new Error("The confirmed closure must not use the new-job trigger");
     },
   });
-  const results = await runCleanPoll(
+  const results = await executeCleanRun(
     { urls: [URL], notificationTrigger: "new jobs only" },
     operations,
   );
@@ -833,7 +833,7 @@ test("discards every unresolved zero capture and accepts the previous count on r
     },
   });
   assert.deepEqual(
-    await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, operations),
+    await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, operations),
     [],
   );
   assert.equal(discarded, 3);
@@ -841,7 +841,10 @@ test("discards every unresolved zero capture and accepts the previous count on r
     { result: "failure", detail: "The job board shows a bot challenge." },
   ]);
   currentCount = 4;
-  const results = await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, operations);
+  const results = await executeCleanRun(
+    { urls: [URL], notificationTrigger: "new jobs" },
+    operations,
+  );
   assert.equal(results[0]?.state, "unchanged");
   assert.deepEqual(statuses[1], { result: "success", detail: null });
   assert.ok(!calls.some((call) => call.startsWith("send-notification:")));
@@ -882,12 +885,12 @@ test("retains the accepted files across an unresolved zero-job incident", async 
       discardSnapshotAttempt: async (snapshot) =>
         discardSnapshotAttempt(HtmlSnapshotPathSchema.parse(snapshot)),
     });
-    const context: PollContext = {
+    const context: RunContext = {
       ...operations,
       snapshots: { ...operations.snapshots, recordInspection: recordSnapshotInspection },
     };
     assert.deepEqual(
-      await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, context),
+      await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, context),
       [],
     );
     assert.equal(existsSync(current), false);
@@ -897,7 +900,10 @@ test("retains the accepted files across an unresolved zero-job incident", async 
     const retained = await compareSnapshots(directory);
     assert.equal(retained.state, "baseline");
     capturedJobs = jobs;
-    const recovered = await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, context);
+    const recovered = await executeCleanRun(
+      { urls: [URL], notificationTrigger: "new jobs" },
+      context,
+    );
     assert.equal(recovered[0]?.state, "unchanged");
     assert.ok(!calls.some((call) => call.startsWith("send-notification:")));
   } finally {
@@ -921,9 +927,9 @@ test("surfaces notification delivery failures instead of classifying them as unr
   assert.deepEqual(results, ["success"]);
 });
 
-test("silences job messages after the first in a burst and sends nothing on quiet polls", async () => {
+test("silences job messages after the first in a burst and sends nothing on quiet runs", async () => {
   const quietCalls: string[] = [];
-  await runCleanPoll(
+  await executeCleanRun(
     { urls: [URL], notificationTrigger: "new jobs" },
     makeDependencies(quietCalls),
   );
@@ -941,7 +947,7 @@ test("silences job messages after the first in a burst and sends nothing on quie
           ]
         : [],
   });
-  await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, activeDeps);
+  await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, activeDeps);
   assert.deepEqual(
     activeCalls.filter((call) => call.startsWith("send-job:")),
     [
@@ -968,7 +974,7 @@ test("extracts job descriptions before sending cards, skips baselines, and passe
         return { status: "unavailable", reason: "Should not run on baseline" };
       },
     });
-    await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, baselineDeps);
+    await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, baselineDeps);
     assert.equal(tasks.length, 0);
 
     // Not-matched change must skip job description extraction.
@@ -981,7 +987,7 @@ test("extracts job descriptions before sending cards, skips baselines, and passe
         return { status: "unavailable", reason: "Should not run on not-matched" };
       },
     });
-    await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, notMatchedDeps);
+    await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, notMatchedDeps);
     assert.equal(tasks.length, 0);
 
     // Matched change extracts and stores before sendJob executes.
@@ -1026,7 +1032,7 @@ test("extracts job descriptions before sending cards, skips baselines, and passe
       },
     });
 
-    await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, matchedDeps);
+    await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, matchedDeps);
 
     assert.equal(sawStoredDuringSend, true);
     assert.deepEqual(tasks, [
@@ -1080,7 +1086,7 @@ test("caps concurrent job description extractions at configured concurrency", as
     },
   });
 
-  await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, deps);
+  await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, deps);
   assert.equal(maxActive, APPLICATION_CONFIG.jobDescriptions.concurrency);
   assert.equal(APPLICATION_CONFIG.jobDescriptions.concurrency, 2);
 });
@@ -1170,7 +1176,7 @@ test("overwrites existing stored job descriptions on re-appear and isolates extr
       },
     });
 
-    const results = await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, deps);
+    const results = await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, deps);
     assert.equal(results.length, 1);
 
     const overwritten = await store.read(jobToken(reappearingJob));
@@ -1287,7 +1293,7 @@ test("removes stale stored job descriptions on failed or unavailable re-extracti
           },
         });
 
-        await runCleanPoll({ urls: [URL], notificationTrigger: "new jobs" }, deps);
+        await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, deps);
       },
     );
 
@@ -1363,7 +1369,7 @@ test("judge-change records full raw JSON input, propagated organization metadata
         });
 
         await withTelemetry({}, () =>
-          withRootTrace({ traceName: "poll" }, async () => {
+          withRootTrace({ traceName: "run" }, async () => {
             const outcome = await watchUrls(
               {
                 urls: [URL],

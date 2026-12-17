@@ -10,7 +10,7 @@ import {
 } from "../integrations/telemetry/index.ts";
 import { logger } from "../logger.ts";
 import type { SnapshotComparison } from "../snapshots/compare.ts";
-import type { ChangeJudgeTask, PollContext } from "./context.ts";
+import type { ChangeJudgeTask, RunContext } from "./context.ts";
 import {
   CanonicalSnapshotPathSchema,
   type HtmlSnapshotPath,
@@ -54,13 +54,13 @@ type PreparedPage = Readonly<{
 /** Prepares an unconfigured or configured page, then evaluates its snapshot and builds the resulting job update. */
 export async function evaluateCapturedPage(
   page: CapturedPage,
-  context: PollContext,
+  context: RunContext,
 ): Promise<UrlWatchResult> {
   const prepared = await preparePage(page, context);
   return evaluatePreparedPage(prepared, context);
 }
 
-async function preparePage(page: CapturedPage, context: PollContext): Promise<PreparedPage> {
+async function preparePage(page: CapturedPage, context: RunContext): Promise<PreparedPage> {
   if (page.initialState.state === "configured") {
     logger.debug("checking a configured page.", {
       snapshotDirectory: page.initialState.snapshotDirectory,
@@ -88,7 +88,7 @@ async function preparePage(page: CapturedPage, context: PollContext): Promise<Pr
 
 async function setUpUnconfiguredPage(
   page: CapturedPage,
-  context: PollContext,
+  context: RunContext,
 ): Promise<PreparedPage> {
   logger.info("setting up a page.", {
     initialState: page.initialState.state,
@@ -130,7 +130,7 @@ async function setUpUnconfiguredPage(
 
 async function evaluatePreparedPage(
   prepared: PreparedPage,
-  context: PollContext,
+  context: RunContext,
 ): Promise<UrlWatchResult> {
   return withPropagatedMetadata(
     { organization: prepared.organizationName, url: prepared.url },
@@ -182,7 +182,7 @@ async function resolvePageJudgment(
   prepared: PreparedPage,
   comparison: SnapshotComparison,
   zeroJobJudgment: JudgmentResult | null,
-  context: PollContext,
+  context: RunContext,
 ): Promise<JudgmentResult | null> {
   if (prepared.mode === "setup") {
     return zeroJobJudgment;
@@ -208,7 +208,7 @@ async function extractAndCompareSnapshot(
   url: WatchedUrl,
   snapshotDirectory: SnapshotDirectory,
   currentSnapshot: HtmlSnapshotPath,
-  context: PollContext,
+  context: RunContext,
 ): Promise<SnapshotComparison> {
   const canonicalSnapshot = await withToolSpan(
     "extract-snapshot",
@@ -243,7 +243,7 @@ async function extractAndCompareSnapshot(
 
 async function auditJobListingsExtractorIfDue(
   prepared: PreparedPage,
-  context: PollContext,
+  context: RunContext,
 ): Promise<boolean> {
   const auditDue = await context.jobListingsExtractorAudits.isDue(prepared.snapshotDirectory);
   if (!auditDue) return false;
@@ -268,7 +268,7 @@ async function ensureOrganizationName(
   url: WatchedUrl,
   snapshotDirectory: SnapshotDirectory,
   currentSnapshot: HtmlSnapshotPath,
-  context: PollContext,
+  context: RunContext,
 ): Promise<Readonly<{ name: OrganizationName; extractorRan: boolean }>> {
   const savedName = await context.organizations.read(snapshotDirectory);
   if (savedName !== null) return { name: savedName, extractorRan: false };
@@ -293,7 +293,7 @@ async function ensureOrganizationName(
 async function inspectJobCount(
   prepared: PreparedPage,
   comparison: SnapshotComparison,
-  context: PollContext,
+  context: RunContext,
 ): Promise<JudgmentResult | null> {
   const currentSnapshotPath = CanonicalSnapshotPathSchema.parse(comparison.current);
   const currentJobCount = await context.snapshots.jobCount(currentSnapshotPath);
@@ -342,7 +342,7 @@ async function inspectJobCount(
 
 async function judgeChangedPage(
   task: ChangeJudgeTask,
-  context: PollContext,
+  context: RunContext,
 ): Promise<JudgmentResult> {
   const diffBytes = Buffer.byteLength(task.comparison.diff);
   logger.info("canonical Markdown changed. The change judge is required.", {
