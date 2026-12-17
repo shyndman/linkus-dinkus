@@ -190,8 +190,8 @@ test("decorateOtlpTraceRequest decorates omp spans and preserves 64-bit timestam
 
   const decoratedBytes = decorateOtlpTraceRequest(rawBytes, {
     role: "job-listings-extractor",
-    traceName: "poll",
-    sessionId: "poll-trace-123",
+    traceName: "run",
+    sessionId: "run-trace-123",
     environment: "production",
     metadata: { url: "https://example.com/careers", reason: "setup" },
   });
@@ -224,7 +224,7 @@ test("decorateOtlpTraceRequest decorates omp spans and preserves 64-bit timestam
   for (const span of spans) {
     assert.deepEqual(attrValue(span.attributes, "langfuse.session.id"), {
       case: "stringValue",
-      value: "poll-trace-123",
+      value: "run-trace-123",
     });
     assert.deepEqual(attrValue(span.attributes, "langfuse.environment"), {
       case: "stringValue",
@@ -232,11 +232,11 @@ test("decorateOtlpTraceRequest decorates omp spans and preserves 64-bit timestam
     });
     assert.deepEqual(attrValue(span.attributes, "langfuse.trace.name"), {
       case: "stringValue",
-      value: "poll",
+      value: "run",
     });
     assert.deepEqual(attrValue(span.attributes, "gen_ai.conversation.id"), {
       case: "stringValue",
-      value: "poll-trace-123",
+      value: "run-trace-123",
     });
     assert.deepEqual(attrValue(span.attributes, "langfuse.observation.metadata.url"), {
       case: "stringValue",
@@ -284,14 +284,14 @@ test("OtlpProxy routes concurrent runs, supports gzip, drains forwards, and fail
   try {
     const runOne = proxy.registerRun({
       role: "job-listings-extractor",
-      traceName: "poll",
-      sessionId: "poll-abc",
+      traceName: "run",
+      sessionId: "run-abc",
       environment: "dry-run",
     });
     const runTwo = proxy.registerRun({
       role: "job-description-extractor",
-      traceName: "poll",
-      sessionId: "poll-abc",
+      traceName: "run",
+      sessionId: "run-abc",
       environment: "dry-run",
     });
 
@@ -444,8 +444,8 @@ test("decorateOtlpTraceRequest stamps traceMetadata, input, and captured submit-
   const longOrg = `Org-${"x".repeat(250)}`;
   const decoration = {
     role: "job-description-extractor",
-    traceName: "poll",
-    sessionId: "poll-trace-123",
+    traceName: "run",
+    sessionId: "run-trace-123",
     environment: "dry-run",
     input: { url: "https://ecoworks.example/jobs/1", title: "Director" },
     metadata: { organization: longOrg },
@@ -626,7 +626,7 @@ test("withTelemetry emits typed observations, levels, clamped metadata, W3C _met
         await withTelemetry({}, async (): Promise<void> => {
           await withRootTrace(
             {
-              traceName: "poll",
+              traceName: "run",
               useTraceIdAsSessionId: true,
               input: { dryRun: true },
               metadata: { dryRun: "true" },
@@ -744,7 +744,7 @@ test("withTelemetry emits typed observations, levels, clamped metadata, W3C _met
 
 test("getActiveTraceId returns undefined when telemetry is inactive and withTelemetry fails open on invalid URL", async (): Promise<void> => {
   await withRootTrace(
-    { traceName: "disabled-poll", useTraceIdAsSessionId: true },
+    { traceName: "disabled-run", useTraceIdAsSessionId: true },
     async (): Promise<void> => {
       assert.equal(getActiveTraceId(), undefined);
     },

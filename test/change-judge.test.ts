@@ -195,7 +195,7 @@ test("runChangeJudge records resolved model, threshold parameters, evaluator out
       },
       async (): Promise<void> => {
         await withTelemetry({}, () =>
-          withRootTrace({ traceName: "poll" }, async () => {
+          withRootTrace({ traceName: "run" }, async () => {
             await withEvaluatorSpan("judge-change", {}, () =>
               runChangeJudge(SAMPLE_TASK, resolvedModel),
             );

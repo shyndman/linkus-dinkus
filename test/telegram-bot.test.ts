@@ -68,7 +68,7 @@ test("toggles bookmark state in place while preserving the summarize button", as
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => DIRECT_JOB,
-      lookupPollTraceId: async () => null,
+      lookupRunTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: { summarize: async () => ({ state: "ok", bullets: [] }) },
@@ -110,7 +110,7 @@ test("lazily clears retired bookmark buttons and rejects unauthorized chats", as
       save: async () => "unavailable",
       remove: async () => "unavailable",
       lookup: async () => null,
-      lookupPollTraceId: async () => null,
+      lookupRunTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: { summarize: async () => ({ state: "ok", bullets: [] }) },
@@ -158,7 +158,7 @@ test("runs summarize lifecycle, preserves concurrent bookmark toggles, and handl
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => DIRECT_JOB,
-      lookupPollTraceId: async () => null,
+      lookupRunTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: {
@@ -268,7 +268,7 @@ test("summarizes careers-page fallback listings and removes button when stored d
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => fallbackJob,
-      lookupPollTraceId: async () => null,
+      lookupRunTraceId: async () => null,
     },
     allowedChatIds: ["100", "200"],
     summarizer: {
@@ -318,7 +318,7 @@ test("buildAllowedChatIds includes optional debug chat ID and deduplicates entri
   assert.deepEqual(buildAllowedChatIds("admin", "job", "job"), ["admin", "job"]);
 });
 
-test("consults lookupPollTraceId across callbacks and fails open when lookup throws", async (): Promise<void> => {
+test("consults lookupRunTraceId across callbacks and fails open when lookup throws", async (): Promise<void> => {
   const lookedUpTokens: string[] = [];
   const answers: Array<Readonly<{ text: string; show_alert: boolean }>> = [];
   const edits: TelegramInlineKeyboardMarkup[] = [];
@@ -329,7 +329,7 @@ test("consults lookupPollTraceId across callbacks and fails open when lookup thr
       save: async () => "saved",
       remove: async () => "removed",
       lookup: async () => DIRECT_JOB,
-      lookupPollTraceId: async (token) => {
+      lookupRunTraceId: async (token) => {
         lookedUpTokens.push(token);
         if (shouldThrow) throw new Error("sqlite busy");
         return "0af7651916cd43dd8448eb211c80319c";
@@ -413,7 +413,7 @@ test("records bookmark-interest scores on save/unsave and ERROR status when stor
   });
 
   const port = await listenOnLoopback(mockServer);
-  const pollTraceId = "0af7651916cd43dd8448eb211c80319c";
+  const runTraceId = "0af7651916cd43dd8448eb211c80319c";
   let failSave = false;
 
   const handler = createBookmarkCallbackHandler({
@@ -424,7 +424,7 @@ test("records bookmark-interest scores on save/unsave and ERROR status when stor
       },
       remove: async () => "removed",
       lookup: async () => DIRECT_JOB,
-      lookupPollTraceId: async () => pollTraceId,
+      lookupRunTraceId: async () => runTraceId,
     },
     allowedChatIds: ["200"],
     summarizer: { summarize: async () => ({ state: "ok", bullets: [] }) },
@@ -470,7 +470,7 @@ test("records bookmark-interest scores on save/unsave and ERROR status when stor
       [
         {
           id: `bookmark:${TOKEN}`,
-          traceId: pollTraceId,
+          traceId: runTraceId,
           name: "bookmark-interest",
           dataType: "BOOLEAN",
           value: 1,
@@ -478,7 +478,7 @@ test("records bookmark-interest scores on save/unsave and ERROR status when stor
         },
         {
           id: `bookmark:${TOKEN}`,
-          traceId: pollTraceId,
+          traceId: runTraceId,
           name: "bookmark-interest",
           dataType: "BOOLEAN",
           value: 0,

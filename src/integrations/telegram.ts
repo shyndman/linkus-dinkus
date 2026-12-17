@@ -1,4 +1,4 @@
-/** Sends operational alerts to the admin chat and job-feed poll notifications (with optional debug mirroring) to Telegram. */
+/** Sends operational alerts to the admin chat and job-feed run notifications (with optional debug mirroring) to Telegram. */
 
 import type { BookmarkStore } from "../bookmarks/store.ts";
 import { createJobDescriptionStore, type JobDescriptionStore } from "../job-descriptions/store.ts";

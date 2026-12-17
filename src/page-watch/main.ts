@@ -1,4 +1,4 @@
-/** CLI entry point (`bin/run-page-watch`) that initializes telemetry and runs one poll. */
+/** CLI entry point (`bin/run-page-watch`) that initializes telemetry and executes one Run. */
 
 import { pathToFileURL } from "node:url";
 import { DRY_RUN_TRACING_ENVIRONMENT, withTelemetry } from "../integrations/telemetry/index.ts";

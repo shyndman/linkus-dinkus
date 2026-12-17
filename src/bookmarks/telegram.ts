@@ -62,7 +62,7 @@ const CALLBACK_TRACE_NAMES: Readonly<Record<CallbackAction, string>> = {
 export type BotReplySender = (parameters: TelegramSendMessageParams) => Promise<unknown>;
 
 export type CallbackHandlerDependencies = Readonly<{
-  store: Pick<BookmarkStore, "save" | "remove" | "lookup" | "lookupPollTraceId">;
+  store: Pick<BookmarkStore, "save" | "remove" | "lookup" | "lookupRunTraceId">;
   allowedChatIds: readonly string[];
   summarizer: JobSummarizer;
   sendReply: BotReplySender;
@@ -440,10 +440,10 @@ async function lookupCallbackSessionId(
   token: string,
 ): Promise<string | undefined> {
   try {
-    const pollTraceId = await store.lookupPollTraceId(token);
-    return pollTraceId ?? undefined;
+    const runTraceId = await store.lookupRunTraceId(token);
+    return runTraceId ?? undefined;
   } catch (error: unknown) {
-    logger.error("could not look up the originating poll trace ID for callback tracing.", {
+    logger.error("could not look up the originating run trace ID for callback tracing.", {
       token,
       error: errorDetail(error),
     });

@@ -1,4 +1,4 @@
-/** Orchestrates a single Poll: loads sheet config, syncs schedule, and runs watched-page checks. */
+/** Orchestrates a single Run: loads sheet config, syncs schedule, and runs watched-page checks. */
 
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -20,9 +20,9 @@ import {
 } from "../integrations/telemetry/index.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT } from "../runtime.ts";
-import { createDefaultPollContext } from "./default-context.ts";
+import { createDefaultRunContext } from "./default-context.ts";
 import {
-  createDryRunPollContext,
+  createDryRunContext,
   prepareDryRunWorkspace,
   printDryRunDirectory,
   type DryRunWorkspace,
@@ -43,11 +43,11 @@ import { recordLlmCallBestEffort, recordRunTraceUrlBestEffort } from "./run-hist
 import { watchUrls, type WatchSummary } from "./watch-urls.ts";
 
 const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
-const POLL_FREQUENCY_INPUT_FILENAME = "poll-frequency-input.txt";
+const RUN_FREQUENCY_INPUT_FILENAME = "run-frequency-input.txt";
 const SCHEDULE_FILENAME = "schedule.json";
 const DATE_FORMAT = "+%b %-d, %-I:%M %p";
-const POLL_TRACE_NAME = "poll";
-const PARSE_POLL_SCHEDULE_FUNCTION_ID = "parse-poll-schedule";
+const RUN_TRACE_NAME = "run";
+const PARSE_RUN_SCHEDULE_FUNCTION_ID = "parse-run-schedule";
 const MILLISECONDS_PER_SECOND = 1_000;
 
 export type PageWatchRunOptions = Readonly<{
@@ -118,12 +118,12 @@ type ToolClient = Readonly<{
   ): Promise<unknown>;
 }>;
 
-type PollFrequencyDependencies = Readonly<{
+type RunFrequencyDependencies = Readonly<{
   readCachedText: () => string | null;
   scheduleExists: () => boolean;
-  requestSchedule: (pollFrequency: string, validationError: string | null) => Promise<string>;
+  requestSchedule: (runFrequency: string, validationError: string | null) => Promise<string>;
   installSchedule: (schedule: PageWatchSchedule) => void;
-  writeCachedText: (pollFrequency: string) => void;
+  writeCachedText: (runFrequency: string) => void;
 }>;
 
 function readMcpServerConfiguration(): McpServerConfiguration {
@@ -317,7 +317,7 @@ export async function readConfigurationAndWriteTimestamp(
     spreadsheet_id: APPLICATION_CONFIG.googleSheets.spreadsheetId,
     range_notation: rangeName,
   });
-  const [notificationTriggerText, pollFrequencyText, urlsText] = await Promise.all([
+  const [notificationTriggerText, runFrequencyText, urlsText] = await Promise.all([
     callSheetTool(
       client,
       "read_cells",
@@ -326,7 +326,7 @@ export async function readConfigurationAndWriteTimestamp(
     callSheetTool(
       client,
       "read_cells",
-      sheetArguments(APPLICATION_CONFIG.googleSheets.pollFrequencyRange),
+      sheetArguments(APPLICATION_CONFIG.googleSheets.runFrequencyRange),
     ),
     callSheetTool(client, "read_cells", sheetArguments(APPLICATION_CONFIG.googleSheets.urlsRange)),
   ]);
@@ -365,15 +365,15 @@ export async function readConfigurationAndWriteTimestamp(
         APPLICATION_CONFIG.googleSheets.notificationTriggerRange,
       ),
     ),
-    pollFrequency: readSingleTextCell(
-      pollFrequencyText,
-      APPLICATION_CONFIG.googleSheets.pollFrequencyRange,
+    runFrequency: readSingleTextCell(
+      runFrequencyText,
+      APPLICATION_CONFIG.googleSheets.runFrequencyRange,
     ),
     urls,
   };
 }
 
-function readCachedPollFrequency(inputPath: string): string | null {
+function readCachedRunFrequency(inputPath: string): string | null {
   try {
     return readFileSync(inputPath, "utf8");
   } catch (error: unknown) {
@@ -405,7 +405,7 @@ function resolveSchedulerTimeZone(): string {
 }
 
 export function buildSchedulePrompt(
-  pollFrequency: string,
+  runFrequency: string,
   validationError: string | null,
   timeZone: string,
 ): string {
@@ -430,12 +430,12 @@ export function buildSchedulePrompt(
       "Correct the response without asking for a more exact schedule.",
     );
   }
-  promptParts.push("Schedule:", pollFrequency);
+  promptParts.push("Schedule:", runFrequency);
   return promptParts.join("\n");
 }
 
 async function requestSchedule(
-  pollFrequency: string,
+  runFrequency: string,
   validationError: string | null,
 ): Promise<string> {
   const startedAt = performance.now();
@@ -449,9 +449,9 @@ async function requestSchedule(
 
   const result = await generateText({
     model: createLanguageModel(),
-    prompt: buildSchedulePrompt(pollFrequency, validationError, timeZone),
+    prompt: buildSchedulePrompt(runFrequency, validationError, timeZone),
     timeout: Number(APPLICATION_CONFIG.agents.scheduleMaxTimeSeconds) * MILLISECONDS_PER_SECOND,
-    telemetry: { functionId: PARSE_POLL_SCHEDULE_FUNCTION_ID },
+    telemetry: { functionId: PARSE_RUN_SCHEDULE_FUNCTION_ID },
   });
 
   recordLlmCallBestEffort({
@@ -477,44 +477,42 @@ function installSchedule(schedulePath: string, schedule: PageWatchSchedule): voi
   logger.info("saved the new schedule.", { path: schedulePath, jobCount: schedule.jobs.length });
 }
 
-function writeCachedPollFrequency(inputPath: string, pollFrequency: string): void {
+function writeCachedRunFrequency(inputPath: string, runFrequency: string): void {
   mkdirSync(dirname(inputPath), { recursive: true });
-  writeFileSync(inputPath, pollFrequency, "utf8");
+  writeFileSync(inputPath, runFrequency, "utf8");
 }
 
-function createPollFrequencyDependencies(
+function createRunFrequencyDependencies(
   snapshotRoot: string = DEFAULT_SNAPSHOTS_ROOT,
-): PollFrequencyDependencies {
-  const inputPath = resolve(snapshotRoot, POLL_FREQUENCY_INPUT_FILENAME);
+): RunFrequencyDependencies {
+  const inputPath = resolve(snapshotRoot, RUN_FREQUENCY_INPUT_FILENAME);
   const schedulePath = resolve(snapshotRoot, SCHEDULE_FILENAME);
   return {
-    readCachedText: (): string | null => readCachedPollFrequency(inputPath),
+    readCachedText: (): string | null => readCachedRunFrequency(inputPath),
     scheduleExists: (): boolean => existsSync(schedulePath),
     requestSchedule,
     installSchedule: (schedule: PageWatchSchedule): void => installSchedule(schedulePath, schedule),
-    writeCachedText: (pollFrequency: string): void =>
-      writeCachedPollFrequency(inputPath, pollFrequency),
+    writeCachedText: (runFrequency: string): void =>
+      writeCachedRunFrequency(inputPath, runFrequency),
   };
 }
 
-export async function syncPollFrequency(
-  pollFrequency: string,
-  dependencies: PollFrequencyDependencies = createPollFrequencyDependencies(),
+export async function syncRunFrequency(
+  runFrequency: string,
+  dependencies: RunFrequencyDependencies = createRunFrequencyDependencies(),
 ): Promise<boolean> {
-  logger.debug("checking whether the poll schedule changed.");
-  if (dependencies.readCachedText() === pollFrequency && dependencies.scheduleExists()) {
-    logger.debug("poll schedule did not change. The saved schedule remains unchanged.");
+  logger.debug("checking whether the run schedule changed.");
+  if (dependencies.readCachedText() === runFrequency && dependencies.scheduleExists()) {
+    logger.debug("run schedule did not change. The saved schedule remains unchanged.");
     return false;
   }
-  logger.info("a new schedule is required.", { pollFrequency });
+  logger.info("a new schedule is required.", { runFrequency });
 
-  let result = parseScheduleResponse(await dependencies.requestSchedule(pollFrequency, null));
+  let result = parseScheduleResponse(await dependencies.requestSchedule(runFrequency, null));
   logger.debug("initial schedule validation finished.", { result: result.state });
   if (result.state === "invalid") {
     logger.warn("the schedule failed validation.", { error: result.detail });
-    result = parseScheduleResponse(
-      await dependencies.requestSchedule(pollFrequency, result.detail),
-    );
+    result = parseScheduleResponse(await dependencies.requestSchedule(runFrequency, result.detail));
     logger.debug("corrected schedule validation finished.", { result: result.state });
     if (result.state === "invalid") {
       logger.error("the corrected schedule failed validation.", { error: result.detail });
@@ -523,8 +521,8 @@ export async function syncPollFrequency(
   }
 
   dependencies.installSchedule(result.schedule);
-  dependencies.writeCachedText(pollFrequency);
-  logger.debug("saved the poll schedule after the schedule update succeeded.");
+  dependencies.writeCachedText(runFrequency);
+  logger.debug("saved the run schedule after the schedule update succeeded.");
   return true;
 }
 
@@ -546,10 +544,10 @@ function createGoogleSheetsConfigurationSource(
   };
 }
 
-type PollSummaryOutput = Readonly<{ pageCount: number } & Omit<WatchSummary, "failures">>;
-type PollRunOutcome = Readonly<{ summary: PollSummaryOutput; failures: readonly string[] }>;
+type RunSummaryOutput = Readonly<{ pageCount: number } & Omit<WatchSummary, "failures">>;
+type PageWatchRunOutcome = Readonly<{ summary: RunSummaryOutput; failures: readonly string[] }>;
 
-/** Runs one complete page-watch poll inside a `poll` root trace, updating summary output and warning status. */
+/** Executes one complete page-watch Run inside a `run` root trace, updating summary output and warning status. */
 export async function runPageWatch(
   options: PageWatchRunOptions = { dryRun: false },
 ): Promise<void> {
@@ -561,12 +559,12 @@ export async function runPageWatch(
 
   await withRootTrace(
     {
-      traceName: POLL_TRACE_NAME,
+      traceName: RUN_TRACE_NAME,
       useTraceIdAsSessionId: true,
       input: { dryRun: options.dryRun },
       metadata: { dryRun: String(options.dryRun) },
     },
-    async (pollSpan): Promise<void> => {
+    async (runSpan): Promise<void> => {
       const traceId = getActiveTraceId();
       if (traceId !== undefined) {
         const traceUrl = await resolveLangfuseTraceUrl(traceId);
@@ -576,12 +574,12 @@ export async function runPageWatch(
       }
 
       const { summary, failures } = await executeTracedPageWatch(options);
-      pollSpan.update({ output: summary });
+      runSpan.update({ output: summary });
       if (failures.length > 0) {
         throw new Error(failures.join("\n"));
       }
       if (summary.unresolvedCount > 0) {
-        pollSpan.update({
+        runSpan.update({
           level: "WARNING",
           statusMessage: `${summary.unresolvedCount} unresolved page(s): ${summary.unresolvedPages.map((p) => p.url).join(", ")}`,
         });
@@ -590,33 +588,33 @@ export async function runPageWatch(
   );
 }
 
-/** Orchestrates one poll: prepares dry-run state if requested, loads configuration, syncs schedule, and checks pages. */
-async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<PollRunOutcome> {
+/** Orchestrates one Run: prepares dry-run state if requested, loads configuration, syncs schedule, and checks pages. */
+async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<PageWatchRunOutcome> {
   const dryRunWorkspace: DryRunWorkspace | null = options.dryRun
     ? await prepareDryRunWorkspace()
     : null;
   if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
 
   try {
-    const configuration = await loadPollConfiguration(options.dryRun);
+    const configuration = await loadRunConfiguration(options.dryRun);
     const snapshotRoot = dryRunWorkspace?.snapshotRoot ?? DEFAULT_SNAPSHOTS_ROOT;
-    await syncPollSchedule(configuration.pollFrequency, snapshotRoot);
+    await syncRunSchedule(configuration.runFrequency, snapshotRoot);
 
-    const pollContext =
+    const runContext =
       dryRunWorkspace === null
-        ? createDefaultPollContext()
-        : createDryRunPollContext(dryRunWorkspace.snapshotRoot);
+        ? createDefaultRunContext()
+        : createDryRunContext(dryRunWorkspace.snapshotRoot);
 
     const { summary } = await watchUrls(
       {
         notificationTrigger: configuration.notificationTrigger,
         urls: configuration.urls,
       },
-      pollContext,
+      runContext,
     );
 
     return {
-      summary: buildPollSummaryOutput(configuration.urls.length, summary),
+      summary: buildRunSummaryOutput(configuration.urls.length, summary),
       failures: summary.failures,
     };
   } finally {
@@ -624,13 +622,13 @@ async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<Pol
   }
 }
 
-function buildPollSummaryOutput(pageCount: number, watchSummary: WatchSummary): PollSummaryOutput {
+function buildRunSummaryOutput(pageCount: number, watchSummary: WatchSummary): RunSummaryOutput {
   const { failures: _, ...summary } = watchSummary;
   return { pageCount, ...summary };
 }
 
-/** Opens the Google Sheets MCP client, loads poll configuration under a `load-configuration` retriever span, and closes cleanly. */
-async function loadPollConfiguration(dryRun: boolean): Promise<PageWatchConfiguration> {
+/** Opens the Google Sheets MCP client, loads run configuration under a `load-configuration` retriever span, and closes cleanly. */
+async function loadRunConfiguration(dryRun: boolean): Promise<PageWatchConfiguration> {
   const mcpServer = readMcpServerConfiguration();
   const { client, transport } = createGoogleSheetsClient(mcpServer);
 
@@ -655,7 +653,7 @@ async function loadPollConfiguration(dryRun: boolean): Promise<PageWatchConfigur
         );
         const loaded = await configurationSource.readAndRecordCheck();
         retriever.update({
-          output: { pageCount: loaded.urls.length, pollFrequency: loaded.pollFrequency },
+          output: { pageCount: loaded.urls.length, runFrequency: loaded.runFrequency },
         });
         return loaded;
       },
@@ -701,15 +699,15 @@ async function closeGoogleSheetsClient(client: Client, throwOnError: boolean): P
   }
 }
 
-/** Syncs `schedule.json` from `pollFrequency` inside a `sync-poll-frequency` span. */
-async function syncPollSchedule(pollFrequency: string, snapshotRoot: string): Promise<void> {
+/** Syncs `schedule.json` from `runFrequency` inside a `sync-run-frequency` span. */
+async function syncRunSchedule(runFrequency: string, snapshotRoot: string): Promise<void> {
   await withSpan(
-    "sync-poll-frequency",
-    { level: "DEBUG", input: { pollFrequency } },
+    "sync-run-frequency",
+    { level: "DEBUG", input: { runFrequency } },
     async (span) => {
-      const changed = await syncPollFrequency(
-        pollFrequency,
-        createPollFrequencyDependencies(snapshotRoot),
+      const changed = await syncRunFrequency(
+        runFrequency,
+        createRunFrequencyDependencies(snapshotRoot),
       );
       span.update({ output: { changed } });
       if (changed) {

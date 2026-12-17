@@ -11,7 +11,7 @@ import {
 } from "../integrations/telemetry/index.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { urlLogTag, urlSlug } from "../runtime.ts";
-import type { PollContext } from "./context.ts";
+import type { RunContext } from "./context.ts";
 import {
   NotificationTriggerSchema,
   WatchedUrlSchema,
@@ -62,7 +62,7 @@ const MILLISECONDS_PER_SECOND = 1_000;
 /** Runs one page check inside a `check-page` chain span with propagated URL metadata and outcome recording. */
 export async function checkPage(
   input: UrlCheckInput,
-  context: PollContext,
+  context: RunContext,
 ): Promise<UrlCheckResult> {
   const startedAt = performance.now();
   const startedAtIso = new Date().toISOString();
@@ -93,11 +93,11 @@ export async function checkPage(
   );
 }
 
-/** Runs one full check-and-judgment pass for a single watched URL string without Poll-level recording. */
+/** Runs one full check-and-judgment pass for a single watched URL string without Run-level recording. */
 export async function watchUrl(
   url: string,
   notificationTrigger: string,
-  context: PollContext,
+  context: RunContext,
 ): Promise<UrlWatchResult> {
   const outcome = await runPageAttempts(
     WatchedUrlSchema.parse(url),
@@ -115,7 +115,7 @@ async function finalizeSuccessfulPageCheck(
   input: UrlCheckInput,
   result: UrlWatchResult,
   timing: PageCheckTiming,
-  context: PollContext,
+  context: RunContext,
 ): Promise<UrlCheckResult> {
   const durationMs = Math.round(performance.now() - timing.startedAt);
   const recordOutcome = await tryRecordPageResult(input.url, "success", null, context);
@@ -202,7 +202,7 @@ async function finalizeFailedPageCheck(
   input: UrlCheckInput,
   error: unknown,
   timing: PageCheckTiming,
-  context: PollContext,
+  context: RunContext,
 ): Promise<UrlCheckResult> {
   const detail = errorDetail(error);
   const stack = error instanceof Error ? (error.stack ?? null) : null;
@@ -281,7 +281,7 @@ function logAndBuildFailureOutcome(
 async function runPageAttempts(
   url: WatchedUrl,
   notificationTrigger: NotificationTrigger,
-  context: PollContext,
+  context: RunContext,
 ): Promise<AttemptOutcome> {
   for (let attempts = 1; ; attempts += 1) {
     let currentSnapshot: HtmlSnapshotPath | null = null;
@@ -311,7 +311,7 @@ async function captureSnapshotForAttempt(
   url: WatchedUrl,
   attempt: number,
   initialState: UrlState,
-  context: PollContext,
+  context: RunContext,
 ): Promise<HtmlSnapshotPath> {
   const renderSettleMs =
     attempt === 1
@@ -345,7 +345,7 @@ async function preparePageRetry(
   error: unknown,
   attempt: number,
   currentSnapshot: HtmlSnapshotPath | null,
-  context: PollContext,
+  context: RunContext,
 ): Promise<boolean> {
   logger.warn("page-check attempt failed.", {
     attempt,
@@ -375,7 +375,7 @@ async function tryRecordPageResult(
   url: WatchedUrl,
   result: "success" | "failure",
   detail: string | null,
-  context: PollContext,
+  context: RunContext,
 ): Promise<RecordResultOutcome> {
   try {
     const record = await withToolSpan(

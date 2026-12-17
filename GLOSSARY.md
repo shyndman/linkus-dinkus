@@ -13,14 +13,14 @@ A job listing the user has chosen to save for ongoing tracking until it disappea
 _Avoid_: Saved job
 
 **Change judge**:
-The step that evaluates whether a change between two canonical snapshots of a watched page satisfies the notification trigger or indicates an extraction failure.
+The step that evaluates whether a change between two canonical snapshots of a **Watched page** satisfies the notification trigger or indicates an extraction failure.
 _Avoid_: Diff agent, LLM judge
 
 **Cheerio**:
 An offline Node.js HTML parsing library (jQuery-style CSS selectors) used by job listings extractors to read saved HTML snapshots without launching a browser.
 
 **Debug chat**:
-An optional Telegram chat that mirrors every poll notification sent to the job feed.
+An optional Telegram chat that mirrors every **Run** notification sent to the **Job feed**.
 _Avoid_: Mirror chat, debug feed
 
 **Job description**:
@@ -40,25 +40,29 @@ A role advertised on a watched employer's careers page, identified by its organi
 _Avoid_: Job posting, posting
 
 **Job listings extractor**:
-The per-site extractor (and the agent that authors and audits it) that parses a watched careers page into its current job listings.
+The per-page extractor (and the agent that authors and audits it) that parses a **Watched page** into its current **Job listing** entries.
 _Avoid_: Extractor agent, scraper
 
 **Page check**:
-Checking one employer's career page during a **Poll**, including any retries.
+Checking one **Watched page** during a **Run**, including any retries.
 
 **Page incident**:
-A failure streak on a single page that has crossed the alert threshold and notified **Admin chat**, lasting until the next successful **Page check**.
-
-**Poll**:
-A scheduled or manual run that checks all watched careers pages for changes, notifies the job feed, and tracks bookmark status.
-_Avoid_: Scrape, crawl, check cycle
-
-**Poll context**:
-The bundle of stores, extractors, judges, notifiers, and clocks supplied to a poll so live runs, dry runs, and tests can swap implementations together.
-_Avoid_: PageWatchDependencies, ports
+A failure streak on a single **Watched page** that has crossed the alert threshold and notified **Admin chat**, lasting until the next successful **Page check**.
 
 **Quip**:
 A short (1–2 sentence) in-character remark generated ad hoc in the Linkus Dinkus persona via `bin/quip`.
 
+**Run**:
+A scheduled or manual execution that checks **Watched page** entries for changes, notifies the **Job feed**, and tracks **Bookmark** status.
+_Avoid_: Poll, scrape, crawl, check cycle
+
+**Run context**:
+The bundle of stores, extractors, judges, notifiers, and clocks supplied to a **Run** so live runs, dry runs, and tests can swap implementations together.
+_Avoid_: Poll context, PageWatchDependencies, ports
+
+**Watched page**:
+An employer careers page monitored by Linkus Dinkus during a **Run**.
+_Avoid_: Site
+
 **Zero-job inspector**:
-The agent invoked during a **Poll** when a watched page's count drops from nonzero to zero, to verify whether the page is legitimately empty rather than a blocked or incomplete capture.
+The agent invoked during a **Run** when a **Watched page** count drops from nonzero to zero, to verify whether the page is legitimately empty rather than a blocked or incomplete capture.

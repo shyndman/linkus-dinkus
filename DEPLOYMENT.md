@@ -10,7 +10,7 @@ DigonIO `scheduler`, and supervises the Telegram bookmark bot.
 Use a Linux Docker Engine host with Docker Compose v2. The published image
 targets `linux/amd64`; other architectures need emulation. No special container
 privileges or inbound network ports are needed; outbound HTTPS must reach the
-LLM provider, Google Sheets, Telegram, Langfuse, and watched sites.
+LLM provider, Google Sheets, Telegram, Langfuse, and watched pages.
 
 ## Configure
 
@@ -28,7 +28,7 @@ DECISION_MODEL_ID=replace-with-decision-model-id
 TELEGRAM_BOT_TOKEN=replace-with-bot-token
 TELEGRAM_CHAT_ID=replace-with-chat-id
 TELEGRAM_JOB_CHAT_ID=replace-with-job-chat-id
-# Optional: mirror every job-feed poll notification to a debug chat.
+# Optional: mirror every job-feed run notification to a debug chat.
 # TELEGRAM_DEBUG_JOB_CHAT_ID=replace-with-debug-job-chat-id
 LANGFUSE_BASE_URL=https://langfuse.example/
 LANGFUSE_PUBLIC_KEY=pk-lf-replace-with-public-key
@@ -67,7 +67,7 @@ and file mode 0640; do not make the private key world-readable. Compose refuses
 to create a missing source file, and mounts it read-only at
 `/etc/linkus-dinkus/secrets/google-service-account.json`.
 Share the spreadsheet with the service account's email as an editor.
-The spreadsheet ID and named ranges (`notificationTrigger`, `pollFrequency`,
+The spreadsheet ID and named ranges (`notificationTrigger`, `runFrequency`,
 `urls`, `lastCheckDateTime`) are configured in `src/config.ts`; provision those
 ranges and check that ID before deployment. A different ID currently requires
 changing that configuration and building an image. Retain the existing spacer
@@ -83,7 +83,7 @@ docker compose --env-file /etc/linkus-dinkus/container.env up -d
 docker compose logs --follow --tail=100 linkus
 ```
 
-On startup, the service runs one real poll immediately and applies the schedule
+On startup, the service runs one real run immediately and applies the schedule
 written to `/var/lib/linkus-dinkus/schedule.json`. Every process writes to
 container stdout/stderr, so `docker compose logs` shows the full output. The
 most recent page watch's output is also written to

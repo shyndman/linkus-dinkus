@@ -31,7 +31,7 @@ import {
   type OmpRunTelemetryOptions,
 } from "./telemetry/index.ts";
 
-const POLL_TRACE_NAME = "poll";
+const RUN_TRACE_NAME = "run";
 const AGENT_RESULT_FILENAME = "result.json";
 const ZERO_JOB_INSPECTION_TEMP_PREFIX = "page-watch-judgment-";
 const SHARED_BROWSER_NAME = "linkus-dinkus";
@@ -149,7 +149,7 @@ Each timestamped HTML path links to its content-addressed object.
 Draft Markdown is inspection output. Markdown without \`.draft\` is canonical comparison data.
 The collector keeps the newest accepted snapshot, even after seven days, to preserve the baseline during unresolved incidents.
 Other snapshots expire after seven days.
-The poll cycle then deletes each HTML object without a timestamped link.
+The run then deletes each HTML object without a timestamped link.
 \`bin/defuddle-snapshot <snapshot.html>\` creates draft Markdown.
 \`bin/extract-snapshot <snapshot.html>\` runs the saved job listings extractor and creates canonical Markdown.
 \`bin/compare-snapshots <snapshot-directory>\` compares the two newest canonical Markdown files.`;
@@ -166,7 +166,7 @@ export async function runJobListingsExtractor(task: JobListingsExtractorTask): P
       buildJobListingsExtractorPrompt(task),
       {
         role: JOB_LISTINGS_EXTRACTOR_ROLES[task.reason],
-        traceName: POLL_TRACE_NAME,
+        traceName: RUN_TRACE_NAME,
         input: task,
         metadata: { reason: task.reason, url: task.url },
       },
@@ -232,7 +232,7 @@ export async function runZeroJobInspection(task: ZeroJobInspectionTask): Promise
     prompt: buildZeroJobInspectionPrompt(task),
     telemetry: {
       role: OMP_AGENT_ROLES.zeroJobInspector,
-      traceName: POLL_TRACE_NAME,
+      traceName: RUN_TRACE_NAME,
       input: task,
       metadata: { url: task.url, organization: task.organizationName },
     },
@@ -301,7 +301,7 @@ export async function runJobDescriptionExtractor(
       prompt: buildJobDescriptionExtractorPrompt(task, session),
       telemetry: {
         role: OMP_AGENT_ROLES.jobDescriptionExtractor,
-        traceName: POLL_TRACE_NAME,
+        traceName: RUN_TRACE_NAME,
         input: task,
         metadata,
       },

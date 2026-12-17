@@ -1,4 +1,4 @@
-"""Serialize bookmark state and sheet changes across the poll and Telegram processes."""
+"""Serialize bookmark state and sheet changes across the run and Telegram processes."""
 
 import fcntl
 import json
@@ -41,7 +41,7 @@ class RegisterCommand(TypedDict):
   action: Literal["register"]
   token: str
   job: Job
-  pollTraceId: NotRequired[str | None]
+  runTraceId: NotRequired[str | None]
 
 
 class SaveCommand(TypedDict):
@@ -59,8 +59,8 @@ class LookupCommand(TypedDict):
   token: str
 
 
-class LookupPollTraceIdCommand(TypedDict):
-  action: Literal["lookup-poll-trace-id"]
+class LookupRunTraceIdCommand(TypedDict):
+  action: Literal["lookup-run-trace-id"]
   token: str
 
 
@@ -80,12 +80,13 @@ Command = (
   | SaveCommand
   | RemoveCommand
   | LookupCommand
-  | LookupPollTraceIdCommand
+  | LookupRunTraceIdCommand
   | ObserveCommand
   | AcknowledgeCommand
 )
 ABSENCE_LIMIT = 6
-POLL_TRACE_ID_COLUMN = "poll_trace_id"
+RUN_TRACE_ID_COLUMN = "run_trace_id"
+LEGACY_POLL_TRACE_ID_COLUMN = "poll_trace_id"
 
 
 def identity(job: Job) -> Identity:
@@ -106,15 +107,18 @@ def open_database(path: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS jobs (
             token TEXT PRIMARY KEY, job TEXT NOT NULL, page_url TEXT NOT NULL,
             missing INTEGER NOT NULL DEFAULT 0, last_extraction TEXT NOT NULL DEFAULT '',
-            retired INTEGER NOT NULL DEFAULT 0, poll_trace_id TEXT
+            retired INTEGER NOT NULL DEFAULT 0, run_trace_id TEXT
         );
         CREATE TABLE IF NOT EXISTS removals (
             id TEXT PRIMARY KEY, job TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 0
         );
     """)
   columns = {str(row["name"]) for row in database.execute("PRAGMA table_info(jobs)").fetchall()}
-  if POLL_TRACE_ID_COLUMN not in columns:
-    _ = database.execute("ALTER TABLE jobs ADD COLUMN poll_trace_id TEXT")
+  if RUN_TRACE_ID_COLUMN not in columns:
+    if LEGACY_POLL_TRACE_ID_COLUMN in columns:
+      _ = database.execute("ALTER TABLE jobs RENAME COLUMN poll_trace_id TO run_trace_id")
+    else:
+      _ = database.execute("ALTER TABLE jobs ADD COLUMN run_trace_id TEXT")
   return database
 
 
@@ -139,18 +143,18 @@ class BookmarkOperations:
       self._sheet = SavedJobsSheet(self.spreadsheet_id)
     return self._sheet
 
-  def register(self, token: str, job: Job, poll_trace_id: str | None = None) -> None:
+  def register(self, token: str, job: Job, run_trace_id: str | None = None) -> None:
     _ = identity(job)
     existing = self.database.execute("SELECT job FROM jobs WHERE token = ?", (token,)).fetchone()
     if existing is not None and identity(cast(Job, json.loads(existing["job"]))) != identity(job):
       raise ValueError("The bookmark token belongs to a different job.")
     _ = self.database.execute(
       """
-            INSERT INTO jobs(token, job, page_url, poll_trace_id) VALUES (?, ?, ?, ?)
+            INSERT INTO jobs(token, job, page_url, run_trace_id) VALUES (?, ?, ?, ?)
             ON CONFLICT(token) DO UPDATE SET
-            retired = 0, poll_trace_id = COALESCE(excluded.poll_trace_id, jobs.poll_trace_id)
+            retired = 0, run_trace_id = COALESCE(excluded.run_trace_id, jobs.run_trace_id)
             """,
-      (token, json.dumps(job), job["pageUrl"], poll_trace_id),
+      (token, json.dumps(job), job["pageUrl"], run_trace_id),
     )
     self.database.commit()
 
@@ -186,13 +190,13 @@ class BookmarkOperations:
       return None
     return cast(Job, json.loads(row["job"]))
 
-  def lookup_poll_trace_id(self, token: str) -> str | None:
-    row = self.database.execute("SELECT poll_trace_id FROM jobs WHERE token = ?", (token,)).fetchone()
-    if row is None or row["poll_trace_id"] is None:
-      logger.debug("No originating poll trace ID stored for bookmark token %s", token)
+  def lookup_run_trace_id(self, token: str) -> str | None:
+    row = self.database.execute("SELECT run_trace_id FROM jobs WHERE token = ?", (token,)).fetchone()
+    if row is None or row["run_trace_id"] is None:
+      logger.debug("No originating run trace ID stored for bookmark token %s", token)
       return None
-    trace_id = str(row["poll_trace_id"])
-    logger.debug("Loaded originating poll trace ID %s for bookmark token %s", trace_id, token)
+    trace_id = str(row["run_trace_id"])
+    logger.debug("Loaded originating run trace ID %s for bookmark token %s", trace_id, token)
     return trace_id
 
   def observe(self, observation: Observation) -> None:
@@ -242,15 +246,15 @@ class BookmarkOperations:
     if command["action"] == "initialize":
       self.sheet.initialize()
     elif command["action"] == "register":
-      self.register(command["token"], command["job"], command.get("pollTraceId"))
+      self.register(command["token"], command["job"], command.get("runTraceId"))
     elif command["action"] == "save":
       return self.save(command["token"])
     elif command["action"] == "remove":
       return self.remove(command["token"])
     elif command["action"] == "lookup":
       return self.lookup(command["token"])
-    elif command["action"] == "lookup-poll-trace-id":
-      return self.lookup_poll_trace_id(command["token"])
+    elif command["action"] == "lookup-run-trace-id":
+      return self.lookup_run_trace_id(command["token"])
     elif command["action"] == "observe":
       self.observe(command["observation"])
     elif command["action"] == "pending-removals":

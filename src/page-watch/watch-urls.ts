@@ -1,4 +1,4 @@
-/** Orchestrates poll-level page checks, job-feed delivery, snapshot cleanup, and run-summary reporting. */
+/** Orchestrates run-level page checks, job-feed delivery, snapshot cleanup, and run-summary reporting. */
 
 import { APPLICATION_CONFIG } from "../config.ts";
 import { withSpan, withToolSpan } from "../integrations/telemetry/index.ts";
@@ -9,7 +9,7 @@ import {
   type ConcurrentPageCheckResult,
   type PageFailureDetail,
 } from "./concurrent-page-checks.ts";
-import type { PollContext } from "./context.ts";
+import type { RunContext } from "./context.ts";
 import type { UrlWatchResult } from "./evaluate-page.ts";
 import { deliverJobUpdates } from "./job-updates.ts";
 import { updateRunSummaryBestEffort } from "./run-history.ts";
@@ -25,7 +25,7 @@ export type WatchSummary = Readonly<{
   failures: readonly string[];
 }>;
 
-export type WatchPollResult = Readonly<{
+export type WatchRunResult = Readonly<{
   results: readonly UrlWatchResult[];
   summary: WatchSummary;
 }>;
@@ -40,10 +40,10 @@ type CheckPagesPhaseOutcome = Readonly<{
   failures: readonly string[];
 }>;
 
-const POLL_SUMMARY_MESSAGE = "━━ Poll complete ━━";
+const RUN_SUMMARY_MESSAGE = "━━ Run complete ━━";
 
 /** Runs all configured page checks concurrently, delivers matched job updates, records run summary, and cleans up expired snapshots. */
-export async function watchUrls(input: WatchInput, context: PollContext): Promise<WatchPollResult> {
+export async function watchUrls(input: WatchInput, context: RunContext): Promise<WatchRunResult> {
   const startedAt = performance.now();
   const concurrency = APPLICATION_CONFIG.pageChecks.concurrency;
   logger.info("starting page checks.", { concurrency, pageCount: input.urls.length });
@@ -69,7 +69,7 @@ export async function watchUrls(input: WatchInput, context: PollContext): Promis
     changedCount,
   });
 
-  logPollSummary(
+  logRunSummary(
     {
       pageCount: input.urls.length,
       acceptedPageCount: results.length,
@@ -101,7 +101,7 @@ export async function watchUrls(input: WatchInput, context: PollContext): Promis
 /** Traces the concurrent `check-pages` phase, promoting failed/unresolved page counts onto span status. */
 async function runCheckPagesPhase(
   input: WatchInput,
-  context: PollContext,
+  context: RunContext,
   concurrency: number,
 ): Promise<CheckPagesPhaseOutcome> {
   try {
@@ -156,7 +156,7 @@ function applyCheckPagesSpanStatus(
 async function runDeliveryPhase(
   results: readonly UrlWatchResult[],
   matchedCount: number,
-  context: PollContext,
+  context: RunContext,
 ): Promise<readonly string[]> {
   return withSpan(
     "deliver-job-updates",
@@ -172,7 +172,7 @@ async function runDeliveryPhase(
   );
 }
 
-async function runSnapshotCleanupPhase(context: PollContext): Promise<readonly string[]> {
+async function runSnapshotCleanupPhase(context: RunContext): Promise<readonly string[]> {
   try {
     await withToolSpan(
       "collect-expired-snapshots",
@@ -190,10 +190,10 @@ async function runSnapshotCleanupPhase(context: PollContext): Promise<readonly s
   }
 }
 
-function logPollSummary(summary: LogFields, failureCount: number, unresolvedCount: number): void {
+function logRunSummary(summary: LogFields, failureCount: number, unresolvedCount: number): void {
   const logSummary =
     failureCount > 0 ? logger.error : unresolvedCount > 0 ? logger.warn : logger.info;
-  logSummary(POLL_SUMMARY_MESSAGE, summary);
+  logSummary(RUN_SUMMARY_MESSAGE, summary);
 }
 
 function formatPageFailureStatus(pages: readonly PageFailureDetail[]): string {

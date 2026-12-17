@@ -6,17 +6,17 @@ import { buildJobDescriptionDocument } from "../job-descriptions/schema.ts";
 import type { JobDescriptionStore } from "../job-descriptions/store.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { jobToken, type JobIdentity } from "./jobs.ts";
-import type { PollContext } from "./context.ts";
+import type { RunContext } from "./context.ts";
 import type { UrlWatchResult } from "./evaluate-page.ts";
 
 type DeliveryState = {
   sentCount: number;
 };
 
-/** Delivers matched job cards, bookmark observations, and removal notices for a poll. */
+/** Delivers matched job cards, bookmark observations, and removal notices for a Run. */
 export async function deliverJobUpdates(
   results: readonly UrlWatchResult[],
-  context: PollContext,
+  context: RunContext,
 ): Promise<readonly string[]> {
   const failures: string[] = [];
   const state: DeliveryState = {
@@ -44,7 +44,7 @@ export async function deliverJobUpdates(
   return failures;
 }
 
-async function observeJobBookmarks(result: UrlWatchResult, context: PollContext): Promise<void> {
+async function observeJobBookmarks(result: UrlWatchResult, context: RunContext): Promise<void> {
   await withToolSpan(
     "observe-bookmarks",
     {
@@ -69,7 +69,7 @@ async function observeJobBookmarks(result: UrlWatchResult, context: PollContext)
 }
 
 async function sendBookmarkRemovalsSpan(
-  context: PollContext,
+  context: RunContext,
   state: DeliveryState,
   failures: string[],
 ): Promise<void> {
@@ -95,7 +95,7 @@ async function sendBookmarkRemovalsSpan(
 
 async function extractJobDescriptionsForMatches(
   results: readonly UrlWatchResult[],
-  context: PollContext,
+  context: RunContext,
 ): Promise<void> {
   const jobs = results.flatMap((result) =>
     result.judgment?.state === "matched" ? result.jobUpdate.addedJobs : [],
@@ -122,7 +122,7 @@ async function extractJobDescriptionsForMatches(
   await Promise.all(Array.from({ length: concurrency }, runWorker));
 }
 
-async function extractOneJobDescription(job: JobIdentity, context: PollContext): Promise<void> {
+async function extractOneJobDescription(job: JobIdentity, context: RunContext): Promise<void> {
   const token = jobToken(job);
 
   try {
@@ -180,7 +180,7 @@ async function removeStaleJobDescription(
 
 async function sendJobCards(
   result: UrlWatchResult,
-  context: PollContext,
+  context: RunContext,
   state: DeliveryState,
 ): Promise<void> {
   if (result.judgment?.state !== "matched") return;
@@ -203,7 +203,7 @@ async function sendJobCards(
 }
 
 async function sendPendingBookmarkRemovals(
-  context: PollContext,
+  context: RunContext,
   state: DeliveryState,
   failures: string[],
 ): Promise<number> {
