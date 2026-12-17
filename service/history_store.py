@@ -77,19 +77,29 @@ class PageCheckRecord:
 
 
 @dataclass(frozen=True)
+class SupervisorPauseState:
+  """Persisted global pause state for scheduled supervisor Runs."""
+
+  paused: bool
+  paused_at: str | None
+
+
+@dataclass(frozen=True)
 class PageSummary:
   """Latest status of a watched career page, aggregated across historical Page checks."""
 
   slug: str
   url: str
   organization_name: str | None
-  latest_outcome: PageCheckOutcome
+  latest_outcome: PageCheckOutcome | None
   consecutive_failures: int
   incident_active: bool
-  last_checked_at: str
-  last_duration_ms: int
+  last_checked_at: str | None
+  last_duration_ms: int | None
   last_success_at: str | None
   last_error_message: str | None
+  paused: bool
+  paused_at: str | None
 
 
 @dataclass(frozen=True)
@@ -173,6 +183,74 @@ def _row_to_llm_call(row: sqlite3.Row) -> LlmCallRecord:
     duration_ms=int(row["duration_ms"]),
     created_at=str(row["created_at"]),
   )
+
+
+def _row_to_page_summary(row: sqlite3.Row) -> PageSummary:
+  return PageSummary(
+    slug=str(row["slug"]),
+    url=str(row["url"]),
+    organization_name=str(row["organization_name"]) if row["organization_name"] is not None else None,
+    latest_outcome=row["latest_outcome"],
+    consecutive_failures=int(row["consecutive_failures"]),
+    incident_active=bool(row["incident_active"]),
+    last_checked_at=str(row["last_checked_at"]) if row["last_checked_at"] is not None else None,
+    last_duration_ms=int(row["last_duration_ms"]) if row["last_duration_ms"] is not None else None,
+    last_success_at=str(row["last_success_at"]) if row["last_success_at"] is not None else None,
+    last_error_message=str(row["last_error_message"]) if row["last_error_message"] is not None else None,
+    paused=row["paused_at"] is not None,
+    paused_at=str(row["paused_at"]) if row["paused_at"] is not None else None,
+  )
+
+
+_PAGE_SUMMARIES_QUERY = """
+WITH latest AS (
+    SELECT *,
+           ROW_NUMBER() OVER (PARTITION BY slug ORDER BY finished_at DESC, id DESC) AS rn
+    FROM page_checks
+),
+last_ok AS (
+    SELECT slug, MAX(finished_at) AS last_success_at
+    FROM page_checks
+    WHERE outcome != 'failed'
+    GROUP BY slug
+),
+combined AS (
+    SELECT
+        l.slug,
+        l.url,
+        l.organization_name,
+        l.outcome AS latest_outcome,
+        l.consecutive_failures,
+        l.incident_active,
+        l.finished_at AS last_checked_at,
+        l.duration_ms AS last_duration_ms,
+        ok.last_success_at,
+        l.error_message AS last_error_message,
+        pp.paused_at AS paused_at
+    FROM latest l
+    LEFT JOIN last_ok ok ON ok.slug = l.slug
+    LEFT JOIN paused_pages pp ON pp.slug = l.slug
+    WHERE l.rn = 1
+    UNION ALL
+    SELECT
+        pp.slug,
+        pp.url,
+        pp.organization_name,
+        NULL AS latest_outcome,
+        0 AS consecutive_failures,
+        0 AS incident_active,
+        NULL AS last_checked_at,
+        NULL AS last_duration_ms,
+        NULL AS last_success_at,
+        NULL AS last_error_message,
+        pp.paused_at AS paused_at
+    FROM paused_pages pp
+    WHERE NOT EXISTS (SELECT 1 FROM latest l WHERE l.slug = pp.slug)
+)
+SELECT *
+FROM combined
+ORDER BY incident_active DESC, consecutive_failures DESC, COALESCE(organization_name, slug) ASC
+"""
 
 
 class HistoryStore:
@@ -422,58 +500,54 @@ class HistoryStore:
       for (purpose, model), calls in sorted(grouped.items())
     ]
 
+  def get_supervisor_paused(self) -> SupervisorPauseState:
+    with self._connect() as connection:
+      row = connection.execute("SELECT paused, paused_at FROM supervisor_state WHERE id = 1").fetchone()
+    assert row is not None, "supervisor_state singleton row is missing"
+    return SupervisorPauseState(
+      paused=bool(row["paused"]),
+      paused_at=str(row["paused_at"]) if row["paused_at"] is not None else None,
+    )
+
+  def set_supervisor_paused(self, paused: bool) -> str | None:
+    paused_at = dt.datetime.now(dt.UTC).isoformat() if paused else None
+    with self._connect() as connection:
+      _ = connection.execute(
+        "UPDATE supervisor_state SET paused = ?, paused_at = ? WHERE id = 1",
+        (1 if paused else 0, paused_at),
+      )
+    log.info("updated supervisor pause state", paused=paused, paused_at=paused_at)
+    return paused_at
+
+  def list_paused_page_slugs(self) -> set[str]:
+    with self._connect() as connection:
+      rows = connection.execute("SELECT slug FROM paused_pages").fetchall()
+    return {str(row["slug"]) for row in rows}
+
+  def pause_page(self, slug: str, url: str, organization_name: str | None) -> None:
+    paused_at = dt.datetime.now(dt.UTC).isoformat()
+    with self._connect() as connection:
+      _ = connection.execute(
+        """
+        INSERT INTO paused_pages (slug, url, organization_name, paused_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(slug) DO UPDATE SET
+          url = excluded.url,
+          organization_name = excluded.organization_name,
+          paused_at = excluded.paused_at
+        """,
+        (slug, url, organization_name, paused_at),
+      )
+    log.info("paused watched page", slug=slug, paused_at=paused_at)
+
+  def resume_page(self, slug: str) -> None:
+    with self._connect() as connection:
+      _ = connection.execute("DELETE FROM paused_pages WHERE slug = ?", (slug,))
+    log.info("resumed watched page", slug=slug)
+
   def list_page_summaries(self) -> list[PageSummary]:
     with self._connect() as connection:
-      rows = connection.execute(
-        """
-                WITH latest AS (
-                    SELECT *,
-                           ROW_NUMBER() OVER (PARTITION BY slug ORDER BY finished_at DESC, id DESC) AS rn
-                    FROM page_checks
-                ),
-                last_ok AS (
-                    SELECT slug, MAX(finished_at) AS last_success_at
-                    FROM page_checks
-                    WHERE outcome != 'failed'
-                    GROUP BY slug
-                )
-                SELECT
-                    l.slug,
-                    l.url,
-                    l.organization_name,
-                    l.outcome AS latest_outcome,
-                    l.consecutive_failures,
-                    l.incident_active,
-                    l.finished_at AS last_checked_at,
-                    l.duration_ms AS last_duration_ms,
-                    ok.last_success_at,
-                    l.error_message AS last_error_message
-                FROM latest l
-                LEFT JOIN last_ok ok ON ok.slug = l.slug
-                WHERE l.rn = 1
-                ORDER BY l.incident_active DESC, l.consecutive_failures DESC, COALESCE(l.organization_name, l.slug) ASC
-                """
-      ).fetchall()
-
-    return [
-      PageSummary(
-        slug=str(row["slug"]),
-        url=str(row["url"]),
-        organization_name=str(row["organization_name"])
-        if row["organization_name"] is not None
-        else None,
-        latest_outcome=row["latest_outcome"],
-        consecutive_failures=int(row["consecutive_failures"]),
-        incident_active=bool(row["incident_active"]),
-        last_checked_at=str(row["last_checked_at"]),
-        last_duration_ms=int(row["last_duration_ms"]),
-        last_success_at=str(row["last_success_at"]) if row["last_success_at"] is not None else None,
-        last_error_message=str(row["last_error_message"])
-        if row["last_error_message"] is not None
-        else None,
-      )
-      for row in rows
-    ]
+      rows = connection.execute(_PAGE_SUMMARIES_QUERY).fetchall()
+    return [_row_to_page_summary(row) for row in rows]
 
   def get_page_history(
     self,

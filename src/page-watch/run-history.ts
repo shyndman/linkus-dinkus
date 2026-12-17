@@ -246,6 +246,13 @@ export class RunHistoryStore {
     );
   }
 
+  listPausedPageSlugs(): ReadonlySet<string> {
+    const rows = this.database.prepare("SELECT slug FROM paused_pages").all() as Array<{
+      slug: string;
+    }>;
+    return new Set(rows.map((row) => row.slug));
+  }
+
   close(): void {
     this.database.close();
   }
@@ -264,6 +271,10 @@ function getSharedRunHistoryStore(): RunHistoryStore {
 function activeRunId(): string | null {
   const runId = process.env[RUN_ID_ENVIRONMENT_VARIABLE]?.trim();
   return runId ? runId : null;
+}
+
+export function readPausedPageSlugs(): ReadonlySet<string> {
+  return getSharedRunHistoryStore().listPausedPageSlugs();
 }
 
 export function recordPageCheckBestEffort(entry: Omit<PageCheckHistoryEntry, "runId">): void {

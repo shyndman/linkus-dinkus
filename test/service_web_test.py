@@ -1,21 +1,28 @@
 """Tests for HistoryStore, LinkusMetrics, and the aiohttp WebServer."""
 
+import asyncio
 import datetime as dt
+import logging
 import re
 import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+from zoneinfo import ZoneInfo
 
 from aiohttp.test_utils import TestClient, TestServer
+from scheduler.asyncio import Scheduler
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SERVICE_DIR = PROJECT_ROOT / "service"
 if str(SERVICE_DIR) not in sys.path:
   sys.path.insert(0, str(SERVICE_DIR))
 
+import linkus_service
 from history_store import HistoryStore
+from linkus_service import PAGE_WATCH_JOB_TAG, Service
 from metrics import LinkusMetrics
 from migrate_db import migrate_database
 from web_server import (
@@ -88,6 +95,10 @@ def _seed_sample_data(store: HistoryStore) -> None:
   store.finish_run("run-abc12345", finished, 60_000, "failed", 1, "fatal process tail")
 
 
+async def _noop_set_paused(_paused: bool) -> None:
+  return None
+
+
 class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
   def test_unmigrated_database_fails_fatally(self) -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -121,7 +132,12 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
       self.assertEqual(log_fields.llm_input_tokens, 200)
       self.assertEqual(log_fields.llm_output_tokens, 50)
 
-      server = WebServer(store, metrics, langfuse_base_url="https://langfuse.example/")
+      server = WebServer(
+        store,
+        metrics,
+        set_supervisor_paused=_noop_set_paused,
+        langfuse_base_url="https://langfuse.example/",
+      )
       async with TestClient(TestServer(server.build_app())) as client:
         health = await client.get("/healthz")
         self.assertEqual(health.status, 200)
@@ -258,7 +274,12 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
       async def fake_trigger() -> bool:
         return trigger_results.pop(0)
 
-      server = WebServer(store, metrics, trigger_run=fake_trigger)
+      server = WebServer(
+        store,
+        metrics,
+        set_supervisor_paused=_noop_set_paused,
+        trigger_run=fake_trigger,
+      )
       async with TestClient(TestServer(server.build_app())) as client:
         mid_resp = await client.get("/runs/run-middle-2")
         self.assertEqual(mid_resp.status, 200)
@@ -284,10 +305,193 @@ class ServiceWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(flash_resp.status, 200)
         self.assertIn("Manual Run started", await flash_resp.text())
 
-      unconfigured_server = WebServer(store, metrics)
+      unconfigured_server = WebServer(store, metrics, set_supervisor_paused=_noop_set_paused)
       async with TestClient(TestServer(unconfigured_server.build_app())) as client:
         unavailable = await client.post("/runs/trigger")
         self.assertEqual(unavailable.status, 503)
+
+  async def test_pause_persistence_dashboard_and_metrics(self) -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+      db_path = Path(tmpdir) / "page-watch.sqlite"
+      _ = migrate_database(db_path)
+      store = HistoryStore(db_path)
+      _seed_sample_data(store)
+
+      metrics = LinkusMetrics()
+      metrics.hydrate_from_store(store)
+      service = Service(
+        ZoneInfo("America/Toronto"),
+        Scheduler(tzinfo=ZoneInfo("America/Toronto"), logger=logging.getLogger("test.scheduler")),
+        store,
+        metrics,
+      )
+      server = WebServer(
+        store,
+        metrics,
+        set_supervisor_paused=service.set_paused,
+        trigger_run=service.trigger_page_watch,
+      )
+
+      async with TestClient(TestServer(server.build_app())) as client:
+        pause_sup = await client.post("/supervisor/pause", allow_redirects=False)
+        self.assertEqual(pause_sup.status, 303)
+        self.assertEqual(pause_sup.headers["Location"], "/?paused=1")
+
+        overview = await client.get("/?paused=1")
+        overview_html = await overview.text()
+        self.assertIn("Scheduled Runs paused", overview_html)
+        self.assertIn("Resume", overview_html)
+        # Manual Run now remains enabled even while scheduled runs are paused.
+        trigger_match = re.search(
+          r'action="/runs/trigger".*?<button([^>]*)>\s*Run now\s*</button>',
+          overview_html,
+          re.DOTALL,
+        )
+        self.assertIsNotNone(trigger_match)
+        assert trigger_match is not None
+        self.assertNotIn("disabled", trigger_match.group(1))
+
+        pause_page = await client.post(
+          "/pages/acme-example-jobs/pause",
+          data={"return_to": "/"},
+          allow_redirects=False,
+        )
+        self.assertEqual(pause_page.status, 303)
+        self.assertEqual(pause_page.headers["Location"], "/?page_paused=acme-example-jobs")
+
+        overview_after_page = await client.get("/?page_paused=acme-example-jobs")
+        overview_after_html = await overview_after_page.text()
+        # Paused incident pages remain in Active Page Incidents with a Paused badge.
+        self.assertIn("Active Page Incidents", overview_after_html)
+        self.assertIn("Paused Acme Corp", overview_after_html)
+        self.assertIn('data-filter="paused"', overview_after_html)
+
+        page_detail = await client.get("/pages/acme-example-jobs")
+        page_html = await page_detail.text()
+        self.assertIn("Page incident", page_html)
+        self.assertIn("Paused", page_html)
+        self.assertIn("/pages/acme-example-jobs/resume", page_html)
+
+        missing_pause = await client.post("/pages/does-not-exist/pause")
+        self.assertEqual(missing_pause.status, 404)
+
+        metrics_text = await (await client.get("/metrics")).text()
+        self.assertIn("linkus_paused 1.0", metrics_text)
+        self.assertIn("linkus_paused_pages 1.0", metrics_text)
+        self.assertIn("linkus_active_incidents 1.0", metrics_text)
+        self.assertIn("linkus_next_run_timestamp_seconds 0.0", metrics_text)
+
+        # Even if retention prunes all historical runs for a paused page, it remains visible and resumable.
+        _ = store.prune_old_runs(retention_days=0)
+        pruned_overview = await (await client.get("/")).text()
+        self.assertIn("Acme Corp", pruned_overview)
+        self.assertIn("/pages/acme-example-jobs/resume", pruned_overview)
+        pruned_detail = await client.get("/pages/acme-example-jobs")
+        self.assertEqual(pruned_detail.status, 200)
+        self.assertIn("No checks in retention window", await pruned_detail.text())
+
+        # Resume page from its detail page redirects back to detail page.
+        resume_page = await client.post(
+          "/pages/acme-example-jobs/resume",
+          allow_redirects=False,
+        )
+        self.assertEqual(resume_page.status, 303)
+        self.assertEqual(resume_page.headers["Location"], "/pages/acme-example-jobs?resumed=1")
+
+      # Persisted state survives restart into a fresh store and metrics instance.
+      restarted_store = HistoryStore(db_path)
+      self.assertTrue(restarted_store.get_supervisor_paused().paused)
+      self.assertEqual(restarted_store.list_paused_page_slugs(), set())
+      restarted_metrics = LinkusMetrics()
+      restarted_metrics.hydrate_from_store(restarted_store)
+      self.assertTrue(restarted_metrics.snapshot().paused)
+
+  async def test_supervisor_startup_delay_and_pause_lifecycle(self) -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+      db_path = Path(tmpdir) / "page-watch.sqlite"
+      schedule_path = Path(tmpdir) / "schedule.json"
+      schedule_path.write_text('{"jobs":[{"kind":"cyclic","intervalMinutes":30}]}\n', encoding="utf-8")
+      _ = migrate_database(db_path)
+      store = HistoryStore(db_path)
+      metrics = LinkusMetrics()
+      metrics.hydrate_from_store(store)
+      tz = ZoneInfo("America/Toronto")
+
+      with mock.patch.object(linkus_service, "SCHEDULE_PATH", schedule_path):
+        # Default startup waits before activating schedule (no immediate Run, no active jobs yet).
+        service = Service(
+          tz,
+          Scheduler(tzinfo=tz, logger=logging.getLogger("test.scheduler")),
+          store,
+          metrics,
+        )
+        service.begin_scheduling(start_immediately=False)
+        self.assertIsNotNone(metrics.snapshot().startup_delay_until)
+        self.assertIsNone(metrics.snapshot().next_run_at)
+        self.assertEqual([j for j in service.scheduler.jobs if PAGE_WATCH_JOB_TAG in j.tags], [])
+
+        # Completing startup delay activates schedule without running an extra startup Run.
+        await service.complete_startup_delay()
+        self.assertIsNone(metrics.snapshot().startup_delay_until)
+        self.assertIsNotNone(metrics.snapshot().next_run_at)
+        self.assertEqual(len([j for j in service.scheduler.jobs if PAGE_WATCH_JOB_TAG in j.tags]), 1)
+
+        # Pausing mid-run lets the in-flight run finish, clears schedule, and allows manual Run now.
+        run_started = asyncio.Event()
+        allow_finish = asyncio.Event()
+        completed_runs = 0
+
+        async def fake_run_logged() -> int:
+          nonlocal completed_runs
+          run_started.set()
+          _ = await allow_finish.wait()
+          completed_runs += 1
+          return 0
+
+        with mock.patch.object(service, "run_logged_page_watch", side_effect=fake_run_logged):
+          in_flight = asyncio.create_task(service.run_scheduled_page_watch())
+          _ = await run_started.wait()
+          await service.set_paused(True)
+          self.assertEqual([j for j in service.scheduler.jobs if PAGE_WATCH_JOB_TAG in j.tags], [])
+          self.assertIsNone(metrics.snapshot().next_run_at)
+
+          allow_finish.set()
+          await in_flight
+          self.assertEqual(completed_runs, 1)
+          # Finishing the run while paused must not reinstall the schedule.
+          self.assertEqual([j for j in service.scheduler.jobs if PAGE_WATCH_JOB_TAG in j.tags], [])
+
+          # Scheduled runs are skipped while paused, but manual Run now still executes without unpausing.
+          await service.run_scheduled_page_watch()
+          self.assertEqual(completed_runs, 1)
+          await service.run_page_watch()
+          self.assertEqual(completed_runs, 2)
+          self.assertTrue(service.paused)
+
+        # Persisted pause beats --start-immediately on restart.
+        restarted_metrics = LinkusMetrics()
+        restarted_metrics.hydrate_from_store(store)
+        restarted = Service(
+          tz,
+          Scheduler(tzinfo=tz, logger=logging.getLogger("test.scheduler")),
+          store,
+          restarted_metrics,
+        )
+        restarted.begin_scheduling(start_immediately=True)
+        self.assertTrue(restarted.paused)
+        self.assertEqual(list(restarted.scheduler.jobs), [])
+
+        # Resuming re-arms the saved schedule without scheduling an immediate catch-up Run.
+        await restarted.set_paused(False)
+        self.assertFalse(restarted.paused)
+        self.assertEqual(
+          len([j for j in restarted.scheduler.jobs if PAGE_WATCH_JOB_TAG in j.tags]),
+          1,
+        )
+        self.assertEqual(len(list(restarted.scheduler.jobs)), 1)
+
+        _ = service.scheduler.delete_jobs()
+        _ = restarted.scheduler.delete_jobs()
 
 
 if __name__ == "__main__":

@@ -1,12 +1,14 @@
 """Embedded aiohttp web server for the Linkus Dinkus dashboard, `/metrics`, and `/healthz`.
 
 Serves server-rendered Jinja2 HTML views (with zero frontend build tooling)
-alongside the Prometheus scrape endpoint, container health check, and optional
-manual run trigger:
+alongside the Prometheus scrape endpoint, container health check, and supervisor
+controls:
 - `GET /`: supervisor status, active Page incidents, watched pages, recent Runs.
 - `POST /runs/trigger`: triggers an immediate Run when wired to the supervisor.
+- `POST /supervisor/{pause|resume}`: pauses or resumes scheduled supervisor Runs.
 - `GET /runs/{run_id}`: per-Page-check breakdown, LLM usage, and failure log tail.
 - `GET /pages/{slug}`: Page check history, health stats, and failure details.
+- `POST /pages/{slug}/{pause|resume}`: pauses or resumes a single watched page.
 - `GET /metrics`: Prometheus text exposition format from `LinkusMetrics`.
 - `GET /healthz`: lightweight JSON liveness response.
 """
@@ -16,8 +18,8 @@ import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
-from urllib.parse import urlsplit
+from typing import Literal, TypedDict
+from urllib.parse import quote, urlsplit
 
 import structlog
 from aiohttp import web
@@ -66,6 +68,8 @@ OUTCOME_SORT_PRIORITY: dict[str, int] = {
 }
 
 type TriggerRunCallback = Callable[[], Awaitable[bool]]
+type SetSupervisorPausedCallback = Callable[[bool], Awaitable[None]]
+type NoticeKind = Literal["info", "ok"]
 
 
 @dataclass(frozen=True)
@@ -77,6 +81,7 @@ class PageHealthCounts:
   failed: int
   changed: int
   ok: int
+  paused: int
 
 
 @dataclass(frozen=True)
@@ -129,7 +134,7 @@ class OverviewContext(TypedDict):
   next_runs_limit: int
   can_trigger_run: bool
   notice: str | None
-  notice_kind: str
+  notice_kind: NoticeKind
 
 
 class RunDetailContext(TypedDict):
@@ -158,6 +163,8 @@ class PageDetailContext(TypedDict):
   checks: list[PageCheckRecord]
   page_stats: PageHistoryStats
   has_expandable_details: bool
+  notice: str | None
+  notice_kind: NoticeKind
 
 
 class NotFoundContext(TypedDict):
@@ -228,14 +235,22 @@ def _summarize_page_health(pages: list[PageSummary]) -> PageHealthCounts:
   incidents = sum(1 for p in pages if p.incident_active)
   failed = sum(1 for p in pages if not p.incident_active and p.latest_outcome == "failed")
   changed = sum(1 for p in pages if not p.incident_active and p.latest_outcome == "changed")
-  ok = len(pages) - incidents - failed - changed
+  ok = sum(1 for p in pages if not p.incident_active and p.latest_outcome in ("unchanged", "initial"))
+  paused = sum(1 for p in pages if p.paused)
   return PageHealthCounts(
     total=len(pages),
     incidents=incidents,
     failed=failed,
     changed=changed,
     ok=ok,
+    paused=paused,
   )
+
+
+def _page_pause_notice(label: str, *, paused: bool) -> tuple[str, NoticeKind]:
+  if paused:
+    return f"Paused {label}. It will be skipped on future supervisor Runs.", "info"
+  return f"Resumed {label}. It will be checked on future Runs.", "ok"
 
 
 def _summarize_outcomes(checks: list[PageCheckRecord]) -> OutcomeCounts:
@@ -324,6 +339,7 @@ class WebServer:
     self,
     store: HistoryStore,
     metrics: LinkusMetrics,
+    set_supervisor_paused: SetSupervisorPausedCallback,
     host: str = DEFAULT_WEB_HOST,
     port: int = DEFAULT_WEB_PORT,
     templates_dir: Path = TEMPLATES_DIR,
@@ -337,6 +353,7 @@ class WebServer:
     self.port: int = port
     self._static_dir: Path = static_dir
     self._trigger_run: TriggerRunCallback | None = trigger_run
+    self._set_supervisor_paused: SetSupervisorPausedCallback = set_supervisor_paused
     self._langfuse_url: str | None = _normalize_optional_url(
       langfuse_base_url
       if langfuse_base_url is not None
@@ -349,8 +366,10 @@ class WebServer:
     app = web.Application()
     _ = app.router.add_get("/", self.handle_overview)
     _ = app.router.add_post("/runs/trigger", self.handle_trigger_run)
+    _ = app.router.add_post("/supervisor/{action:pause|resume}", self.handle_supervisor_pause)
     _ = app.router.add_get("/runs/{run_id}", self.handle_run_detail)
     _ = app.router.add_get("/pages/{slug}", self.handle_page_detail)
+    _ = app.router.add_post("/pages/{slug}/{action:pause|resume}", self.handle_page_pause)
     _ = app.router.add_get("/metrics", self.handle_metrics)
     _ = app.router.add_get("/healthz", self.handle_healthz)
     _ = app.router.add_static("/static", self._static_dir)
@@ -393,14 +412,29 @@ class WebServer:
     has_more_runs = len(runs_plus_one) > runs_limit
     runs = runs_plus_one[:runs_limit]
 
+    pages_by_slug = {page.slug: page for page in pages}
     notice: str | None = None
-    notice_kind = "info"
+    notice_kind: NoticeKind = "info"
     if request.query.get("triggered") == "1":
       notice = "Manual Run started. Page checks will appear as it completes."
       notice_kind = "ok"
     elif request.query.get("already_running") == "1":
       notice = "A Run is already in progress."
       notice_kind = "info"
+    elif request.query.get("paused") == "1":
+      notice = "Scheduled Runs paused. Any Run in progress will finish."
+      notice_kind = "info"
+    elif request.query.get("resumed") == "1":
+      notice = "Scheduled Runs resumed."
+      notice_kind = "ok"
+    elif (paused_slug := request.query.get("page_paused")) is not None:
+      page = pages_by_slug.get(paused_slug)
+      label = (page.organization_name or page.slug) if page is not None else paused_slug
+      notice, notice_kind = _page_pause_notice(label, paused=True)
+    elif (resumed_slug := request.query.get("page_resumed")) is not None:
+      page = pages_by_slug.get(resumed_slug)
+      label = (page.organization_name or page.slug) if page is not None else resumed_slug
+      notice, notice_kind = _page_pause_notice(label, paused=False)
 
     context: OverviewContext = {
       "title": "Linkus Dinkus",
@@ -427,6 +461,34 @@ class WebServer:
 
     started = await self._trigger_run()
     location = "/?triggered=1" if started else "/?already_running=1"
+    raise web.HTTPSeeOther(location=location)
+
+  async def handle_supervisor_pause(self, request: web.Request) -> web.Response:
+    paused = request.match_info["action"] == "pause"
+    await self._set_supervisor_paused(paused)
+    location = "/?paused=1" if paused else "/?resumed=1"
+    raise web.HTTPSeeOther(location=location)
+
+  async def handle_page_pause(self, request: web.Request) -> web.Response:
+    slug = request.match_info["slug"]
+    page, _ = self.store.get_page_history(slug, limit=0)
+    if page is None:
+      return self._render_not_found("Page not found", f"No watched Page with slug {slug!r} was found.")
+
+    paused = request.match_info["action"] == "pause"
+    if paused:
+      self.store.pause_page(slug, page.url, page.organization_name)
+    else:
+      self.store.resume_page(slug)
+    self.metrics.set_paused_pages(len(self.store.list_paused_page_slugs()))
+
+    post_data = await request.post()
+    if post_data.get("return_to") == "/":
+      query_key = "page_paused" if paused else "page_resumed"
+      location = f"/?{query_key}={quote(slug, safe='')}"
+    else:
+      query_key = "paused" if paused else "resumed"
+      location = f"/pages/{quote(slug, safe='')}?{query_key}=1"
     raise web.HTTPSeeOther(location=location)
 
   async def handle_run_detail(self, request: web.Request) -> web.Response:
@@ -469,6 +531,13 @@ class WebServer:
       return self._render_not_found("Page not found", f"No watched Page with slug {slug!r} was found.")
 
     label = page.organization_name or page.slug
+    notice: str | None = None
+    notice_kind: NoticeKind = "info"
+    if request.query.get("paused") == "1":
+      notice, notice_kind = _page_pause_notice(label, paused=True)
+    elif request.query.get("resumed") == "1":
+      notice, notice_kind = _page_pause_notice(label, paused=False)
+
     has_expandable = any(c.error_stack or c.log_excerpt for c in checks)
     context: PageDetailContext = {
       "title": f"{label} — Linkus Dinkus",
@@ -478,6 +547,8 @@ class WebServer:
       "checks": checks,
       "page_stats": _compute_page_stats(checks),
       "has_expandable_details": has_expandable,
+      "notice": notice,
+      "notice_kind": notice_kind,
     }
     html = self._templates.get_template("page_detail.html").render(**context)
     return web.Response(text=html, content_type="text/html")
