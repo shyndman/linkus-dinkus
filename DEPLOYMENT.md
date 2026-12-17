@@ -1,9 +1,10 @@
 # Docker deployment
 
 The image runs as `linkus-dinkus` (UID/GID 1000) under Compose's `init`
-process. Its long-running Python process (`service/linkus_service.py`) runs an
-initial page watch on startup, schedules later page watches in-process with
-DigonIO `scheduler`, and supervises the Telegram bookmark bot.
+process. Its long-running Python process (`service/linkus_service.py`) waits
+5 minutes by default before activating the page-watch schedule (pass
+`--start-immediately` to run immediately), schedules page watches in-process
+with DigonIO `scheduler`, and supervises the Telegram bookmark bot.
 
 ## Host requirements
 
@@ -83,8 +84,9 @@ docker compose --env-file /etc/linkus-dinkus/container.env up -d
 docker compose logs --follow --tail=100 linkus
 ```
 
-On startup, the service runs one real run immediately and applies the schedule
-written to `/var/lib/linkus-dinkus/schedule.json`. Every process writes to
+On startup, the service waits 5 minutes before activating the schedule written
+to `/var/lib/linkus-dinkus/schedule.json` (pass `--start-immediately` to run an
+initial run immediately unless paused). Every process writes to
 container stdout/stderr, so `docker compose logs` shows the full output. The
 most recent page watch's output is also written to
 `/var/lib/linkus-dinkus/page-watch.log` for Telegram failure and page-incident

@@ -141,6 +141,9 @@ tr.row-failed td:first-child {
 tr.row-changed td:first-child {
   box-shadow: inset 3px 0 0 var(--accent);
 }
+tr.row-paused td:not(:last-child) {
+  opacity: 0.72;
+}
 
 .num {
   text-align: right;

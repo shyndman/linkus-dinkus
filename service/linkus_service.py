@@ -4,9 +4,10 @@ Owns the container's single asyncio event loop and coordinates:
 1. Scheduled page-watch Runs (`bin/run-page-watch`), recording Run lifecycle
    and metrics via a `track_run` context manager backed by SQLite.
 2. Supervision of the long-running Telegram bookmark bot (`bin/run-bookmark-bot`).
-3. The embedded read-only aiohttp web dashboard and Prometheus `/metrics` server.
+3. The embedded aiohttp web dashboard and Prometheus `/metrics` server.
 """
 
+import argparse
 import asyncio
 import datetime as dt
 import json
@@ -31,6 +32,7 @@ from scheduler.trigger import Friday, Monday, Saturday, Sunday, Thursday, Tuesda
 from scheduler.trigger.core import Weekday
 
 from history_store import RUN_HISTORY_FILENAME, HistoryStore, RunStatus
+from logging_config import configure_logging
 from metrics import LinkusMetrics
 from web_server import DEFAULT_WEB_HOST, DEFAULT_WEB_PORT, WebServer
 
@@ -43,12 +45,15 @@ FAILURE_NOTIFICATION_COMMAND = PROJECT_ROOT / "bin" / "notify-page-watch-failure
 BOOKMARK_BOT_COMMAND = PROJECT_ROOT / "bin" / "run-bookmark-bot"
 
 PAGE_WATCH_TIMEOUT = dt.timedelta(hours=3)
+DEFAULT_STARTUP_DELAY = dt.timedelta(minutes=5)
 MISSING_SCHEDULE_RETRY_DELAY = dt.timedelta(seconds=30)
 BOOKMARK_BOT_RESTART_DELAY = dt.timedelta(seconds=10)
 CHILD_STOP_TIMEOUT = dt.timedelta(seconds=90)
 OUTPUT_CHUNK_BYTES = 64 * 1024
 PROCESS_LOG_TAIL_LIMIT_BYTES = 32 * 1024
 PAGE_WATCH_JOB_TAG = "page-watch"
+RETRY_JOB_TAG = "page-watch-retry"
+SKIP_PAUSED_FLAG = "--skip-paused"
 WEB_HOST_ENVIRONMENT_VARIABLE = "WEB_HOST"
 WEB_PORT_ENVIRONMENT_VARIABLE = "WEB_PORT"
 ANSI_ESCAPE_PATTERN = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -185,6 +190,77 @@ class Service:
     self.page_watch_lock: asyncio.Lock = asyncio.Lock()
     self.children: set[asyncio.subprocess.Process] = set()
     self.installed_schedule_text: str | None = None
+    self.startup_delay_until: dt.datetime | None = None
+    self.paused: bool = history_store.get_supervisor_paused().paused
+
+  def begin_scheduling(self, *, start_immediately: bool = False) -> None:
+    """Starts the 5-minute startup wait, or starts immediately unless persisted as paused."""
+    if self.paused:
+      log.info("Linkus Dinkus is paused; scheduled Runs are disabled")
+      return
+
+    if start_immediately:
+      if SCHEDULE_PATH.exists():
+        self.apply_schedule()
+      _ = self.scheduler.once(dt.timedelta(), self.run_scheduled_page_watch, alias="startup page watch")
+      self.update_next_run_metric()
+      return
+
+    activate_at = dt.datetime.now(self.timezone) + DEFAULT_STARTUP_DELAY
+    self.startup_delay_until = activate_at
+    self.metrics.set_startup_delay_until(activate_at)
+    self.metrics.set_next_run(None)
+    _ = self.scheduler.once(
+      DEFAULT_STARTUP_DELAY,
+      self.complete_startup_delay,
+      alias="activate page-watch schedule",
+    )
+    log.info(
+      "waiting before activating the page-watch schedule",
+      delay_seconds=round(DEFAULT_STARTUP_DELAY.total_seconds()),
+      activate_at=activate_at.isoformat(),
+    )
+
+  async def complete_startup_delay(self) -> None:
+    """Activates the saved schedule once the startup wait elapses unless paused in the meantime."""
+    self.startup_delay_until = None
+    self.metrics.set_startup_delay_until(None)
+
+    if self.paused:
+      log.info("startup wait elapsed while paused; keeping schedule disabled")
+      return
+
+    self._activate_schedule()
+
+  async def set_paused(self, paused: bool) -> None:
+    """Persists supervisor pause state, letting any in-flight Run finish while toggling future schedules."""
+    paused_at = self.history_store.set_supervisor_paused(paused)
+    self.paused = paused
+    self.metrics.set_paused(paused, paused_at)
+
+    if paused:
+      _ = self.scheduler.delete_jobs(tags={PAGE_WATCH_JOB_TAG})
+      _ = self.scheduler.delete_jobs(tags={RETRY_JOB_TAG})
+      self.installed_schedule_text = None
+      self.metrics.set_next_run(None)
+      log.info("paused scheduled page-watch Runs")
+      return
+
+    log.info("resumed scheduled page-watch Runs")
+    if self.startup_delay_until is None:
+      self._activate_schedule()
+
+  def _activate_schedule(self) -> None:
+    if SCHEDULE_PATH.exists():
+      self.apply_schedule()
+    elif not self.page_watch_lock.locked():
+      _ = self.scheduler.once(
+        dt.timedelta(),
+        self.run_scheduled_page_watch,
+        tags={RETRY_JOB_TAG},
+        alias="initial page watch",
+      )
+    self.update_next_run_metric()
 
   async def trigger_page_watch(self) -> bool:
     if self.page_watch_lock.locked():
@@ -192,6 +268,13 @@ class Service:
 
     _ = self.scheduler.once(dt.timedelta(), self.run_page_watch, alias="manual page watch")
     return True
+
+  async def run_scheduled_page_watch(self) -> None:
+    if self.paused:
+      log.info("skipping scheduled page watch because the supervisor is paused")
+      return
+
+    await self.run_page_watch()
 
   async def run_page_watch(self) -> None:
     if self.page_watch_lock.locked():
@@ -215,6 +298,7 @@ class Service:
         read_descriptor, write_descriptor = os.pipe()
         process = await asyncio.create_subprocess_exec(
           PAGE_WATCH_COMMAND,
+          SKIP_PAUSED_FLAG,
           cwd=PROJECT_ROOT,
           env={
             **os.environ,
@@ -259,6 +343,10 @@ class Service:
       return exit_status
 
   def update_next_run_metric(self) -> None:
+    if self.paused or self.startup_delay_until is not None:
+      self.metrics.set_next_run(None)
+      return
+
     jobs = [job for job in self.scheduler.jobs if PAGE_WATCH_JOB_TAG in job.tags]
     next_times = [job.datetime for job in jobs]
     self.metrics.set_next_run(min(next_times) if next_times else None)
@@ -297,6 +385,9 @@ class Service:
     log.info("sent the failure notification")
 
   def apply_schedule(self) -> None:
+    if self.paused or self.startup_delay_until is not None:
+      return
+
     if not SCHEDULE_PATH.exists():
       log.warning(
         "no schedule has been saved yet; retrying the page watch",
@@ -304,7 +395,10 @@ class Service:
         retry_seconds=MISSING_SCHEDULE_RETRY_DELAY.total_seconds(),
       )
       _ = self.scheduler.once(
-        MISSING_SCHEDULE_RETRY_DELAY, self.run_page_watch, alias="page watch retry"
+        MISSING_SCHEDULE_RETRY_DELAY,
+        self.run_scheduled_page_watch,
+        tags={RETRY_JOB_TAG},
+        alias="page watch retry",
       )
       return
 
@@ -333,21 +427,21 @@ class Service:
       case "cyclic":
         self.scheduler.cyclic(
           dt.timedelta(minutes=job["intervalMinutes"]),
-          self.run_page_watch,
+          self.run_scheduled_page_watch,
           tags=tags,
           alias="page watch",
         )
       case "daily":
         self.scheduler.daily(
           [self.clock_time(text) for text in job["times"]],
-          self.run_page_watch,
+          self.run_scheduled_page_watch,
           tags=tags,
           alias="page watch",
         )
       case "weekly":
         self.scheduler.weekly(
           [WEEKDAY_TRIGGERS[day](self.clock_time(text)) for day in job["days"] for text in job["times"]],
-          self.run_page_watch,
+          self.run_scheduled_page_watch,
           tags=tags,
           alias="page watch",
         )
@@ -404,7 +498,7 @@ class Service:
         os.killpg(process.pid, signal.SIGKILL)
 
 
-async def run(timezone: ZoneInfo) -> None:
+async def run(timezone: ZoneInfo, *, start_immediately: bool = False) -> None:
   stopping = asyncio.Event()
   loop = asyncio.get_running_loop()
   for stop_signal in (signal.SIGTERM, signal.SIGINT):
@@ -429,19 +523,22 @@ async def run(timezone: ZoneInfo) -> None:
   web_server = WebServer(
     history_store,
     metrics,
+    set_supervisor_paused=service.set_paused,
     host=web_host,
     port=web_port,
     trigger_run=service.trigger_page_watch,
   )
   await web_server.start()
-  log.info("Linkus Dinkus is starting", timezone=str(timezone), project_root=str(PROJECT_ROOT))
-
-  if SCHEDULE_PATH.exists():
-    service.apply_schedule()
-    service.update_next_run_metric()
+  log.info(
+    "Linkus Dinkus is starting",
+    timezone=str(timezone),
+    project_root=str(PROJECT_ROOT),
+    start_immediately=start_immediately,
+    paused=service.paused,
+  )
 
   bookmark_bot = asyncio.create_task(service.supervise_bookmark_bot())
-  _ = service.scheduler.once(dt.timedelta(), service.run_page_watch, alias="startup page watch")
+  service.begin_scheduling(start_immediately=start_immediately)
 
   _ = await stopping.wait()
   log.info("Linkus Dinkus is stopping")
@@ -454,59 +551,17 @@ async def run(timezone: ZoneInfo) -> None:
   log.info("Linkus Dinkus stopped")
 
 
-LOG_FORMAT_ENVIRONMENT_VARIABLE = "LOG_FORMAT"
-JSON_LOG_FORMAT = "json"
-
-
-def configure_logging() -> None:
-  if os.environ.get(LOG_FORMAT_ENVIRONMENT_VARIABLE) == JSON_LOG_FORMAT:
-    shared_processors: list[structlog.types.Processor] = [
-      structlog.processors.add_log_level,
-      structlog.processors.TimeStamper(fmt="iso", utc=True),
-      structlog.processors.EventRenamer("message"),
-    ]
-
-    formatter = structlog.stdlib.ProcessorFormatter(
-      foreign_pre_chain=[
-        structlog.stdlib.add_logger_name,
-        *shared_processors,
-      ],
-      processors=[
-        structlog.stdlib.ProcessorFormatter.remove_processors_meta,
-        structlog.processors.JSONRenderer(),
-      ],
-    )
-
-    handler = logging.StreamHandler()
-    handler.setFormatter(formatter)
-
-    root_logger = logging.getLogger()
-    root_logger.handlers.clear()
-    root_logger.addHandler(handler)
-    root_logger.setLevel(logging.INFO)
-
-    structlog.configure(
-      processors=[
-        *shared_processors,
-        structlog.processors.JSONRenderer(),
-      ],
-    )
-    return
-
-  logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-  structlog.configure(
-    processors=[
-      structlog.processors.add_log_level,
-      structlog.processors.TimeStamper(fmt="iso"),
-      structlog.dev.ConsoleRenderer(colors=False),
-    ],
-  )
-
-
 def main() -> None:
+  parser = argparse.ArgumentParser(description="Linkus Dinkus container supervisor.")
+  _ = parser.add_argument(
+    "--start-immediately",
+    action="store_true",
+    help="Skip the default 5-minute startup wait and start an initial Run immediately (ignored when paused).",
+  )
+  arguments = parser.parse_args()
   configure_logging()
 
-  asyncio.run(run(ZoneInfo(os.environ["TZ"])))
+  asyncio.run(run(ZoneInfo(os.environ["TZ"]), start_immediately=bool(arguments.start_immediately)))
 
 
 if __name__ == "__main__":

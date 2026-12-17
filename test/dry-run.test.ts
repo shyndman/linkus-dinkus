@@ -21,10 +21,15 @@ function textResult(value: unknown): Readonly<{
 }
 
 test("parses page-watch CLI arguments", (): void => {
-  assert.deepEqual(parsePageWatchArguments([]), { dryRun: false });
-  assert.deepEqual(parsePageWatchArguments(["--dry-run"]), { dryRun: true });
+  assert.deepEqual(parsePageWatchArguments([]), { dryRun: false, skipPaused: false });
+  assert.deepEqual(parsePageWatchArguments(["--dry-run"]), { dryRun: true, skipPaused: false });
+  assert.deepEqual(parsePageWatchArguments(["--skip-paused"]), { dryRun: false, skipPaused: true });
+  assert.deepEqual(parsePageWatchArguments(["--skip-paused", "--dry-run"]), {
+    dryRun: true,
+    skipPaused: true,
+  });
   assert.throws(() => parsePageWatchArguments(["--unknown"]), /Invalid arguments/);
-  assert.throws(() => parsePageWatchArguments(["--dry-run", "--extra"]), /Invalid arguments/);
+  assert.throws(() => parsePageWatchArguments(["--dry-run", "extra"]), /Invalid arguments/);
 });
 
 test("skips Google Sheets writes, invalid-cell styling, and notifications in dry-run mode", async (): Promise<void> => {

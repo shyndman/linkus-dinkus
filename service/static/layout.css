@@ -290,6 +290,13 @@ h2 {
   justify-content: space-between;
   gap: 0.5rem;
 }
+.card-actions,
+.alert-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
 .card-label {
   font-size: 0.74rem;
   font-weight: 600;

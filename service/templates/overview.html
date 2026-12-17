@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import page_status_badge %}
+{% from "_macros.html" import page_pause_button, page_status_badge %}
 
 {% block content %}
 {% if notice %}
@@ -16,17 +16,31 @@
       <div>
         <div class="card-top">
           <div class="card-label">Supervisor</div>
-          {% if can_trigger_run %}
-            <form method="post" action="/runs/trigger" class="inline-form">
-              <button type="submit" class="btn btn-sm btn-primary" {{ 'disabled' if snapshot.run_in_progress else '' }}>
-                {{ 'Running…' if snapshot.run_in_progress else 'Run now' }}
+          <div class="card-actions">
+            <form method="post" action="/supervisor/{{ 'resume' if snapshot.paused else 'pause' }}" class="inline-form">
+              <button type="submit" class="btn btn-sm {{ 'btn-primary' if snapshot.paused else '' }}">
+                {{ 'Resume' if snapshot.paused else 'Pause' }}
               </button>
             </form>
-          {% endif %}
+            {% if can_trigger_run %}
+              <form method="post" action="/runs/trigger" class="inline-form">
+                <button type="submit" class="btn btn-sm btn-primary" {{ 'disabled' if snapshot.run_in_progress else '' }}>
+                  {{ 'Running…' if snapshot.run_in_progress else 'Run now' }}
+                </button>
+              </form>
+            {% endif %}
+          </div>
         </div>
         <div class="card-value">
           {% if snapshot.run_in_progress %}
             <span class="badge badge-info">Run in progress</span>
+            {% if snapshot.paused %}
+              <span class="badge badge-neutral">Paused</span>
+            {% endif %}
+          {% elif snapshot.paused %}
+            <span class="badge badge-neutral">Paused</span>
+          {% elif snapshot.startup_delay_until %}
+            <span class="badge badge-neutral">Starting up</span>
           {% else %}
             <span class="badge badge-ok">Idle</span>
           {% endif %}
@@ -38,6 +52,13 @@
           {% if snapshot.active_run_id %}
             &middot; <a href="/runs/{{ snapshot.active_run_id }}" class="mono">{{ snapshot.active_run_id[:8] }}</a>
           {% endif %}
+          {% if snapshot.paused %}
+            &middot; Pausing after this Run
+          {% endif %}
+        {% elif snapshot.paused %}
+          Scheduled Runs paused{% if snapshot.paused_at %} <time data-relative datetime="{{ snapshot.paused_at }}">{{ snapshot.paused_at | utc_time }}</time>{% endif %}
+        {% elif snapshot.startup_delay_until %}
+          Schedule activates <time data-relative datetime="{{ snapshot.startup_delay_until }}">{{ snapshot.startup_delay_until | utc_time }}</time>
         {% elif snapshot.next_run_at %}
           Next Run <time data-relative datetime="{{ snapshot.next_run_at }}">{{ snapshot.next_run_at | utc_time }}</time>
         {% else %}
@@ -88,7 +109,7 @@
       <div class="card-sub">
         {{ page_health.total }} watched
         {% if page_health.total > 0 %}
-          &middot; {{ page_health.ok + page_health.changed }} healthy{% if page_health.changed %} ({{ page_health.changed }} changed){% endif %}{% if page_health.failed + page_health.incidents %} &middot; {{ page_health.failed + page_health.incidents }} failing{% endif %}
+          &middot; {{ page_health.ok + page_health.changed }} healthy{% if page_health.changed %} ({{ page_health.changed }} changed){% endif %}{% if page_health.failed + page_health.incidents %} &middot; {{ page_health.failed + page_health.incidents }} failing{% endif %}{% if page_health.paused %} &middot; {{ page_health.paused }} paused{% endif %}
         {% endif %}
       </div>
     </div>
@@ -123,12 +144,18 @@
             <div>
               <a href="/pages/{{ page.slug }}">{{ page.organization_name or page.slug }}</a>
               &mdash; {{ page.consecutive_failures }} consecutive failures
+              {% if page.paused %}
+                <span class="badge badge-neutral">Paused</span>
+              {% endif %}
             </div>
             {% if page.last_error_message %}
               <div class="alert-error mono">{{ page.last_error_message }}</div>
             {% endif %}
           </div>
-          <a href="/pages/{{ page.slug }}" class="btn btn-sm">Inspect</a>
+          <div class="alert-actions">
+            {{ page_pause_button(page, return_to="/") }}
+            <a href="/pages/{{ page.slug }}" class="btn btn-sm">Inspect</a>
+          </div>
         </li>
         {% endfor %}
       </ul>
@@ -155,6 +182,9 @@
       {% if page_health.changed %}
         <button type="button" class="pill" data-filter="changed">Changed <span class="pill-count">{{ page_health.changed }}</span></button>
       {% endif %}
+      {% if page_health.paused %}
+        <button type="button" class="pill" data-filter="paused">Paused <span class="pill-count">{{ page_health.paused }}</span></button>
+      {% endif %}
       <button type="button" class="pill" data-filter="ok">Healthy <span class="pill-count">{{ page_health.ok + page_health.changed }}</span></button>
     </div>
     <div class="toolbar-right">
@@ -176,6 +206,7 @@
           <th data-sort="text">Last Success</th>
           <th data-sort="num" class="num">Duration</th>
           <th>Last Error</th>
+          <th>Actions</th>
         </tr>
       </thead>
       <tbody>
@@ -192,9 +223,15 @@
           {% set _ = status_tokens.append("changed") %}
           {% set _ = status_tokens.append("ok") %}
           {% set row_class = "row-changed" %}
-        {% else %}
+        {% elif page.latest_outcome %}
           {% set _ = status_tokens.append("ok") %}
           {% set row_class = "" %}
+        {% else %}
+          {% set row_class = "" %}
+        {% endif %}
+        {% if page.paused %}
+          {% set _ = status_tokens.append("paused") %}
+          {% set row_class = (row_class + " row-paused") | trim %}
         {% endif %}
         <tr class="{{ row_class }}"
             data-status="{{ status_tokens | join(' ') }}"
@@ -214,7 +251,7 @@
               <span class="muted">—</span>
             {% endif %}
           </td>
-          <td class="num" data-sort-val="{{ page.last_duration_ms }}">{{ page.last_duration_ms | duration_ms }}</td>
+          <td class="num" data-sort-val="{{ page.last_duration_ms if page.last_duration_ms is not none else '' }}">{{ page.last_duration_ms | duration_ms }}</td>
           <td class="col-error">
             {% if page.last_error_message %}
               <div class="error-clamp mono" title="{{ page.last_error_message }}">{{ page.last_error_message }}</div>
@@ -222,10 +259,13 @@
               <span class="muted">—</span>
             {% endif %}
           </td>
+          <td class="nowrap">
+            {{ page_pause_button(page, return_to="/") }}
+          </td>
         </tr>
         {% endfor %}
         <tr class="table-empty-filter">
-          <td colspan="6">No watched pages match the current filter.</td>
+          <td colspan="7">No watched pages match the current filter.</td>
         </tr>
       </tbody>
     </table>

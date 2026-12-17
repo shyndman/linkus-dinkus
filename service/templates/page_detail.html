@@ -1,4 +1,7 @@
-{% extends "base.html" %} {% from "_macros.html" import page_status_badge %} {% block content %}
+{% extends "base.html" %} {% from "_macros.html" import page_pause_button, page_status_badge %} {% block content %}
+{% if notice %}
+  <div class="notice {{ 'notice-ok' if notice_kind == 'ok' else '' }}">{{ notice }}</div>
+{% endif %}
 <div class="breadcrumb">
   <a href="/">&larr; Overview</a>
 </div>
@@ -29,6 +32,7 @@
       </div>
     </div>
     <div class="page-header-actions">
+      {{ page_pause_button(page, primary_when_paused=True) }}
       <a href="{{ page.url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm"
         >Open page ↗</a
       >
@@ -56,7 +60,9 @@
             {{ page_status_badge(page, incident_label="Page incident") }}
           </div>
         </div>
-        <div class="card-sub">{{ page.consecutive_failures }} consecutive failures</div>
+        <div class="card-sub">
+          {{ page.consecutive_failures }} consecutive failures{% if page.paused and page.paused_at %} &middot; Paused <time data-relative datetime="{{ page.paused_at }}">{{ page.paused_at | utc_time }}</time>{% endif %}
+        </div>
       </div>
 
       <div class="card">
@@ -73,10 +79,14 @@
           </div>
         </div>
         <div class="card-sub">
+          {% if page.last_checked_at %}
           Last checked
           <time data-relative datetime="{{ page.last_checked_at }}"
             >{{ page.last_checked_at | utc_time }}</time
           >
+          {% else %}
+          No checks in retention window
+          {% endif %}
         </div>
       </div>
 

@@ -4,6 +4,17 @@
 <span class="badge badge-err">Failed</span>
 {%- elif page.latest_outcome == "changed" -%}
 <span class="badge badge-info">Changed</span>
-{%- else -%}
+{%- elif page.latest_outcome -%}
 <span class="badge badge-ok">{{ page.latest_outcome | status_label }}</span>
-{%- endif -%} {%- endmacro %}
+{%- endif -%} {%- if page.paused %}{%- if page.incident_active or page.latest_outcome %} {% endif -%}<span class="badge badge-neutral">Paused</span>{%- endif -%} {%- endmacro %}
+
+{% macro page_pause_button(page, return_to=None, primary_when_paused=False) -%}
+<form method="post" action="/pages/{{ page.slug }}/{{ 'resume' if page.paused else 'pause' }}" class="inline-form">
+  {%- if return_to %}
+  <input type="hidden" name="return_to" value="{{ return_to }}" />
+  {%- endif %}
+  <button type="submit" class="btn btn-sm{{ ' btn-primary' if primary_when_paused and page.paused else '' }}">
+    {{ 'Resume' if page.paused else 'Pause' }}
+  </button>
+</form>
+{%- endmacro %}

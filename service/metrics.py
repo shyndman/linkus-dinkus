@@ -52,6 +52,9 @@ class MetricsSnapshot:
   total_runs_recorded: int
   total_llm_input_tokens: int
   total_llm_output_tokens: int
+  paused: bool
+  paused_at: str | None
+  startup_delay_until: str | None
 
 
 @dataclass(frozen=True)
@@ -103,6 +106,16 @@ class LinkusMetrics:
     self.run_in_progress: Gauge = Gauge(
       "linkus_run_in_progress",
       "1 when a page-watch Run is currently executing, 0 otherwise.",
+      registry=self.registry,
+    )
+    self.paused: Gauge = Gauge(
+      "linkus_paused",
+      "1 when scheduled page-watch Runs are paused, 0 otherwise.",
+      registry=self.registry,
+    )
+    self.paused_pages: Gauge = Gauge(
+      "linkus_paused_pages",
+      "Number of individually paused watched pages.",
       registry=self.registry,
     )
     self.next_run_timestamp: Gauge = Gauge(
@@ -193,12 +206,20 @@ class LinkusMetrics:
     self._total_runs_recorded: int = 0
     self._total_llm_input_tokens: int = 0
     self._total_llm_output_tokens: int = 0
+    self._paused: bool = False
+    self._paused_at: str | None = None
+    self._startup_delay_until: str | None = None
     self._tracked_page_labels: set[tuple[str, str]] = set()
 
   def hydrate_from_store(self, store: HistoryStore) -> None:
     """Populates current-state gauges from SQLite on service startup."""
     summaries = store.list_page_summaries()
     self._update_page_gauges(summaries)
+
+    pause_state = store.get_supervisor_paused()
+    paused_pages = len(store.list_paused_page_slugs())
+    self.set_paused(pause_state.paused, pause_state.paused_at)
+    self.set_paused_pages(paused_pages)
 
     recent_runs = store.list_recent_runs(limit=1)
     if recent_runs:
@@ -216,8 +237,21 @@ class LinkusMetrics:
       "hydrated metrics from history store",
       watched_pages=len(summaries),
       active_incidents=self._active_incident_count,
+      paused=self._paused,
+      paused_pages=paused_pages,
       last_run_id=self._last_run_id,
     )
+
+  def set_paused(self, paused: bool, paused_at: str | None = None) -> None:
+    self._paused = paused
+    self._paused_at = paused_at if paused else None
+    self.paused.set(1.0 if paused else 0.0)
+
+  def set_paused_pages(self, count: int) -> None:
+    self.paused_pages.set(float(count))
+
+  def set_startup_delay_until(self, activate_at: dt.datetime | None) -> None:
+    self._startup_delay_until = activate_at.isoformat() if activate_at is not None else None
 
   def set_next_run(self, next_run_at: dt.datetime | None) -> None:
     if next_run_at is None:
@@ -313,6 +347,9 @@ class LinkusMetrics:
       total_runs_recorded=self._total_runs_recorded,
       total_llm_input_tokens=self._total_llm_input_tokens,
       total_llm_output_tokens=self._total_llm_output_tokens,
+      paused=self._paused,
+      paused_at=self._paused_at,
+      startup_delay_until=self._startup_delay_until,
     )
 
   def render_prometheus(self) -> tuple[bytes, str]:

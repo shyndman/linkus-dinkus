@@ -19,7 +19,7 @@ import {
   withToolSpan,
 } from "../integrations/telemetry/index.ts";
 import { errorDetail, logger } from "../logger.ts";
-import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT } from "../runtime.ts";
+import { DEFAULT_SNAPSHOTS_ROOT, PROJECT_ROOT, urlSlug } from "../runtime.ts";
 import { createDefaultRunContext } from "./default-context.ts";
 import {
   createDryRunContext,
@@ -39,7 +39,11 @@ import type {
   InvalidUrlsNotifier,
   PageWatchConfiguration,
 } from "./context.ts";
-import { recordLlmCallBestEffort, recordRunTraceUrlBestEffort } from "./run-history.ts";
+import {
+  readPausedPageSlugs,
+  recordLlmCallBestEffort,
+  recordRunTraceUrlBestEffort,
+} from "./run-history.ts";
 import { watchUrls, type WatchSummary } from "./watch-urls.ts";
 
 const MCP_CONFIG_PATH = resolve(PROJECT_ROOT, ".omp", "mcp.json");
@@ -52,6 +56,7 @@ const MILLISECONDS_PER_SECOND = 1_000;
 
 export type PageWatchRunOptions = Readonly<{
   dryRun: boolean;
+  skipPaused: boolean;
 }>;
 
 const McpConfigurationSchema = z.object({
@@ -549,7 +554,7 @@ type PageWatchRunOutcome = Readonly<{ summary: RunSummaryOutput; failures: reado
 
 /** Executes one complete page-watch Run inside a `run` root trace, updating summary output and warning status. */
 export async function runPageWatch(
-  options: PageWatchRunOptions = { dryRun: false },
+  options: PageWatchRunOptions = { dryRun: false, skipPaused: false },
 ): Promise<void> {
   logger.info(
     options.dryRun
@@ -600,6 +605,16 @@ async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<Pag
     const snapshotRoot = dryRunWorkspace?.snapshotRoot ?? DEFAULT_SNAPSHOTS_ROOT;
     await syncRunSchedule(configuration.runFrequency, snapshotRoot);
 
+    const pausedSlugs = options.skipPaused ? readPausedPageSlugs() : new Set<string>();
+    const activeUrls = configuration.urls.filter((url) => !pausedSlugs.has(urlSlug(url)));
+    const skippedUrls = configuration.urls.filter((url) => pausedSlugs.has(urlSlug(url)));
+    if (skippedUrls.length > 0) {
+      logger.info("skipping paused watched pages.", {
+        skippedCount: skippedUrls.length,
+        skippedUrls: skippedUrls.join(", "),
+      });
+    }
+
     const runContext =
       dryRunWorkspace === null
         ? createDefaultRunContext()
@@ -608,13 +623,13 @@ async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<Pag
     const { summary } = await watchUrls(
       {
         notificationTrigger: configuration.notificationTrigger,
-        urls: configuration.urls,
+        urls: activeUrls,
       },
       runContext,
     );
 
     return {
-      summary: buildRunSummaryOutput(configuration.urls.length, summary),
+      summary: buildRunSummaryOutput(activeUrls.length, summary),
       failures: summary.failures,
     };
   } finally {

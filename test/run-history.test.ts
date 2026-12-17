@@ -92,7 +92,22 @@ test("RunHistoryStore persists runs, page checks, and LLM calls", () => {
     assert.equal(llm.purpose, "judge");
     assert.equal(llm.input_tokens, 120);
     assert.equal(llm.output_tokens, 45);
+
+    reader
+      .prepare(
+        "INSERT INTO paused_pages (slug, url, organization_name, paused_at) VALUES (?, ?, ?, ?)",
+      )
+      .run(
+        "example-com-careers",
+        "https://example.com/careers",
+        "Example Corp",
+        "2026-12-03T11:00:00.000Z",
+      );
     reader.close();
+
+    const pausedReader = new RunHistoryStore(dbPath);
+    assert.deepEqual([...pausedReader.listPausedPageSlugs()], ["example-com-careers"]);
+    pausedReader.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
