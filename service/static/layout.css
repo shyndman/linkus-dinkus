@@ -336,10 +336,35 @@ h2 {
   position: relative;
   z-index: 3;
 }
-.notice-ok {
+.toast {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  z-index: 40;
+  max-width: min(26rem, calc(100vw - 2.5rem));
+  border-radius: 8px;
+  padding: 0.65rem 0.95rem;
+  font-size: 0.85rem;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 6px 20px rgba(17, 17, 19, 0.14);
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
+}
+.notice-ok,
+.toast-ok {
   border-color: var(--fg);
   background: var(--surface-subtle);
   color: var(--fg);
+}
+.toast-visible {
+  opacity: 1;
+  transform: translateY(0);
 }
 .alert-box {
   background: var(--err-bg);

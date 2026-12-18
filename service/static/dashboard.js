@@ -1,4 +1,4 @@
-/* Client-side dashboard behavior: relative timestamps, table filtering/sorting, clipboard copy, details toggle, and auto-refresh. */
+/* Client-side dashboard behavior: relative timestamps, table filtering/sorting, clipboard copy, details toggle, in-place actions, and auto-refresh. */
 
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
@@ -6,9 +6,13 @@ const SECONDS_PER_DAY = 86400;
 const JUST_NOW_THRESHOLD_SECONDS = 45;
 const TIMESTAMP_REFRESH_MS = 30000;
 const COPY_FEEDBACK_MS = 1400;
+const TOAST_DURATION_MS = 3500;
 const REFRESH_ACTIVE_MS = 5000;
 const REFRESH_IDLE_MS = 30000;
 const AUTOREFRESH_STORAGE_KEY = "ld-autorefresh";
+
+let syncAutoRefresh = () => {};
+let toastTimer = null;
 
 const localDateFormatter = new Intl.DateTimeFormat(undefined, {
   month: "short",
@@ -28,32 +32,34 @@ const fullDateFormatter = new Intl.DateTimeFormat(undefined, {
 });
 
 function initDashboard() {
-  initTimestamps();
-  initFilterGroups();
-  initSortableTables();
+  initMainBehaviors();
+  setInterval(updateTimestamps, TIMESTAMP_REFRESH_MS);
+  initAutoRefresh();
+  initInPlaceActions();
+}
+
+function initMainBehaviors(filterStates = [], sortStates = []) {
+  updateTimestamps();
+  initFilterGroups(filterStates);
+  initSortableTables(sortStates);
   initCopyButtons();
   initDetailsToggles();
   scrollLogTailsToBottom();
-  initAutoRefresh();
 }
 
-function initTimestamps() {
-  const updateTimes = () => {
-    document.querySelectorAll("time[datetime]").forEach((el) => {
-      const raw = el.getAttribute("datetime");
-      if (!raw) return;
-      const date = new Date(raw);
-      if (Number.isNaN(date.getTime())) return;
-      el.title = fullDateFormatter.format(date);
-      if (el.hasAttribute("data-relative")) {
-        el.textContent = formatRelative(date);
-      } else if (el.hasAttribute("data-local")) {
-        el.textContent = localDateFormatter.format(date);
-      }
-    });
-  };
-  updateTimes();
-  setInterval(updateTimes, TIMESTAMP_REFRESH_MS);
+function updateTimestamps() {
+  document.querySelectorAll("time[datetime]").forEach((el) => {
+    const raw = el.getAttribute("datetime");
+    if (!raw) return;
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return;
+    el.title = fullDateFormatter.format(date);
+    if (el.hasAttribute("data-relative")) {
+      el.textContent = formatRelative(date);
+    } else if (el.hasAttribute("data-local")) {
+      el.textContent = localDateFormatter.format(date);
+    }
+  });
 }
 
 function formatRelative(date) {
@@ -75,14 +81,15 @@ function formatRelative(date) {
   return future ? `in ${text}` : `${text} ago`;
 }
 
-function initFilterGroups() {
-  document.querySelectorAll("[data-filter-group]").forEach((section) => {
+function initFilterGroups(savedStates = []) {
+  document.querySelectorAll("[data-filter-group]").forEach((section, idx) => {
     const table = section.querySelector("table");
     if (!table) return;
     const rows = Array.from(table.querySelectorAll("tbody tr[data-status]"));
     const emptyRow = table.querySelector(".table-empty-filter");
     const searchInput = section.querySelector("[data-search]");
-    const pills = section.querySelectorAll("[data-filter]");
+    const pills = Array.from(section.querySelectorAll("[data-filter]"));
+    const saved = savedStates[idx];
     let activeFilter = "all";
 
     const applyFilters = () => {
@@ -116,23 +123,35 @@ function initFilterGroups() {
     if (searchInput) {
       searchInput.addEventListener("input", applyFilters);
     }
+
+    if (saved) {
+      if (searchInput && saved.query) searchInput.value = saved.query;
+      const matchingPill =
+        saved.filter !== "all" && pills.find((p) => p.getAttribute("data-filter") === saved.filter);
+      if (matchingPill) matchingPill.click();
+      else if (saved.query) applyFilters();
+    }
   });
 }
 
-function initSortableTables() {
-  document.querySelectorAll("table").forEach((table) => {
+function initSortableTables(savedStates = []) {
+  document.querySelectorAll("table").forEach((table, idx) => {
     const headers = table.querySelectorAll("th[data-sort]");
     headers.forEach((th, colIdx) => {
       th.addEventListener("click", () => sortTableByColumn(table, headers, th, colIdx));
     });
+    const saved = savedStates[idx];
+    if (saved && headers[saved.colIdx]) {
+      sortTableByColumn(table, headers, headers[saved.colIdx], saved.colIdx, saved.dir);
+    }
   });
 }
 
-function sortTableByColumn(table, headers, th, colIdx) {
+function sortTableByColumn(table, headers, th, colIdx, forcedDir = null) {
   const tbody = table.querySelector("tbody");
   if (!tbody) return;
   const sortType = th.getAttribute("data-sort");
-  const nextDir = th.getAttribute("data-sort-dir") === "asc" ? "desc" : "asc";
+  const nextDir = forcedDir || (th.getAttribute("data-sort-dir") === "asc" ? "desc" : "asc");
   headers.forEach((header) => header.removeAttribute("data-sort-dir"));
   th.setAttribute("data-sort-dir", nextDir);
 
@@ -199,13 +218,103 @@ function scrollLogTailsToBottom() {
   });
 }
 
+function showToast(message, isOk) {
+  let toast = document.getElementById("dashboard-toast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "dashboard-toast";
+    toast.className = "toast";
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+    document.body.appendChild(toast);
+  }
+  toast.textContent = message;
+  toast.classList.toggle("toast-ok", isOk);
+  toast.classList.add("toast-visible");
+
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("toast-visible"), TOAST_DURATION_MS);
+}
+
+function swapMainFromHtml(html) {
+  const nextDoc = new DOMParser().parseFromString(html, "text/html");
+  const currentMain = document.querySelector("main");
+  const nextMain = nextDoc.querySelector("main");
+  if (!currentMain || !nextMain) return false;
+
+  const notice = nextMain.querySelector(":scope > .notice");
+  notice?.remove();
+
+  const filterStates = Array.from(currentMain.querySelectorAll("[data-filter-group]"), (s) => ({
+    filter: s.querySelector("[data-filter].active")?.getAttribute("data-filter") || "all",
+    query: s.querySelector("[data-search]")?.value || "",
+  }));
+  const sortStates = Array.from(currentMain.querySelectorAll("table"), (table) => {
+    const headers = Array.from(table.querySelectorAll("th[data-sort]"));
+    const colIdx = headers.findIndex((th) => th.hasAttribute("data-sort-dir"));
+    return colIdx === -1 ? null : { colIdx, dir: headers[colIdx].getAttribute("data-sort-dir") };
+  });
+  const { scrollX, scrollY } = window;
+
+  currentMain.replaceWith(nextMain);
+  document.body.dataset.runInProgress = nextDoc.body.dataset.runInProgress ?? "false";
+
+  initMainBehaviors(filterStates, sortStates);
+  syncAutoRefresh();
+  window.scrollTo(scrollX, scrollY);
+
+  if (notice) {
+    showToast(notice.textContent.trim(), notice.classList.contains("notice-ok"));
+  }
+  return true;
+}
+
+async function fetchAndSwap(url, init) {
+  try {
+    const response = await fetch(url, init);
+    return response.ok && swapMainFromHtml(await response.text());
+  } catch {
+    return false;
+  }
+}
+
+function initInPlaceActions() {
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (!form.classList?.contains("inline-form")) return;
+    event.preventDefault();
+    const submitBtn = form.querySelector("button[type='submit']");
+    if (submitBtn?.disabled) return;
+    if (submitBtn) submitBtn.disabled = true;
+
+    const ok = await fetchAndSwap(form.action, {
+      method: form.method,
+      body: new URLSearchParams(new FormData(form)),
+    });
+    if (!ok) form.submit();
+  });
+
+  document.addEventListener("click", async (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.(".show-more-wrap a");
+    if (!link) return;
+    event.preventDefault();
+    if (link.getAttribute("aria-busy") === "true") return;
+    link.setAttribute("aria-busy", "true");
+
+    if (await fetchAndSwap(link.href)) {
+      window.history.replaceState(null, "", link.href);
+    } else {
+      window.location.assign(link.href);
+    }
+  });
+}
+
 function initAutoRefresh() {
   const refreshBtn = document.getElementById("auto-refresh-btn");
   if (!refreshBtn) return;
 
   let refreshTimer = null;
-  const runInProgress = document.body.getAttribute("data-run-in-progress") === "true";
-  const intervalMs = runInProgress ? REFRESH_ACTIVE_MS : REFRESH_IDLE_MS;
 
   const isRefreshOn = () => {
     try {
@@ -227,6 +336,10 @@ function initAutoRefresh() {
       clearInterval(refreshTimer);
       refreshTimer = null;
     }
+    const intervalMs =
+      document.body.getAttribute("data-run-in-progress") === "true"
+        ? REFRESH_ACTIVE_MS
+        : REFRESH_IDLE_MS;
     const on = isRefreshOn();
     refreshBtn.textContent = on ? `Auto-refresh: ${intervalMs / 1000}s` : "Auto-refresh: Off";
     refreshBtn.classList.toggle("btn-active", on);
@@ -237,6 +350,7 @@ function initAutoRefresh() {
     }
   };
 
+  syncAutoRefresh = syncRefresh;
   syncRefresh();
   refreshBtn.addEventListener("click", () => {
     try {
