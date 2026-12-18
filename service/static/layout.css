@@ -238,12 +238,13 @@ h2 {
     background 0.12s ease,
     border-color 0.12s ease;
 }
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled):not([aria-busy="true"]) {
   background: var(--surface-subtle);
   border-color: var(--fg);
   text-decoration: none;
 }
-.btn:disabled {
+.btn:disabled,
+.btn[aria-busy="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }

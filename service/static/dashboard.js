@@ -11,9 +11,6 @@ const REFRESH_ACTIVE_MS = 5000;
 const REFRESH_IDLE_MS = 30000;
 const AUTOREFRESH_STORAGE_KEY = "ld-autorefresh";
 
-let syncAutoRefresh = () => {};
-let toastTimer = null;
-
 const localDateFormatter = new Intl.DateTimeFormat(undefined, {
   month: "short",
   day: "numeric",
@@ -34,8 +31,8 @@ const fullDateFormatter = new Intl.DateTimeFormat(undefined, {
 function initDashboard() {
   initMainBehaviors();
   setInterval(updateTimestamps, TIMESTAMP_REFRESH_MS);
-  initAutoRefresh();
-  initInPlaceActions();
+  const syncAutoRefresh = initAutoRefresh();
+  initInPlaceActions(syncAutoRefresh);
 }
 
 function initMainBehaviors(filterStates = [], sortStates = []) {
@@ -218,25 +215,79 @@ function scrollLogTailsToBottom() {
   });
 }
 
-function showToast(message, isOk) {
-  let toast = document.getElementById("dashboard-toast");
-  if (!toast) {
-    toast = document.createElement("div");
-    toast.id = "dashboard-toast";
-    toast.className = "toast";
-    toast.setAttribute("role", "status");
-    toast.setAttribute("aria-live", "polite");
-    document.body.appendChild(toast);
-  }
-  toast.textContent = message;
-  toast.classList.toggle("toast-ok", isOk);
-  toast.classList.add("toast-visible");
+/**
+ * Intercepts `.inline-form` POSTs and `Show more runs` clicks to swap `<main>`
+ * in place without resetting scroll, falling back to native navigation on error.
+ */
+function initInPlaceActions(syncAutoRefresh) {
+  const showToast = createToastController();
 
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("toast-visible"), TOAST_DURATION_MS);
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (!form.classList?.contains("inline-form")) return;
+    event.preventDefault();
+    const submitBtn = form.querySelector("button[type='submit']");
+    if (submitBtn?.disabled) return;
+    if (submitBtn) submitBtn.disabled = true;
+
+    const outcome = await fetchAndSwap(
+      form.action,
+      { method: form.method, body: new URLSearchParams(new FormData(form)) },
+      syncAutoRefresh,
+      showToast,
+    );
+    if (outcome === "fallback") form.submit();
+  });
+
+  document.addEventListener("click", async (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.(".show-more-wrap a");
+    if (!link) return;
+    event.preventDefault();
+    if (link.getAttribute("aria-busy") === "true") return;
+    link.setAttribute("aria-busy", "true");
+
+    const outcome = await fetchAndSwap(link.href, undefined, syncAutoRefresh, showToast);
+    if (outcome === "swapped") {
+      window.history.replaceState(null, "", link.href);
+    } else if (outcome === "fallback") {
+      window.location.assign(link.href);
+    }
+  });
 }
 
-function swapMainFromHtml(html) {
+/**
+ * Fetches an HTML view and swaps `<main>` in place. If a POST already redirected
+ * and only the followed GET failed, navigates to `response.url` instead of re-POSTing.
+ */
+async function fetchAndSwap(url, init, syncAutoRefresh, showToast) {
+  try {
+    const response = await fetch(url, init);
+    if (response.ok && swapMainFromHtml(await response.text(), syncAutoRefresh, showToast)) {
+      return "swapped";
+    }
+    console.warn("In-place dashboard update fell back to full navigation", {
+      url,
+      status: response.status,
+      redirected: response.redirected,
+    });
+    if (response.redirected) {
+      window.location.assign(response.url);
+      return "redirected";
+    }
+    return "fallback";
+  } catch (error) {
+    console.warn("In-place dashboard update failed; falling back to native navigation", error);
+    return "fallback";
+  }
+}
+
+/**
+ * Replaces `<main>` from server-rendered HTML while preserving scroll position,
+ * active filters, search queries, and table sort state. Moves any top `.notice`
+ * into a fixed toast so inserting a banner does not shift the viewport.
+ */
+function swapMainFromHtml(html, syncAutoRefresh, showToast) {
   const nextDoc = new DOMParser().parseFromString(html, "text/html");
   const currentMain = document.querySelector("main");
   const nextMain = nextDoc.querySelector("main");
@@ -269,50 +320,31 @@ function swapMainFromHtml(html) {
   return true;
 }
 
-async function fetchAndSwap(url, init) {
-  try {
-    const response = await fetch(url, init);
-    return response.ok && swapMainFromHtml(await response.text());
-  } catch {
-    return false;
-  }
-}
+function createToastController() {
+  let toastTimer = null;
 
-function initInPlaceActions() {
-  document.addEventListener("submit", async (event) => {
-    const form = event.target;
-    if (!form.classList?.contains("inline-form")) return;
-    event.preventDefault();
-    const submitBtn = form.querySelector("button[type='submit']");
-    if (submitBtn?.disabled) return;
-    if (submitBtn) submitBtn.disabled = true;
-
-    const ok = await fetchAndSwap(form.action, {
-      method: form.method,
-      body: new URLSearchParams(new FormData(form)),
-    });
-    if (!ok) form.submit();
-  });
-
-  document.addEventListener("click", async (event) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const link = event.target.closest?.(".show-more-wrap a");
-    if (!link) return;
-    event.preventDefault();
-    if (link.getAttribute("aria-busy") === "true") return;
-    link.setAttribute("aria-busy", "true");
-
-    if (await fetchAndSwap(link.href)) {
-      window.history.replaceState(null, "", link.href);
-    } else {
-      window.location.assign(link.href);
+  return (message, isOk) => {
+    let toast = document.getElementById("dashboard-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "dashboard-toast";
+      toast.className = "toast";
+      toast.setAttribute("role", "status");
+      toast.setAttribute("aria-live", "polite");
+      document.body.appendChild(toast);
     }
-  });
+    toast.textContent = message;
+    toast.classList.toggle("toast-ok", isOk);
+    toast.classList.add("toast-visible");
+
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("toast-visible"), TOAST_DURATION_MS);
+  };
 }
 
 function initAutoRefresh() {
   const refreshBtn = document.getElementById("auto-refresh-btn");
-  if (!refreshBtn) return;
+  if (!refreshBtn) return () => {};
 
   let refreshTimer = null;
 
@@ -350,7 +382,6 @@ function initAutoRefresh() {
     }
   };
 
-  syncAutoRefresh = syncRefresh;
   syncRefresh();
   refreshBtn.addEventListener("click", () => {
     try {
@@ -358,6 +389,8 @@ function initAutoRefresh() {
     } catch {}
     syncRefresh();
   });
+
+  return syncRefresh;
 }
 
 initDashboard();
