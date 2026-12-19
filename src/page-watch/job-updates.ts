@@ -125,6 +125,11 @@ async function extractJobDescriptionsForMatches(
   await Promise.all(Array.from({ length: concurrency }, runWorker));
 }
 
+/**
+ * Extracts and archives one job description, retrying only thrown extraction errors up to
+ * `attemptCount`; explicit `unavailable` results and archive failures skip retries and remove
+ * any stale description.
+ */
 async function extractOneJobDescription(job: JobIdentity, context: RunContext): Promise<void> {
   const token = jobToken(job);
   const { attemptCount, retryDelayMs } = APPLICATION_CONFIG.jobDescriptions;

@@ -1202,7 +1202,7 @@ test("overwrites existing stored job descriptions on re-appear and isolates extr
 
 test("retries failed job description extraction up to three attempts and skips retries on unavailable", async () => {
   const calls: string[] = [];
-  const directory = mkdtempSync(join(tmpdir(), "watch-urls-jd-retry-"));
+  const directory = mkdtempSync(join(tmpdir(), "watch-urls-job-description-retry-"));
   const store = createJobDescriptionStore(directory);
 
   const flakyJob: JobIdentity = {
@@ -1281,11 +1281,12 @@ test("retries failed job description extraction up to three attempts and skips r
     const recovered = await store.read(jobToken(flakyJob));
     assert.equal(recovered?.markdown, "Recovered on attempt 3.");
 
+    const expectedRetryWaits = (APPLICATION_CONFIG.jobDescriptions.attemptCount - 1) * 2;
     assert.equal(
       calls.filter(
         (call) => call === `wait-for-retry:${APPLICATION_CONFIG.jobDescriptions.retryDelayMs}`,
       ).length,
-      4,
+      expectedRetryWaits,
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });
