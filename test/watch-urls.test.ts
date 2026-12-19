@@ -1200,6 +1200,98 @@ test("overwrites existing stored job descriptions on re-appear and isolates extr
   }
 });
 
+test("retries failed job description extraction up to three attempts and skips retries on unavailable", async () => {
+  const calls: string[] = [];
+  const directory = mkdtempSync(join(tmpdir(), "watch-urls-jd-retry-"));
+  const store = createJobDescriptionStore(directory);
+
+  const flakyJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Flaky Role",
+    link: "https://example.com/jobs/flaky",
+    pageUrl: URL,
+  };
+  const permanentlyFailingJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Stalled Role",
+    link: "https://example.com/jobs/stalled",
+    pageUrl: URL,
+  };
+  const unavailableJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Closed Role",
+    link: "https://example.com/jobs/closed",
+    pageUrl: URL,
+  };
+
+  const attemptCounts = new Map<string, number>();
+
+  try {
+    const deps = makeDependencies(calls, {
+      compareSnapshots: async () => CHANGED_COMPARISON,
+      runJudgeAgent: async () => ({ state: "matched", text: "Three roles" }),
+      readJobs: async (snapshot) =>
+        snapshot === CHANGED_COMPARISON.current
+          ? [
+              { title: flakyJob.title, link: flakyJob.link },
+              { title: permanentlyFailingJob.title, link: permanentlyFailingJob.link },
+              { title: unavailableJob.title, link: unavailableJob.link },
+            ]
+          : [],
+      jobDescriptions: store,
+      extractJobDescription: async (task) => {
+        const attempt = (attemptCounts.get(task.title) ?? 0) + 1;
+        attemptCounts.set(task.title, attempt);
+
+        if (task.title === unavailableJob.title) {
+          return { status: "unavailable", reason: "Listing closed." };
+        }
+        if (task.title === permanentlyFailingJob.title) {
+          throw new Error("OpenAI completions stream stalled");
+        }
+        if (attempt < 3) {
+          throw new Error(`transient failure on attempt ${attempt}`);
+        }
+        return {
+          status: "extracted",
+          metadata: {
+            title: task.title,
+            employer: "Example Company",
+            listingUrl: task.url,
+            department: null,
+            location: "Toronto, ON",
+            workArrangement: null,
+            employmentType: null,
+            unionStatus: null,
+            compensation: null,
+            postedDate: null,
+            closingDate: null,
+          },
+          markdown: "Recovered on attempt 3.",
+        };
+      },
+    });
+
+    await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, deps);
+
+    assert.equal(attemptCounts.get(flakyJob.title), 3);
+    assert.equal(attemptCounts.get(permanentlyFailingJob.title), 3);
+    assert.equal(attemptCounts.get(unavailableJob.title), 1);
+
+    const recovered = await store.read(jobToken(flakyJob));
+    assert.equal(recovered?.markdown, "Recovered on attempt 3.");
+
+    assert.equal(
+      calls.filter(
+        (call) => call === `wait-for-retry:${APPLICATION_CONFIG.jobDescriptions.retryDelayMs}`,
+      ).length,
+      4,
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("removes stale stored job descriptions on failed or unavailable re-extraction and omits Summarize button", async () => {
   const calls: string[] = [];
   const directory = mkdtempSync(join(tmpdir(), "watch-urls-jd-stale-"));

@@ -16,6 +16,8 @@ export type ApplicationConfig = Readonly<{
   jobDescriptions: Readonly<{
     maxTimeSeconds: string;
     concurrency: number;
+    attemptCount: number;
+    retryDelayMs: number;
   }>;
   pageChecks: Readonly<{
     concurrency: number;
@@ -47,6 +49,8 @@ export const APPLICATION_CONFIG = {
   jobDescriptions: {
     maxTimeSeconds: "1800",
     concurrency: 2,
+    attemptCount: 3,
+    retryDelayMs: 10_000,
   },
   pageChecks: {
     concurrency: 3,
