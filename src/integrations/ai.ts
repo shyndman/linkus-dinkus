@@ -119,8 +119,10 @@ export async function generateLanguageModelText(
   }
 }
 
-export function createDecisionModel(): Experimental_DecisionModel {
-  const { baseURL, apiKey, modelId } = readDecisionModelConfig();
+export function createDecisionModel(
+  config: DecisionModelConfig = readDecisionModelConfig(),
+): Experimental_DecisionModel {
+  const { baseURL, apiKey, modelId } = config;
   const provider = createTypeSafeAi({
     baseURL: new URL(API_VERSION_PATH, baseURL).href,
     apiKey,

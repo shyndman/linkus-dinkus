@@ -4,7 +4,7 @@ import { experimental_decide, type Experimental_DecisionModel } from "ai";
 import { errorDetail, logger } from "../logger.ts";
 import type { JudgmentResult } from "../page-watch/judgment.ts";
 import type { ChangeJudgeTask } from "../page-watch/context.ts";
-import { createDecisionModel } from "./ai.ts";
+import { createDecisionModel, readDecisionModelConfig } from "./ai.ts";
 import {
   getActiveObservationId,
   getActiveTraceId,
@@ -49,11 +49,12 @@ export type ChangeJudgeState = Readonly<{
 /** Runs the decision model against a changed-page diff, tracing the `decide` generation and recording Langfuse scores. */
 export async function runChangeJudge(
   task: ChangeJudgeTask,
-  model: Experimental_DecisionModel = createDecisionModel(),
+  injectedModel?: Experimental_DecisionModel,
 ): Promise<JudgmentResult> {
   const startedAt = Date.now();
   const state = buildChangeJudgeState(task);
   const parentObservationId = getActiveObservationId();
+  const decisionTarget = resolveDecisionTarget(injectedModel);
 
   logger.info("running the change judge decision model.", {
     url: task.url,
@@ -63,13 +64,13 @@ export async function runChangeJudge(
 
   let decision;
   try {
-    decision = await runDecideGeneration(model, state);
+    decision = await runDecideGeneration(decisionTarget.model, decisionTarget.modelId, state);
   } catch (error: unknown) {
     logger.error("change judge decision model failed.", {
       url: task.url,
       organization: task.organizationName,
-      baseURL: process.env.DECISION_MODEL_URL ?? null,
-      model: typeof model === "string" ? model : model.modelId,
+      baseURL: decisionTarget.baseURL,
+      model: decisionTarget.modelId,
       durationMs: Date.now() - startedAt,
       error: errorDetail(error),
     });
@@ -127,10 +128,25 @@ export function classifyChangeJudgment(
   return { state: "not-matched" };
 }
 
+function resolveDecisionTarget(
+  injectedModel: Experimental_DecisionModel | undefined,
+): Readonly<{ model: Experimental_DecisionModel; modelId: string; baseURL: string | null }> {
+  if (injectedModel !== undefined) {
+    const modelId = typeof injectedModel === "string" ? injectedModel : injectedModel.modelId;
+    return { model: injectedModel, modelId, baseURL: null };
+  }
+
+  const config = readDecisionModelConfig();
+  return { model: createDecisionModel(config), modelId: config.modelId, baseURL: config.baseURL };
+}
+
 /** Wraps `experimental_decide` in a `decide` generation span with thresholds and resolved model metadata. */
-async function runDecideGeneration(model: Experimental_DecisionModel, state: ChangeJudgeState) {
+async function runDecideGeneration(
+  model: Experimental_DecisionModel,
+  requestedModelId: string,
+  state: ChangeJudgeState,
+) {
   return withGenerationSpan(DECIDE_SPAN_NAME, async (generation) => {
-    const requestedModelId = typeof model === "string" ? model : model.modelId;
     generation.update({
       model: requestedModelId,
       input: { state, questions: CHANGE_JUDGE_QUESTIONS },

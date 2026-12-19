@@ -213,4 +213,36 @@ test("errorDetail preserves plain messages and enriches timeout, cause, and AI S
     errorDetail(retryError),
     'AI_RetryError: Failed after 3 attempts (reason maxRetriesExceeded, attempts 3) ← AI_APICallError: Bad Gateway (status 502, url https://omp.don.haus/v1/chat/completions?…, body "upstream unavailable") ← connect ECONNREFUSED 127.0.0.1:8080',
   );
+
+  const longBodyError = new APICallError({
+    message: "Server Error",
+    url: "https://omp.don.haus/v1/chat/completions",
+    requestBodyValues: {},
+    statusCode: 500,
+    responseBody: "x".repeat(250),
+  });
+  assert.equal(
+    errorDetail(longBodyError),
+    `AI_APICallError: Server Error (status 500, url https://omp.don.haus/v1/chat/completions, body "${"x".repeat(200)}…")`,
+  );
+
+  const aggregateFetchError = new TypeError("fetch failed", {
+    cause: new AggregateError(
+      [
+        Object.assign(new Error("connect ECONNREFUSED ::1:443"), { code: "ECONNREFUSED" }),
+        Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" }),
+      ],
+      "",
+    ),
+  });
+  assert.equal(
+    errorDetail(aggregateFetchError),
+    "TypeError: fetch failed ← AggregateError (2 errors) ← connect ECONNREFUSED ::1:443",
+  );
+
+  let deepError: Error = new Error("level-6");
+  for (let level = 5; level >= 1; level -= 1) {
+    deepError = new Error(`level-${level}`, { cause: deepError });
+  }
+  assert.equal(errorDetail(deepError), "level-1 ← level-2 ← level-3 ← level-4 ← level-5");
 });
