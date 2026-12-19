@@ -1,8 +1,7 @@
 /** CLI entry point (`bin/quip`) that sends one prompt to the Linkus Dinkus persona and prints the reply. */
 
 import { readFile } from "node:fs/promises";
-import { generateText } from "ai";
-import { createLanguageModel } from "../integrations/ai.ts";
+import { generateLanguageModelText } from "../integrations/ai.ts";
 import { withRootTrace, withTelemetry } from "../integrations/telemetry/index.ts";
 import { logger } from "../logger.ts";
 import { fail } from "../runtime.ts";
@@ -25,11 +24,10 @@ try {
     withRootTrace(
       { traceName: QUIP_TRACE_NAME, input: promptText },
       async (span): Promise<string> => {
-        const result = await generateText({
-          model: createLanguageModel(),
+        const result = await generateLanguageModelText({
+          functionId: QUIP_TRACE_NAME,
           system,
           prompt: promptText,
-          telemetry: { functionId: QUIP_TRACE_NAME },
         });
         span.update({ output: result.text });
         return result.text;

@@ -17,6 +17,7 @@ import {
   type LogRecord,
   type Sink,
 } from "@logtape/logtape";
+import { APICallError, RetryError } from "ai";
 
 type LogValue = string | number | boolean | null;
 export type LogFields = Readonly<Record<string, LogValue>>;
@@ -94,6 +95,8 @@ const MILLISECONDS_PER_MINUTE = MILLISECONDS_PER_SECOND * SECONDS_PER_MINUTE;
 const URL_TOKEN_PATTERN = /\bhttps?:\/\/[^\s]+/gu;
 const URL_TRAILING_PUNCTUATION_PATTERN = /[),.;:\]}]+$/u;
 const QUERY_ELLIPSIS = "…";
+const MAX_ERROR_CAUSE_DEPTH = 5;
+const MAX_ERROR_BODY_CHARS = 200;
 export const LOG_FORMAT_ENVIRONMENT_VARIABLE = "LOG_FORMAT";
 const JSON_LOG_FORMAT = "json";
 export const SITE_LOG_TAG_ENVIRONMENT_VARIABLE = "PAGE_WATCH_SITE_TAG";
@@ -299,6 +302,78 @@ export function withSiteLogTag<T>(site: string, callback: () => Promise<T>): Pro
   return siteLogTagStorage.run(site, callback);
 }
 
+/** Formats an unknown error with its type, network/HTTP metadata, and cause chain for structured logs. */
 export function errorDetail(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (!(error instanceof Error)) return String(error);
+
+  const segments: string[] = [];
+  let current: unknown = error;
+
+  for (
+    let depth = 0;
+    depth < MAX_ERROR_CAUSE_DEPTH && current !== undefined && current !== null;
+    depth += 1
+  ) {
+    if (!(current instanceof Error)) {
+      segments.push(String(current));
+      break;
+    }
+
+    segments.push(formatSingleError(current));
+    current = nextErrorCause(current);
+  }
+
+  return segments.join(" ← ");
+}
+
+function nextErrorCause(error: Error): unknown {
+  if (error.cause !== undefined) return error.cause;
+  if (RetryError.isInstance(error)) return error.lastError;
+  if (error instanceof AggregateError && error.errors.length > 0) return error.errors[0];
+  return undefined;
+}
+
+function formatSingleError(error: Error): string {
+  const headline =
+    error.name.length > 0 && error.name !== "Error"
+      ? error.message.length > 0
+        ? `${error.name}: ${error.message}`
+        : error.name
+      : error.message;
+  const code = "code" in error && typeof error.code === "string" ? error.code : undefined;
+  const codeSuffix =
+    code !== undefined && code.length > 0 && !error.message.includes(code) ? ` [${code}]` : "";
+
+  const parts = formatStructuredErrorParts(error);
+  const metadata = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+  return `${headline}${codeSuffix}${metadata}`;
+}
+
+function formatStructuredErrorParts(error: Error): string[] {
+  const parts: string[] = [];
+
+  if (APICallError.isInstance(error)) {
+    if (error.statusCode !== undefined) parts.push(`status ${error.statusCode}`);
+    if (error.url.length > 0) parts.push(`url ${elideUrlQueries(error.url)}`);
+
+    const compactBody = error.responseBody?.replace(/\s+/gu, " ").trim();
+    if (compactBody) {
+      const excerpt =
+        compactBody.length > MAX_ERROR_BODY_CHARS
+          ? `${compactBody.slice(0, MAX_ERROR_BODY_CHARS)}${QUERY_ELLIPSIS}`
+          : compactBody;
+      parts.push(`body ${JSON.stringify(excerpt)}`);
+    }
+  }
+
+  if (RetryError.isInstance(error)) {
+    parts.push(`reason ${error.reason}`);
+    if (error.errors.length > 0) parts.push(`attempts ${error.errors.length}`);
+  }
+
+  if (error instanceof AggregateError && error.errors.length > 1) {
+    parts.push(`${error.errors.length} errors`);
+  }
+
+  return parts;
 }

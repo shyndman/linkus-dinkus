@@ -1,7 +1,7 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createTypeSafeAi } from "@ai-sdk/typesafe-ai";
-import type { Experimental_DecisionModel, LanguageModel } from "ai";
-import { logger } from "../logger.ts";
+import { generateText, type Experimental_DecisionModel } from "ai";
+import { errorDetail, logger } from "../logger.ts";
 
 import "../runtime.ts";
 
@@ -60,7 +60,25 @@ export function readDecisionModelConfig(): DecisionModelConfig {
   };
 }
 
-export function createLanguageModel(): LanguageModel {
+export type GenerateLanguageModelTextOptions = Readonly<{
+  functionId: string;
+  prompt: string;
+  system?: string;
+  timeoutMs?: number;
+}>;
+
+export type GeneratedLanguageModelText = Readonly<{
+  text: string;
+  modelId: string;
+  inputTokens: number;
+  outputTokens: number;
+}>;
+
+/** Calls the configured LLM provider with unified structured failure logging. */
+export async function generateLanguageModelText(
+  options: GenerateLanguageModelTextOptions,
+): Promise<GeneratedLanguageModelText> {
+  const startedAt = performance.now();
   const { baseURL, apiKey, modelId, modelProvider } = readLlmProviderConfig();
   const provider = createOpenAICompatible({
     baseURL: new URL(API_VERSION_PATH, baseURL).href,
@@ -72,11 +90,39 @@ export function createLanguageModel(): LanguageModel {
   });
 
   logger.debug("the AI SDK model is ready.", { model: modelId });
-  return provider.chatModel(modelId);
+
+  try {
+    const result = await generateText({
+      model: provider.chatModel(modelId),
+      prompt: options.prompt,
+      ...(options.system !== undefined ? { system: options.system } : {}),
+      ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
+      telemetry: { functionId: options.functionId },
+    });
+
+    return {
+      text: result.text,
+      modelId,
+      inputTokens: result.usage.inputTokens ?? 0,
+      outputTokens: result.usage.outputTokens ?? 0,
+    };
+  } catch (error: unknown) {
+    logger.error("LLM model request failed.", {
+      functionId: options.functionId,
+      baseURL,
+      model: modelId,
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      durationMs: Math.round(performance.now() - startedAt),
+      error: errorDetail(error),
+    });
+    throw error;
+  }
 }
 
-export function createDecisionModel(): Experimental_DecisionModel {
-  const { baseURL, apiKey, modelId } = readDecisionModelConfig();
+export function createDecisionModel(
+  config: DecisionModelConfig = readDecisionModelConfig(),
+): Experimental_DecisionModel {
+  const { baseURL, apiKey, modelId } = config;
   const provider = createTypeSafeAi({
     baseURL: new URL(API_VERSION_PATH, baseURL).href,
     apiKey,

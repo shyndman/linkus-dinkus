@@ -5,10 +5,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { generateText } from "ai";
 import { z } from "zod";
 import { APPLICATION_CONFIG } from "../config.ts";
-import { createLanguageModel } from "../integrations/ai.ts";
+import { generateLanguageModelText } from "../integrations/ai.ts";
 import {
   buildActiveTraceContextMeta,
   getActiveTraceId,
@@ -452,19 +451,18 @@ async function requestSchedule(
     { timeZone },
   );
 
-  const result = await generateText({
-    model: createLanguageModel(),
+  const result = await generateLanguageModelText({
+    functionId: PARSE_RUN_SCHEDULE_FUNCTION_ID,
     prompt: buildSchedulePrompt(runFrequency, validationError, timeZone),
-    timeout: Number(APPLICATION_CONFIG.agents.scheduleMaxTimeSeconds) * MILLISECONDS_PER_SECOND,
-    telemetry: { functionId: PARSE_RUN_SCHEDULE_FUNCTION_ID },
+    timeoutMs: Number(APPLICATION_CONFIG.agents.scheduleMaxTimeSeconds) * MILLISECONDS_PER_SECOND,
   });
 
   recordLlmCallBestEffort({
     pageSlug: null,
     purpose: "schedule",
-    model: process.env.LLM_PROVIDER_MODEL_ID ?? "unknown",
-    inputTokens: result.usage.inputTokens ?? 0,
-    outputTokens: result.usage.outputTokens ?? 0,
+    model: result.modelId,
+    inputTokens: result.inputTokens,
+    outputTokens: result.outputTokens,
     durationMs: Math.round(performance.now() - startedAt),
   });
 
@@ -658,7 +656,17 @@ async function loadRunConfiguration(dryRun: boolean): Promise<PageWatchConfigura
         metadata: { dryRun },
       },
       async (retriever) => {
-        await client.connect(transport);
+        const connectStartedAt = performance.now();
+        try {
+          await client.connect(transport);
+        } catch (error: unknown) {
+          logger.error("could not connect to Google Sheets.", {
+            command: mcpServer.command,
+            durationMs: Math.round(performance.now() - connectStartedAt),
+            error: errorDetail(error),
+          });
+          throw error;
+        }
         logger.info("connected to Google Sheets.");
 
         const configurationSource = createGoogleSheetsConfigurationSource(

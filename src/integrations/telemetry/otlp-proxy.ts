@@ -155,6 +155,7 @@ export class OtlpProxy {
   }
 
   private async forwardTraceBatch(payload: Uint8Array, runId: string): Promise<void> {
+    const startedAt = performance.now();
     try {
       const response = await fetch(this.targetUrl, {
         method: "POST",
@@ -171,13 +172,18 @@ export class OtlpProxy {
         const responseText = await response.text().catch(() => "");
         logger.error("Langfuse rejected a forwarded OTLP trace batch.", {
           runId,
+          targetUrl: this.targetUrl,
           status: response.status,
+          durationMs: Math.round(performance.now() - startedAt),
           body: responseText.slice(0, MAX_ERROR_BODY_CHARS),
         });
       }
     } catch (error: unknown) {
       logger.error("failed to forward an OTLP trace batch to Langfuse.", {
         runId,
+        targetUrl: this.targetUrl,
+        timeoutMs: FORWARD_TIMEOUT_MS,
+        durationMs: Math.round(performance.now() - startedAt),
         error: errorDetail(error),
       });
     }

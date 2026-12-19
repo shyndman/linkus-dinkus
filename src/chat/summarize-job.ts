@@ -1,8 +1,7 @@
 /** Summarizes stored job descriptions into concise bullet points for Telegram replies. */
 
 import { readFile } from "node:fs/promises";
-import { generateText } from "ai";
-import { createLanguageModel } from "../integrations/ai.ts";
+import { generateLanguageModelText } from "../integrations/ai.ts";
 import type { SummaryBullet } from "../integrations/telegram-format.ts";
 import type { JobDescriptionDocument } from "../job-descriptions/schema.ts";
 import { createJobDescriptionStore, type JobDescriptionStore } from "../job-descriptions/store.ts";
@@ -87,11 +86,10 @@ function buildSummaryUserPrompt(job: JobIdentity, document: JobDescriptionDocume
 }
 
 async function defaultGenerateSummaryText(system: string, prompt: string): Promise<string> {
-  const result = await generateText({
-    model: createLanguageModel(),
+  const result = await generateLanguageModelText({
+    functionId: SUMMARIZE_JOB_FUNCTION_ID,
     system,
     prompt,
-    telemetry: { functionId: SUMMARIZE_JOB_FUNCTION_ID },
   });
   return result.text;
 }
