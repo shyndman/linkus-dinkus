@@ -16,7 +16,7 @@ const STYLED_OMP_RUNNER_PATH = resolve(
   "run-omp-with-styled-output.ts",
 );
 
-export const DEFAULT_AGENT_THINKING = "high";
+export const DEFAULT_AGENT_THINKING = "low";
 
 export type OmpAgentRunResult = Readonly<{
   rootSpanId: string | undefined;
