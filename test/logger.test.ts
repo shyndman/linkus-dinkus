@@ -8,10 +8,12 @@ import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
+import { APICallError, RetryError } from "ai";
 import {
   LOG_FORMAT_ENVIRONMENT_VARIABLE,
   LOG_LEVEL_ENVIRONMENT_VARIABLE,
   SITE_LOG_TAG_ENVIRONMENT_VARIABLE,
+  errorDetail,
 } from "../src/logger.ts";
 
 const LOG_PROGRAM =
@@ -179,4 +181,36 @@ test("preserves literal curly braces in log messages when fields match brace key
   const entry = JSON.parse(result.stderr) as Record<string, unknown>;
   assert.equal(entry.message, "kept {url} and {unknown}");
   assert.equal(entry.url, "https://example.com/jobs?…");
+});
+
+test("errorDetail preserves plain messages and enriches timeout, cause, and AI SDK errors", (): void => {
+  assert.equal(errorDetail(new Error("plain failure")), "plain failure");
+  assert.equal(errorDetail("raw string"), "raw string");
+
+  const timeoutError = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  assert.equal(errorDetail(timeoutError), "TimeoutError: The operation was aborted due to timeout");
+
+  const socketError = Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+  const fetchError = new TypeError("fetch failed", { cause: socketError });
+  assert.equal(errorDetail(fetchError), "TypeError: fetch failed ← socket hang up [ECONNRESET]");
+
+  const apiError = new APICallError({
+    message: "Bad Gateway",
+    url: "https://omp.don.haus/v1/chat/completions?key=secret",
+    requestBodyValues: {},
+    statusCode: 502,
+    responseBody: "upstream\n  unavailable",
+    cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:8080"), {
+      code: "ECONNREFUSED",
+    }),
+  });
+  const retryError = new RetryError({
+    message: "Failed after 3 attempts",
+    reason: "maxRetriesExceeded",
+    errors: [apiError, apiError, apiError],
+  });
+  assert.equal(
+    errorDetail(retryError),
+    'AI_RetryError: Failed after 3 attempts (reason maxRetriesExceeded, attempts 3) ← AI_APICallError: Bad Gateway (status 502, url https://omp.don.haus/v1/chat/completions?…, body "upstream unavailable") ← connect ECONNREFUSED 127.0.0.1:8080',
+  );
 });

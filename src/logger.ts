@@ -299,6 +299,65 @@ export function withSiteLogTag<T>(site: string, callback: () => Promise<T>): Pro
   return siteLogTagStorage.run(site, callback);
 }
 
+const MAX_ERROR_CAUSE_DEPTH = 5;
+const MAX_ERROR_BODY_CHARS = 200;
+
+function readStringProperty(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function formatSingleError(error: Error): string {
+  const record = error as unknown as Record<string, unknown>;
+  const name = error.name.length > 0 && error.name !== "Error" ? `${error.name}: ` : "";
+  const code = readStringProperty(record, "code");
+  const codeSuffix = code !== undefined && !error.message.includes(code) ? ` [${code}]` : "";
+
+  const parts: string[] = [];
+  if (typeof record.statusCode === "number" && Number.isFinite(record.statusCode)) {
+    parts.push(`status ${record.statusCode}`);
+  }
+  const url = readStringProperty(record, "url");
+  if (url !== undefined) parts.push(`url ${elideUrlQueries(url)}`);
+  const reason = readStringProperty(record, "reason");
+  if (reason !== undefined) parts.push(`reason ${reason}`);
+  if (Array.isArray(record.errors) && record.errors.length > 0) {
+    parts.push(`attempts ${record.errors.length}`);
+  }
+  const compactBody = readStringProperty(record, "responseBody")?.replace(/\s+/gu, " ").trim();
+  if (compactBody) {
+    const excerpt =
+      compactBody.length > MAX_ERROR_BODY_CHARS
+        ? `${compactBody.slice(0, MAX_ERROR_BODY_CHARS)}${QUERY_ELLIPSIS}`
+        : compactBody;
+    parts.push(`body ${JSON.stringify(excerpt)}`);
+  }
+
+  const metadata = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+  return `${name}${error.message}${codeSuffix}${metadata}`;
+}
+
+/** Formats an unknown error with its type, network/HTTP metadata, and cause chain for structured logs. */
 export function errorDetail(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (!(error instanceof Error)) return String(error);
+
+  const segments: string[] = [];
+  let current: unknown = error;
+
+  for (
+    let depth = 0;
+    depth < MAX_ERROR_CAUSE_DEPTH && current !== undefined && current !== null;
+    depth += 1
+  ) {
+    if (!(current instanceof Error)) {
+      segments.push(String(current));
+      break;
+    }
+
+    segments.push(formatSingleError(current));
+    const record = current as unknown as Record<string, unknown>;
+    current = current.cause ?? record.lastError;
+  }
+
+  return segments.join(" ← ");
 }

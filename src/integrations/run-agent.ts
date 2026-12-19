@@ -32,7 +32,11 @@ async function main(): Promise<void> {
     { mode: 0o600 },
   );
 
-  logger.debug("starting the agent with the configured LLM provider.", { model: modelId });
+  const startedAt = performance.now();
+  logger.debug("starting the agent with the configured LLM provider.", {
+    baseURL,
+    model: modelId,
+  });
 
   const child = spawn(process.argv[2], ["--model", modelId, ...process.argv.slice(3)], {
     cwd: PROJECT_ROOT,
@@ -42,7 +46,13 @@ async function main(): Promise<void> {
   const [status, signal] = (await once(child, "close")) as [number | null, NodeJS.Signals | null];
 
   if (status !== 0) {
-    logger.error("configured agent process failed.", { status, signal });
+    logger.error("configured agent process failed.", {
+      baseURL,
+      model: modelId,
+      durationMs: Math.round(performance.now() - startedAt),
+      status,
+      signal,
+    });
     process.exitCode = status ?? 1;
     return;
   }

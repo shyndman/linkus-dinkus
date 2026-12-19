@@ -1,7 +1,7 @@
 /** Evaluates canonical Markdown diffs against the notification trigger using the decision model. */
 
 import { experimental_decide, type Experimental_DecisionModel } from "ai";
-import { logger } from "../logger.ts";
+import { errorDetail, logger } from "../logger.ts";
 import type { JudgmentResult } from "../page-watch/judgment.ts";
 import type { ChangeJudgeTask } from "../page-watch/context.ts";
 import { createDecisionModel } from "./ai.ts";
@@ -61,7 +61,20 @@ export async function runChangeJudge(
     differenceBytes: Buffer.byteLength(task.comparison.diff),
   });
 
-  const decision = await runDecideGeneration(model, state);
+  let decision;
+  try {
+    decision = await runDecideGeneration(model, state);
+  } catch (error: unknown) {
+    logger.error("change judge decision model failed.", {
+      url: task.url,
+      organization: task.organizationName,
+      baseURL: process.env.DECISION_MODEL_URL ?? null,
+      model: typeof model === "string" ? model : model.modelId,
+      durationMs: Date.now() - startedAt,
+      error: errorDetail(error),
+    });
+    throw error;
+  }
   const matchProbability = decision.answers.matches_trigger.probability;
   const failureProbability = decision.answers.looks_like_extraction_failure.probability;
   const judgment = classifyChangeJudgment(matchProbability, failureProbability);

@@ -37,6 +37,7 @@ export async function runOmpAgent(
       thinking,
       maxTime,
       prompt,
+      telemetry.role,
       { ...process.env, ...environment, ...telemetryEnv },
       startedAt,
     ),
@@ -74,6 +75,7 @@ function spawnStyledOmpProcess(
   thinking: typeof DEFAULT_AGENT_THINKING,
   maxTime: string,
   prompt: string,
+  role: OmpRunTelemetryOptions["role"],
   env: NodeJS.ProcessEnv,
   startedAt: number,
 ): Promise<void> {
@@ -87,7 +89,7 @@ function spawnStyledOmpProcess(
 
   child.once("error", (error: Error): void => {
     startFailed = true;
-    logger.error("agent could not start.", { error: error.message });
+    logger.error("agent could not start.", { role, error: error.message });
     reject(new Error(`omp failed to start: ${error.message}`));
   });
 
@@ -95,6 +97,7 @@ function spawnStyledOmpProcess(
     if (startFailed) return;
     if (status !== 0) {
       logger.error("agent failed.", {
+        role,
         durationMs: Math.round(performance.now() - startedAt),
         status,
         signal,
