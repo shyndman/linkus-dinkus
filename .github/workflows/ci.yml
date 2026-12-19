@@ -1,4 +1,4 @@
-name: Publish OCI image
+name: CI
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: image-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -57,9 +57,67 @@ jobs:
       - name: Run checks
         run: task check
 
-  publish:
-    name: Validate and publish linux/amd64 image
+  validate-image:
+    name: Build and validate linux/amd64 image
     needs: [check]
+    runs-on: ubuntu-latest
+    outputs:
+      omp_version: ${{ steps.omp.outputs.version }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.3.0
+
+      - name: Resolve latest omp version
+        id: omp
+        run: |
+          version="$(npm view @oh-my-pi/pi-coding-agent version)"
+          test -n "$version"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Build image for validation
+        uses: docker/build-push-action@v7.3.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: linkus-dinkus:validation
+          build-args: |
+            OMP_VERSION=${{ steps.omp.outputs.version }}
+          secrets: |
+            "github_token=${{ secrets.GITHUB_TOKEN }}"
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Validate installed runtime and service layout
+        run: |
+          docker run --rm --entrypoint /bin/sh linkus-dinkus:validation -ec '
+            test "$(id --user)" = "1000"
+            node --version
+            bun --version
+            pnpm --version
+            omp --version
+            python3 --version
+            test -x /opt/linkus-dinkus/.tools/camoufox-cli/.venv/bin/camou
+            test -x /opt/linkus-dinkus/.tools/spreadsheet-mcp/.venv/bin/spreadsheet-mcp
+            test -x /opt/linkus-dinkus/service/.venv/bin/python
+            test -x /opt/linkus-dinkus/bin/check-omp-extensions
+            test -w /var/lib/linkus-dinkus
+            test -w /usr/lib/linkus-dinkus/cache
+            test -r /opt/linkus-dinkus/.omp/mcp.json
+            PYTHONPATH=/opt/linkus-dinkus/service /opt/linkus-dinkus/service/.venv/bin/python -c "import linkus_service"
+            node --import tsx --input-type=module --eval "import \"cheerio\"; console.log(process.version)" -- /var/lib/linkus-dinkus
+            /opt/linkus-dinkus/bin/check-omp-extensions /opt/linkus-dinkus
+          '
+
+  publish:
+    name: Publish linux/amd64 image
+    needs: [validate-image]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -89,48 +147,7 @@ jobs:
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 
-      - name: Resolve latest omp version
-        id: omp
-        run: |
-          version="$(npm view @oh-my-pi/pi-coding-agent version)"
-          test -n "$version"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Build image for validation
-        uses: docker/build-push-action@v7.3.0
-        with:
-          context: .
-          file: Dockerfile
-          platforms: linux/amd64
-          load: true
-          tags: linkus-dinkus:validation
-          build-args: |
-            OMP_VERSION=${{ steps.omp.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Validate installed runtime and service layout
-        run: |
-          docker run --rm --entrypoint /bin/sh linkus-dinkus:validation -ec '
-            test "$(id --user)" = "1000"
-            node --version
-            bun --version
-            pnpm --version
-            omp --version
-            python3 --version
-            test -x /opt/linkus-dinkus/.tools/camoufox-cli/.venv/bin/camou
-            test -x /opt/linkus-dinkus/.tools/spreadsheet-mcp/.venv/bin/spreadsheet-mcp
-            test -x /opt/linkus-dinkus/service/.venv/bin/python
-            test -x /opt/linkus-dinkus/bin/check-omp-extensions
-            test -w /var/lib/linkus-dinkus
-            test -w /usr/lib/linkus-dinkus/cache
-            test -r /opt/linkus-dinkus/.omp/mcp.json
-            PYTHONPATH=/opt/linkus-dinkus/service /opt/linkus-dinkus/service/.venv/bin/python -c "import linkus_service"
-            node --import tsx --input-type=module --eval "import \"cheerio\"; console.log(process.version)" -- /var/lib/linkus-dinkus
-            /opt/linkus-dinkus/bin/check-omp-extensions /opt/linkus-dinkus
-          '
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@v4.6.0
         with:
           registry: ghcr.io
@@ -138,7 +155,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish validated image
-        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v7.3.0
         with:
           context: .
@@ -147,7 +163,9 @@ jobs:
           push: true
           tags: ${{ steps.image.outputs.tags }}
           build-args: |
-            OMP_VERSION=${{ steps.omp.outputs.version }}
+            OMP_VERSION=${{ needs.validate-image.outputs.omp_version }}
+          secrets: |
+            "github_token=${{ secrets.GITHUB_TOKEN }}"
           cache-from: type=gha
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

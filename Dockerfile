@@ -63,7 +63,8 @@ RUN uv sync --directory /opt/linkus-dinkus/.tools/spreadsheet-mcp --frozen --no-
 FROM python-build AS camoufox
 
 ADD https://github.com/shyndman/camoufox-cli.git /opt/linkus-dinkus/.tools/camoufox-cli
-RUN uv sync --directory /opt/linkus-dinkus/.tools/camoufox-cli --no-dev --prerelease=allow \
+RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN \
+    uv sync --directory /opt/linkus-dinkus/.tools/camoufox-cli --no-dev --prerelease=allow \
     && /opt/linkus-dinkus/.tools/camoufox-cli/.venv/bin/camoufox fetch
 
 FROM python-build AS service-dependencies
