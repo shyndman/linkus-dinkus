@@ -398,7 +398,11 @@ async function tryRecordPageResult(
 }
 
 function toPageCheckOutcome(state: UrlWatchResult["state"]): PageCheckOutcome {
-  if (state === "changed") return "changed";
-  if (state === "unchanged") return "unchanged";
+  if (state === "changed") {
+    return "changed";
+  }
+  if (state === "unchanged") {
+    return "unchanged";
+  }
   return "initial";
 }

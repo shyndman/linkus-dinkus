@@ -19,7 +19,9 @@ const LOG_PREFIX_PATTERN = /^\d{2,}:\d{2}\.\d{3} \[(?:dbug|info|warn|err!|crit)\
 
 async function main(): Promise<void> {
   const agentArguments: readonly string[] = process.argv.slice(2);
-  if (agentArguments.length === 0) throw new Error("The styled agent runner requires arguments.");
+  if (agentArguments.length === 0) {
+    throw new Error("The styled agent runner requires arguments.");
+  }
 
   const child = spawnTsxScriptWithPipedOutput(
     CONFIGURED_AGENT_RUNNER.pathname,
@@ -40,7 +42,9 @@ async function main(): Promise<void> {
 
 async function forwardOutput(input: Readable): Promise<void> {
   const lines = createInterface({ input, crlfDelay: Infinity });
-  for await (const line of lines) await writeOutputLine(line);
+  for await (const line of lines) {
+    await writeOutputLine(line);
+  }
 }
 
 async function writeOutputLine(line: string): Promise<void> {
@@ -48,7 +52,9 @@ async function writeOutputLine(line: string): Promise<void> {
   const site = process.env[SITE_LOG_TAG_ENVIRONMENT_VARIABLE];
   const sitePrefix = site === undefined ? "" : `site: ${site} `;
   const output = `${OUTPUT_COLOR}${OUTPUT_INDENT}${sitePrefix}${message}${RESET_COLOR}\n`;
-  if (!process.stderr.write(output)) await once(process.stderr, "drain");
+  if (!process.stderr.write(output)) {
+    await once(process.stderr, "drain");
+  }
 }
 
 main().catch(fail);

@@ -157,7 +157,9 @@ function recordChangeJudgeScores(
   failureProbability: number,
 ): void {
   const traceId = getActiveTraceId();
-  if (traceId === undefined) return;
+  if (traceId === undefined) {
+    return;
+  }
 
   recordScore({
     traceId,

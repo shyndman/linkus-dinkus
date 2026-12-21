@@ -114,8 +114,12 @@ test("serializes concurrent job summaries from stored descriptions and handles m
       await delay(15);
       active -= 1;
 
-      if (prompt.includes("Trigger LLM error.")) throw new Error("LLM timeout");
-      if (prompt.includes("Unavailable")) return "UNAVAILABLE";
+      if (prompt.includes("Trigger LLM error.")) {
+        throw new Error("LLM timeout");
+      }
+      if (prompt.includes("Unavailable")) {
+        return "UNAVAILABLE";
+      }
       return "- Location: Vancouver, BC\n- Compensation: $85,000 CAD/year\n- Focus: Restoration.";
     },
   });

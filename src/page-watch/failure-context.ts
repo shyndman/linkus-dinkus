@@ -40,7 +40,9 @@ export function retrieveProcessFailureContext(
       let first = 0;
       for (; first < count; first += 1) {
         const byte = bytes[first];
-        if (byte === undefined || (byte & 0xc0) !== 0x80) break;
+        if (byte === undefined || (byte & 0xc0) !== 0x80) {
+          break;
+        }
       }
       text = bytes.subarray(first, count).toString("utf8");
     } finally {
@@ -48,7 +50,9 @@ export function retrieveProcessFailureContext(
     }
 
     const log = stripVTControlCharacters(text).trim();
-    if (log.length === 0) throw new Error("the process log is empty");
+    if (log.length === 0) {
+      throw new Error("the process log is empty");
+    }
     return { ...metadata, log, retrievalError: null };
   } catch (error: unknown) {
     const retrievalError = errorDetail(error);

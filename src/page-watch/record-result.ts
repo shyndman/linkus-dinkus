@@ -187,7 +187,9 @@ export async function recordUrlResult(
       notifier,
       retrieveProcessContext,
     );
-    if (result === "failure" && notified) alertSent = true;
+    if (result === "failure" && notified) {
+      alertSent = true;
+    }
   } finally {
     await mkdir(snapshotDirectory, { recursive: true });
     await writeFailureState(statePath, { consecutiveFailures, alertSent, lastFailureReason });

@@ -100,7 +100,9 @@ export const SITE_LOG_TAG_ENVIRONMENT_VARIABLE = "PAGE_WATCH_SITE_TAG";
 const siteLogTagStorage = new AsyncLocalStorage<string>();
 
 function resolveConfiguredLogLevel(rawLevel: string | undefined): LogTapeLevel {
-  if (rawLevel === undefined) return DEFAULT_LOG_LEVEL;
+  if (rawLevel === undefined) {
+    return DEFAULT_LOG_LEVEL;
+  }
 
   if (Object.hasOwn(ENV_LOG_LEVEL_TO_LOGTAPE, rawLevel)) {
     return ENV_LOG_LEVEL_TO_LOGTAPE[rawLevel as AcceptedEnvLogLevel];
@@ -145,9 +147,15 @@ function formatLevel(level: LogLevel): string {
 }
 
 function valueColor(value: unknown): string {
-  if (typeof value === "string") return STRING_VALUE_COLOR;
-  if (typeof value === "number") return NUMBER_VALUE_COLOR;
-  if (typeof value === "boolean") return BOOLEAN_VALUE_COLOR;
+  if (typeof value === "string") {
+    return STRING_VALUE_COLOR;
+  }
+  if (typeof value === "number") {
+    return NUMBER_VALUE_COLOR;
+  }
+  if (typeof value === "boolean") {
+    return BOOLEAN_VALUE_COLOR;
+  }
 
   return NULL_VALUE_COLOR;
 }
@@ -157,7 +165,9 @@ function elideUrlQueries(text: string): string {
     const suffix = token.match(URL_TRAILING_PUNCTUATION_PATTERN)?.[0] ?? "";
     const url = token.slice(0, token.length - suffix.length);
     const queryStart = url.indexOf("?");
-    if (queryStart === -1) return token;
+    if (queryStart === -1) {
+      return token;
+    }
 
     return `${url.slice(0, queryStart)}?${QUERY_ELLIPSIS}${suffix}`;
   });
@@ -271,7 +281,9 @@ export function getSiteLogTag(): string | undefined {
 
 function writeLog(level: LogLevel, message: string, fields: LogFields = {}): void {
   const logtapeLevel = ENV_LOG_LEVEL_TO_LOGTAPE[level];
-  if (!logtapeLogger.isEnabledFor(logtapeLevel)) return;
+  if (!logtapeLogger.isEnabledFor(logtapeLevel)) {
+    return;
+  }
 
   const site = getSiteLogTag();
   const properties: Record<string, LogValue> =

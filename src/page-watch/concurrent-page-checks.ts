@@ -42,7 +42,9 @@ export async function runConcurrentPageChecks(
       const index = nextIndex;
       nextIndex += 1;
       const url = input.urls[index];
-      if (url === undefined) throw new Error(`No URL exists at page index ${index}`);
+      if (url === undefined) {
+        throw new Error(`No URL exists at page index ${index}`);
+      }
       const checkInput: UrlCheckInput = {
         notificationTrigger,
         pageCount: input.urls.length,

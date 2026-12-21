@@ -246,7 +246,9 @@ async function auditJobListingsExtractorIfDue(
   context: RunContext,
 ): Promise<boolean> {
   const auditDue = await context.jobListingsExtractorAudits.isDue(prepared.snapshotDirectory);
-  if (!auditDue) return false;
+  if (!auditDue) {
+    return false;
+  }
 
   logger.info("the scheduled job listings extractor audit is due.", {
     auditIntervalMinDays: APPLICATION_CONFIG.pageChecks.jobListingsExtractorAuditMinIntervalDays,
@@ -271,7 +273,9 @@ async function ensureOrganizationName(
   context: RunContext,
 ): Promise<Readonly<{ name: OrganizationName; extractorRan: boolean }>> {
   const savedName = await context.organizations.read(snapshotDirectory);
-  if (savedName !== null) return { name: savedName, extractorRan: false };
+  if (savedName !== null) {
+    return { name: savedName, extractorRan: false };
+  }
 
   await context.jobListingsExtractor.run({
     reason: "organization-name",
@@ -298,11 +302,15 @@ async function inspectJobCount(
   const currentSnapshotPath = CanonicalSnapshotPathSchema.parse(comparison.current);
   const currentJobCount = await context.snapshots.jobCount(currentSnapshotPath);
   logger.debug("read the snapshot job count.", { jobCount: currentJobCount });
-  if (comparison.state === "baseline" || currentJobCount !== 0) return null;
+  if (comparison.state === "baseline" || currentJobCount !== 0) {
+    return null;
+  }
 
   const previousSnapshot = CanonicalSnapshotPathSchema.parse(comparison.previous);
   const previousJobCount = await context.snapshots.jobCount(previousSnapshot);
-  if (previousJobCount === 0) return null;
+  if (previousJobCount === 0) {
+    return null;
+  }
 
   logger.info("the job count dropped to zero. Inspecting the capture.", {
     previousJobCount,
@@ -370,7 +378,9 @@ async function judgeChangedPage(
       const judgment = await context.changeJudge.run(task);
       evaluator.update({ metadata: { judgment: judgment.state } });
       setActiveObservationOutputIfUnset(judgment);
-      if (judgment.state === "failure") throw new Error(judgment.text);
+      if (judgment.state === "failure") {
+        throw new Error(judgment.text);
+      }
       return judgment;
     },
   );

@@ -63,7 +63,9 @@ export type JobFeedTelegramNotifier = Readonly<{
 
 function requireTelegramEnvironment(name: TelegramEnvironmentName): string {
   const value = process.env[name];
-  if (value) return value;
+  if (value) {
+    return value;
+  }
 
   logger.error("a required Telegram setting is missing.", { setting: name });
   throw new Error(`Missing required environment variable: ${name}`);
@@ -192,7 +194,9 @@ export function createJobFeedTelegramNotifier(
     options: TelegramSendOptions = {},
   ): Promise<void> {
     await sendTelegramMessage(bot, chatId, "job-feed", message, options);
-    if (debugChatId === null) return;
+    if (debugChatId === null) {
+      return;
+    }
 
     try {
       await sendTelegramMessage(bot, debugChatId, "debug-chat", message, options);

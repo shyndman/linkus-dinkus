@@ -30,7 +30,9 @@ export type LangfuseScoreInput = ScoreBase &
 /** Queues a Langfuse score on the active telemetry client, failing open if tracing is inactive or ingestion errors. */
 export function recordScore(score: LangfuseScoreInput): void {
   const runtime = getActiveTelemetryRuntime();
-  if (runtime === undefined) return;
+  if (runtime === undefined) {
+    return;
+  }
 
   try {
     runtime.client.score.create({
@@ -49,7 +51,9 @@ export function recordScore(score: LangfuseScoreInput): void {
 /** Flushes queued Langfuse scores immediately (bounded by timeout), failing open on errors. */
 export async function flushScores(): Promise<void> {
   const runtime = getActiveTelemetryRuntime();
-  if (runtime === undefined) return;
+  if (runtime === undefined) {
+    return;
+  }
 
   try {
     const outcome = await raceWithTimeout(runtime.client.flush(), SCORE_FLUSH_TIMEOUT_MS);

@@ -107,7 +107,9 @@ export async function capturePage(
 
 async function main(): Promise<void> {
   const url = process.argv[2];
-  if (!url) throw new Error("Usage: bin/capture-page <url>");
+  if (!url) {
+    throw new Error("Usage: bin/capture-page <url>");
+  }
   process.stdout.write(`${await capturePage(url, APPLICATION_CONFIG.snapshots.renderSettleMs)}\n`);
 }
 

@@ -7,8 +7,11 @@ export async function withEnv<T>(
 
   for (const key of keys) {
     const next = values[key];
-    if (next === undefined) delete process.env[key];
-    else process.env[key] = next;
+    if (next === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = next;
+    }
   }
 
   try {
@@ -16,8 +19,11 @@ export async function withEnv<T>(
   } finally {
     for (const key of keys) {
       const value = previous[key];
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
     }
   }
 }

@@ -144,7 +144,9 @@ function readMcpServerConfiguration(): McpServerConfiguration {
 
 function getToolText(result: unknown, toolName: string): string {
   const parsed = ToolTextResultSchema.safeParse(result);
-  if (!parsed.success) throw new Error(`${toolName} returned an invalid result`);
+  if (!parsed.success) {
+    throw new Error(`${toolName} returned an invalid result`);
+  }
   if (parsed.data.isError === true) {
     throw new Error(`${toolName} failed: ${JSON.stringify(parsed.data.content)}`);
   }
@@ -207,7 +209,9 @@ async function callSheetTool(
 function parseCells(text: string, rangeName: string): readonly (readonly unknown[])[] {
   const parsed: unknown = JSON.parse(text);
   const result = CellMatrixSchema.safeParse(parsed);
-  if (!result.success) throw new Error(`${rangeName} did not return a cell matrix`);
+  if (!result.success) {
+    throw new Error(`${rangeName} did not return a cell matrix`);
+  }
   return result.data;
 }
 
@@ -269,7 +273,9 @@ function buildInvalidUrlsAlert(
 
 function getHostDateTime(): string {
   const result: SpawnSyncReturns<string> = spawnSync("date", [DATE_FORMAT], { encoding: "utf8" });
-  if (result.error) throw new Error(`date failed to start: ${result.error.message}`);
+  if (result.error) {
+    throw new Error(`date failed to start: ${result.error.message}`);
+  }
   if (result.status !== 0) {
     const detail = result.stderr.trim() || `exit status ${result.status}`;
     throw new Error(`date failed: ${detail}`);
@@ -382,7 +388,9 @@ function readCachedRunFrequency(inputPath: string): string | null {
   try {
     return readFileSync(inputPath, "utf8");
   } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return null;
+    }
     throw error;
   }
 }
@@ -398,7 +406,9 @@ export function parseScheduleResponse(output: string): ScheduleParseResult {
   }
 
   const result = PageWatchScheduleSchema.safeParse(parsed);
-  if (!result.success) return { state: "invalid", detail: z.prettifyError(result.error) };
+  if (!result.success) {
+    return { state: "invalid", detail: z.prettifyError(result.error) };
+  }
   return { state: "valid", schedule: result.data };
 }
 
@@ -598,7 +608,9 @@ async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<Pag
   const dryRunWorkspace: DryRunWorkspace | null = options.dryRun
     ? await prepareDryRunWorkspace()
     : null;
-  if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
+  if (dryRunWorkspace !== null) {
+    printDryRunDirectory(dryRunWorkspace.snapshotRoot);
+  }
 
   try {
     const configuration = await loadRunConfiguration(options.dryRun);
@@ -633,7 +645,9 @@ async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<Pag
       failures: summary.failures,
     };
   } finally {
-    if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
+    if (dryRunWorkspace !== null) {
+      printDryRunDirectory(dryRunWorkspace.snapshotRoot);
+    }
   }
 }
 
@@ -687,7 +701,9 @@ function createGoogleSheetsClient(
 ): Readonly<{ client: Client; transport: StdioClientTransport }> {
   const serverEnvironment = getDefaultEnvironment();
   const credentialFile = process.env.GOOGLE_SERVICE_ACCOUNT_FILE;
-  if (credentialFile !== undefined) serverEnvironment.GOOGLE_SERVICE_ACCOUNT_FILE = credentialFile;
+  if (credentialFile !== undefined) {
+    serverEnvironment.GOOGLE_SERVICE_ACCOUNT_FILE = credentialFile;
+  }
 
   const client = new Client({ name: "linkus-dinkus", version: "1.0.0" });
   const transport = new StdioClientTransport({
@@ -706,7 +722,9 @@ async function closeGoogleSheetsClient(client: Client, throwOnError: boolean): P
     await client.close();
     logger.debug("closed the Google Sheets connection.");
   } catch (closeError: unknown) {
-    if (throwOnError) throw closeError;
+    if (throwOnError) {
+      throw closeError;
+    }
 
     logger.error("could not close the Google Sheets connection after a failure.", {
       error: errorDetail(closeError),

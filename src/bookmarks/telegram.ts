@@ -219,7 +219,9 @@ async function recordToggleSpanAndScore(
   const isAppliedChange =
     (action === "save" && toggleOutcome.outcome === "saved") ||
     (action === "unsave" && toggleOutcome.outcome === "removed");
-  if (sessionId === undefined || !isAppliedChange) return;
+  if (sessionId === undefined || !isAppliedChange) {
+    return;
+  }
 
   const comment =
     toggleOutcome.organization !== undefined && toggleOutcome.title !== undefined
@@ -367,7 +369,9 @@ async function deliverSummaryOutcome(
 ): Promise<SummarizeCallbackOutcome> {
   const result = await dependencies.summarizer.summarize(job);
   const chatId = context.chatId;
-  if (chatId === undefined) throw new Error("Bookmark summary callback is missing chatId.");
+  if (chatId === undefined) {
+    throw new Error("Bookmark summary callback is missing chatId.");
+  }
   const replyParameters =
     context.message !== undefined ? { message_id: context.message.id } : undefined;
   const message =
@@ -457,7 +461,9 @@ async function applyCardMarkup(
   stateMap: Map<string, JobCardButtonState>,
   patch: Partial<JobCardButtonState>,
 ): Promise<void> {
-  if (context.chatId === undefined || context.message === undefined) return;
+  if (context.chatId === undefined || context.message === undefined) {
+    return;
+  }
 
   const key = messageStateKey(context.chatId, context.message);
   const current =
@@ -467,7 +473,9 @@ async function applyCardMarkup(
     summarize: patch.summarize ?? current.summarize,
   };
 
-  if (key !== null) stateMap.set(key, next);
+  if (key !== null) {
+    stateMap.set(key, next);
+  }
   const markup: TelegramInlineKeyboardMarkup = buildJobCardMarkup(token, next);
   try {
     await context.editReplyMarkup(markup);
@@ -483,10 +491,13 @@ function readCardButtonState(message: CallbackMessage | undefined): JobCardButto
 
   for (const button of buttons) {
     const data = button.callbackData ?? "";
-    if (data.startsWith(BOOKMARK_SAVE_PREFIX)) bookmark = "unsaved";
-    else if (data.startsWith(BOOKMARK_UNSAVE_PREFIX)) bookmark = "saved";
-    else if (data.startsWith(SUMMARIZING_PREFIX)) summarize = "running";
-    else if (data.startsWith(SUMMARIZE_PREFIX)) {
+    if (data.startsWith(BOOKMARK_SAVE_PREFIX)) {
+      bookmark = "unsaved";
+    } else if (data.startsWith(BOOKMARK_UNSAVE_PREFIX)) {
+      bookmark = "saved";
+    } else if (data.startsWith(SUMMARIZING_PREFIX)) {
+      summarize = "running";
+    } else if (data.startsWith(SUMMARIZE_PREFIX)) {
       summarize = button.text === RETRY_SUMMARY_BUTTON_LABEL ? "retry" : "idle";
     }
   }

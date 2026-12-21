@@ -44,7 +44,9 @@ export function parseSummaryBullets(rawText: string): readonly SummaryBullet[] |
     const match = BULLET_LINE_PATTERN.exec(line.trim());
     const rawLabel = match?.[1];
     const rawValue = match?.[2];
-    if (rawLabel === undefined || rawValue === undefined) continue;
+    if (rawLabel === undefined || rawValue === undefined) {
+      continue;
+    }
 
     const label = rawLabel.trim();
     const value = rawValue.trim();

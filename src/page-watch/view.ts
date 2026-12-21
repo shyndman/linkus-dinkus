@@ -45,13 +45,17 @@ function string(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 function truncate(value: string): string {
-  if (value.length <= MAX_DETAIL_CHARACTERS) return value;
+  if (value.length <= MAX_DETAIL_CHARACTERS) {
+    return value;
+  }
   const omitted = value.length - MAX_DETAIL_CHARACTERS;
   return `${value.slice(0, MAX_DETAIL_CHARACTERS)}\n${dim(`[${omitted} characters omitted]`)}`;
 }
 
 function argumentsObject(value: unknown): JsonObject | null {
-  if (typeof value !== "string") return object(value);
+  if (typeof value !== "string") {
+    return object(value);
+  }
   try {
     return object(JSON.parse(value) as unknown);
   } catch {
@@ -66,8 +70,12 @@ function selectedArguments(name: string, arguments_: JsonObject): JsonObject {
   if (name === "bash") {
     return { cwd: arguments_.cwd, command: arguments_.command };
   }
-  if (name === "read") return { path: arguments_.path };
-  if (name === "write") return { path: arguments_.path, content: arguments_.content };
+  if (name === "read") {
+    return { path: arguments_.path };
+  }
+  if (name === "write") {
+    return { path: arguments_.path, content: arguments_.content };
+  }
   const { i: _intent, ...details } = arguments_;
   return details;
 }
@@ -79,18 +87,24 @@ function printToolCall(toolCall: JsonObject): void {
     string(toolCall.intent) ??
     (arguments_ === null ? null : (string(arguments_.i) ?? string(arguments_.title)));
   process.stdout.write(`${cyan("Tool")} ${name}${intent === null ? "" : ` — ${intent}`}\n`);
-  if (arguments_ === null) return;
+  if (arguments_ === null) {
+    return;
+  }
   const details = JSON.stringify(selectedArguments(name, arguments_), null, 2);
   process.stdout.write(`${dim("Details")}\n${truncate(details)}\n`);
 }
 
 function printBlock(label: string, body: string, color: Color): void {
   const content = body.trim();
-  if (content.length === 0) return;
+  if (content.length === 0) {
+    return;
+  }
   process.stdout.write(`${color(label)}\n${content}\n\n`);
 }
 function writeDelta(state: StreamState, label: string, delta: string, color: Color): void {
-  if (delta.length === 0) return;
+  if (delta.length === 0) {
+    return;
+  }
   if (!state.started) {
     process.stdout.write(`${color(label)}\n`);
     state.started = true;
@@ -115,7 +129,9 @@ function finishStream(
 }
 
 function contentText(value: unknown): string | null {
-  if (!Array.isArray(value)) return null;
+  if (!Array.isArray(value)) {
+    return null;
+  }
   const parts = value.flatMap((item: unknown): string[] => {
     const entry = object(item);
     const itemText = entry === null ? null : string(entry.text);
@@ -126,7 +142,9 @@ function contentText(value: unknown): string | null {
 
 function toolResult(event: JsonObject): Readonly<{ output: string | null; failed: boolean }> {
   const result = object(event.result);
-  if (result === null) return { output: null, failed: false };
+  if (result === null) {
+    return { output: null, failed: false };
+  }
   const output = contentText(result.content);
   const failed = result.isError === true || output?.startsWith("Error:") === true;
   return { output, failed };
@@ -134,7 +152,9 @@ function toolResult(event: JsonObject): Readonly<{ output: string | null; failed
 
 function handleMessageUpdate(event: JsonObject): void {
   const update = object(event.assistantMessageEvent);
-  if (update === null) return;
+  if (update === null) {
+    return;
+  }
   const updateType = string(update.type);
   if (updateType === "thinking_delta") {
     writeDelta(thinking, "Thinking", string(update.delta) ?? "", dim);
@@ -150,13 +170,17 @@ function handleMessageUpdate(event: JsonObject): void {
   }
   if (updateType === "toolcall_end") {
     const toolCall = object(update.toolCall);
-    if (toolCall !== null) printToolCall(toolCall);
+    if (toolCall !== null) {
+      printToolCall(toolCall);
+    }
   }
 }
 
 function handleEvent(value: unknown): void {
   const event = object(value);
-  if (event === null) return;
+  if (event === null) {
+    return;
+  }
   const eventType = string(event.type);
   if (eventType === "message_update") {
     eventCounts.messageUpdates += 1;
@@ -178,7 +202,9 @@ async function main(): Promise<void> {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of lines) {
     eventCounts.inputLines += 1;
-    if (line.trim().length === 0) continue;
+    if (line.trim().length === 0) {
+      continue;
+    }
     try {
       handleEvent(JSON.parse(line) as unknown);
     } catch (error: unknown) {
@@ -190,8 +216,12 @@ async function main(): Promise<void> {
       process.exitCode = 1;
     }
   }
-  if (thinking.started) finishStream(thinking, "Thinking", null, dim);
-  if (text.started) finishStream(text, "Assistant", null, green);
+  if (thinking.started) {
+    finishStream(thinking, "Thinking", null, dim);
+  }
+  if (text.started) {
+    finishStream(text, "Assistant", null, green);
+  }
   logger.info("finished reading the OMP event stream.", {
     inputLines: eventCounts.inputLines,
     messageUpdates: eventCounts.messageUpdates,

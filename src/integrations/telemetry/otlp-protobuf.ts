@@ -223,7 +223,9 @@ function stampPrefixedMetadata(
   prefix: string,
   metadata: Readonly<Record<string, string>> | undefined,
 ): void {
-  if (metadata === undefined) return;
+  if (metadata === undefined) {
+    return;
+  }
   for (const [key, value] of Object.entries(metadata)) {
     upsertAttribute(
       attributes,
@@ -255,10 +257,16 @@ function readStringAttribute(attributes: readonly KeyValue[], key: string): stri
 
 function readNumericAttribute(attributes: readonly KeyValue[], key: string): number | undefined {
   const value = findAttribute(attributes, key)?.value;
-  if (value === undefined) return undefined;
+  if (value === undefined) {
+    return undefined;
+  }
 
-  if (value.value.case === "doubleValue") return value.value.value;
-  if (value.value.case === "intValue") return Number(value.value.value);
+  if (value.value.case === "doubleValue") {
+    return value.value.value;
+  }
+  if (value.value.case === "intValue") {
+    return Number(value.value.value);
+  }
   return undefined;
 }
 

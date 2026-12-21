@@ -82,7 +82,9 @@ export async function pathExists(path: string): Promise<boolean> {
 
     return true;
   } catch (error: unknown) {
-    if (isEnoentError(error)) return false;
+    if (isEnoentError(error)) {
+      return false;
+    }
 
     logger.error("could not examine a path.", { path, error: errorDetail(error) });
     throw error;
@@ -163,7 +165,9 @@ function attachSubprocessListeners(
   let failed = false;
 
   function captureOutput(chunks: Buffer[], chunk: Buffer): void {
-    if (failed) return;
+    if (failed) {
+      return;
+    }
     outputBytes += chunk.byteLength;
     if (outputBytes > MAX_TOOL_OUTPUT_BYTES) {
       failed = true;
@@ -196,7 +200,9 @@ function attachSubprocessListeners(
     );
   });
   child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
-    if (failed) return;
+    if (failed) {
+      return;
+    }
     resolveToolClose(invocation, { status, signal, stdoutChunks, stderrChunks });
   });
 }
@@ -223,6 +229,8 @@ function resolveToolClose(invocation: ToolInvocation, outcome: ToolOutcome): voi
     );
     return;
   }
-  if (stderr.length > 0) process.stderr.write(stderr);
+  if (stderr.length > 0) {
+    process.stderr.write(stderr);
+  }
   invocation.resolveOutput(stdout);
 }

@@ -163,7 +163,9 @@ function makeDependencies(
     detail: string | null,
   ): Promise<RecordResult> => {
     const custom = await recordResultOverride(url, result, detail);
-    if (custom !== undefined) return custom;
+    if (custom !== undefined) {
+      return custom;
+    }
     return {
       url,
       result,
@@ -405,7 +407,9 @@ test("keeps an audit due after failure and schedules it only after a successful 
     jobListingsExtractorAuditDue: async () => jobListingsExtractorAuditDue(directory),
     recordJobListingsExtractorAudit: async () => recordJobListingsExtractorAudit(directory),
     runJobListingsExtractor: async () => {
-      if (failAudit) throw new Error("The captured job board is incomplete.");
+      if (failAudit) {
+        throw new Error("The captured job board is incomplete.");
+      }
     },
   });
   try {
@@ -537,7 +541,9 @@ test("sends matched judgments when another page check fails", async (): Promise<
       snapshotDirectory: url === failedUrl ? "snapshots/failed" : "snapshots/matched",
     }),
     capturePage: async (url: string): Promise<string> => {
-      if (url === failedUrl) throw new Error("capture failed");
+      if (url === failedUrl) {
+        throw new Error("capture failed");
+      }
       return CURRENT_SNAPSHOT;
     },
     readOrganizationName: async (): Promise<string> => "Matched Organization",
@@ -658,7 +664,9 @@ test("retries a page stream after extraction failures", async (): Promise<void> 
     extractSnapshot: async (): Promise<string> => {
       calls.push("extract");
       extractionAttempts += 1;
-      if (extractionAttempts < 3) throw new Error("job list was absent");
+      if (extractionAttempts < 3) {
+        throw new Error("job list was absent");
+      }
       return CURRENT_SNAPSHOT.replace(/\.html$/, ".md");
     },
   });
@@ -696,7 +704,9 @@ test("recovers an incomplete capture with a longer render wait on retry", async 
       return CURRENT_SNAPSHOT;
     },
     extractSnapshot: async (): Promise<string> => {
-      if (!boardLoaded) throw new Error("BambooHR job board not found in snapshot");
+      if (!boardLoaded) {
+        throw new Error("BambooHR job board not found in snapshot");
+      }
       return CURRENT_SNAPSHOT.replace(/\.html$/, ".md");
     },
   });

@@ -47,9 +47,13 @@ function initMainBehaviors(filterStates = [], sortStates = []) {
 function updateTimestamps() {
   document.querySelectorAll("time[datetime]").forEach((el) => {
     const raw = el.getAttribute("datetime");
-    if (!raw) return;
+    if (!raw) {
+      return;
+    }
     const date = new Date(raw);
-    if (Number.isNaN(date.getTime())) return;
+    if (Number.isNaN(date.getTime())) {
+      return;
+    }
     el.title = fullDateFormatter.format(date);
     if (el.hasAttribute("data-relative")) {
       el.textContent = formatRelative(date);
@@ -78,56 +82,68 @@ function formatRelative(date) {
   return future ? `in ${text}` : `${text} ago`;
 }
 
+function applyTableFilters(rows, emptyRow, activeFilter, query) {
+  let visible = 0;
+  rows.forEach((row) => {
+    const statuses = (row.getAttribute("data-status") || "").split(" ");
+    const haystack = (row.getAttribute("data-search-text") || row.textContent || "").toLowerCase();
+    const show =
+      (activeFilter === "all" || statuses.includes(activeFilter)) &&
+      (!query || haystack.includes(query));
+    row.style.display = show ? "" : "none";
+    if (show) {
+      visible += 1;
+    }
+  });
+  if (emptyRow) {
+    emptyRow.style.display = visible === 0 ? "table-row" : "none";
+  }
+}
+
+function initFilterGroup(section, saved) {
+  const table = section.querySelector("table");
+  if (!table) {
+    return;
+  }
+  const rows = Array.from(table.querySelectorAll("tbody tr[data-status]"));
+  const emptyRow = table.querySelector(".table-empty-filter");
+  const searchInput = section.querySelector("[data-search]");
+  const pills = Array.from(section.querySelectorAll("[data-filter]"));
+  let activeFilter = "all";
+
+  const applyFilters = () => {
+    const query = searchInput ? searchInput.value.trim().toLowerCase() : "";
+    applyTableFilters(rows, emptyRow, activeFilter, query);
+  };
+
+  pills.forEach((pill) => {
+    pill.addEventListener("click", () => {
+      activeFilter = pill.getAttribute("data-filter") || "all";
+      pills.forEach((p) => p.classList.toggle("active", p === pill));
+      applyFilters();
+    });
+  });
+  if (searchInput) {
+    searchInput.addEventListener("input", applyFilters);
+  }
+
+  if (saved) {
+    if (searchInput && saved.query) {
+      searchInput.value = saved.query;
+    }
+    const matchingPill =
+      saved.filter !== "all" && pills.find((p) => p.getAttribute("data-filter") === saved.filter);
+    if (matchingPill) {
+      matchingPill.click();
+    } else if (saved.query) {
+      applyFilters();
+    }
+  }
+}
+
 function initFilterGroups(savedStates = []) {
   document.querySelectorAll("[data-filter-group]").forEach((section, idx) => {
-    const table = section.querySelector("table");
-    if (!table) return;
-    const rows = Array.from(table.querySelectorAll("tbody tr[data-status]"));
-    const emptyRow = table.querySelector(".table-empty-filter");
-    const searchInput = section.querySelector("[data-search]");
-    const pills = Array.from(section.querySelectorAll("[data-filter]"));
-    const saved = savedStates[idx];
-    let activeFilter = "all";
-
-    const applyFilters = () => {
-      const query = searchInput ? searchInput.value.trim().toLowerCase() : "";
-      let visible = 0;
-      rows.forEach((row) => {
-        const statuses = (row.getAttribute("data-status") || "").split(" ");
-        const haystack = (
-          row.getAttribute("data-search-text") ||
-          row.textContent ||
-          ""
-        ).toLowerCase();
-        const show =
-          (activeFilter === "all" || statuses.includes(activeFilter)) &&
-          (!query || haystack.includes(query));
-        row.style.display = show ? "" : "none";
-        if (show) visible += 1;
-      });
-      if (emptyRow) {
-        emptyRow.style.display = visible === 0 ? "table-row" : "none";
-      }
-    };
-
-    pills.forEach((pill) => {
-      pill.addEventListener("click", () => {
-        activeFilter = pill.getAttribute("data-filter") || "all";
-        pills.forEach((p) => p.classList.toggle("active", p === pill));
-        applyFilters();
-      });
-    });
-    if (searchInput) {
-      searchInput.addEventListener("input", applyFilters);
-    }
-
-    if (saved) {
-      if (searchInput && saved.query) searchInput.value = saved.query;
-      const matchingPill =
-        saved.filter !== "all" && pills.find((p) => p.getAttribute("data-filter") === saved.filter);
-      if (matchingPill) matchingPill.click();
-      else if (saved.query) applyFilters();
-    }
+    initFilterGroup(section, savedStates[idx]);
   });
 }
 
@@ -146,7 +162,9 @@ function initSortableTables(savedStates = []) {
 
 function sortTableByColumn(table, headers, th, colIdx, forcedDir = null) {
   const tbody = table.querySelector("tbody");
-  if (!tbody) return;
+  if (!tbody) {
+    return;
+  }
   const sortType = th.getAttribute("data-sort");
   const nextDir = forcedDir || (th.getAttribute("data-sort-dir") === "asc" ? "desc" : "asc");
   headers.forEach((header) => header.removeAttribute("data-sort-dir"));
@@ -164,11 +182,15 @@ function sortTableByColumn(table, headers, th, colIdx, forcedDir = null) {
     return nextDir === "asc" ? cmp : -cmp;
   });
   dataRows.forEach((row) => tbody.appendChild(row));
-  if (emptyRow) tbody.appendChild(emptyRow);
+  if (emptyRow) {
+    tbody.appendChild(emptyRow);
+  }
 }
 
 function readCellSortValue(cell) {
-  if (!cell) return "";
+  if (!cell) {
+    return "";
+  }
   return cell.getAttribute("data-sort-val") || cell.textContent.trim();
 }
 
@@ -180,7 +202,9 @@ function initCopyButtons() {
         const pre = btn.closest(".pre-wrap")?.querySelector("pre");
         text = pre ? pre.textContent : "";
       }
-      if (!navigator.clipboard) return;
+      if (!navigator.clipboard) {
+        return;
+      }
       navigator.clipboard
         .writeText(text)
         .then(() => {
@@ -224,11 +248,17 @@ function initInPlaceActions(syncAutoRefresh) {
 
   document.addEventListener("submit", async (event) => {
     const form = event.target;
-    if (!form.classList?.contains("inline-form")) return;
+    if (!form.classList?.contains("inline-form")) {
+      return;
+    }
     event.preventDefault();
     const submitBtn = form.querySelector("button[type='submit']");
-    if (submitBtn?.disabled) return;
-    if (submitBtn) submitBtn.disabled = true;
+    if (submitBtn?.disabled) {
+      return;
+    }
+    if (submitBtn) {
+      submitBtn.disabled = true;
+    }
 
     const outcome = await fetchAndSwap(
       form.action,
@@ -236,15 +266,23 @@ function initInPlaceActions(syncAutoRefresh) {
       syncAutoRefresh,
       showToast,
     );
-    if (outcome === "fallback") form.submit();
+    if (outcome === "fallback") {
+      form.submit();
+    }
   });
 
   document.addEventListener("click", async (event) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
     const link = event.target.closest?.(".show-more-wrap a");
-    if (!link) return;
+    if (!link) {
+      return;
+    }
     event.preventDefault();
-    if (link.getAttribute("aria-busy") === "true") return;
+    if (link.getAttribute("aria-busy") === "true") {
+      return;
+    }
     link.setAttribute("aria-busy", "true");
 
     const outcome = await fetchAndSwap(link.href, undefined, syncAutoRefresh, showToast);
@@ -291,7 +329,9 @@ function swapMainFromHtml(html, syncAutoRefresh, showToast) {
   const nextDoc = new DOMParser().parseFromString(html, "text/html");
   const currentMain = document.querySelector("main");
   const nextMain = nextDoc.querySelector("main");
-  if (!currentMain || !nextMain) return false;
+  if (!currentMain || !nextMain) {
+    return false;
+  }
 
   const notice = nextMain.querySelector(":scope > .notice");
   notice?.remove();
@@ -344,7 +384,9 @@ function createToastController() {
 
 function initAutoRefresh() {
   const refreshBtn = document.getElementById("auto-refresh-btn");
-  if (!refreshBtn) return () => {};
+  if (!refreshBtn) {
+    return () => {};
+  }
 
   let refreshTimer = null;
 
@@ -357,9 +399,13 @@ function initAutoRefresh() {
   };
 
   const canSafelyReload = () => {
-    if (document.hidden) return false;
+    if (document.hidden) {
+      return false;
+    }
     const active = document.activeElement;
-    if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) return false;
+    if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+      return false;
+    }
     return !document.querySelector("details[open]");
   };
 
@@ -377,7 +423,9 @@ function initAutoRefresh() {
     refreshBtn.classList.toggle("btn-active", on);
     if (on) {
       refreshTimer = setInterval(() => {
-        if (canSafelyReload()) window.location.reload();
+        if (canSafelyReload()) {
+          window.location.reload();
+        }
       }, intervalMs);
     }
   };

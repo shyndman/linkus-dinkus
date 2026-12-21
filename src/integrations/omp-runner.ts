@@ -92,7 +92,9 @@ function spawnStyledOmpProcess(
   });
 
   child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
-    if (startFailed) return;
+    if (startFailed) {
+      return;
+    }
     if (status !== 0) {
       logger.error("agent failed.", {
         durationMs: Math.round(performance.now() - startedAt),

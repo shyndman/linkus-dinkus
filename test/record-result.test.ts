@@ -48,11 +48,15 @@ type Harness = Readonly<{
 function collectingNotifier(sent: SentAlert[], failure: Error | null = null): PageHealthNotifier {
   return {
     sendPageIncident: async (alert): Promise<void> => {
-      if (failure !== null) throw failure;
+      if (failure !== null) {
+        throw failure;
+      }
       sent.push({ kind: "incident", alert });
     },
     sendPageRecovery: async (alert): Promise<void> => {
-      if (failure !== null) throw failure;
+      if (failure !== null) {
+        throw failure;
+      }
       sent.push({ kind: "recovery", alert });
     },
   };

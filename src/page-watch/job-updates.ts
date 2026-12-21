@@ -103,7 +103,9 @@ async function extractJobDescriptionsForMatches(
   const jobs = results.flatMap((result) =>
     result.judgment?.state === "matched" ? result.jobUpdate.addedJobs : [],
   );
-  if (jobs.length === 0) return;
+  if (jobs.length === 0) {
+    return;
+  }
 
   const concurrency = Math.min(APPLICATION_CONFIG.jobDescriptions.concurrency, jobs.length);
   logger.info("extracting job descriptions for newly matched listings.", {
@@ -150,7 +152,9 @@ async function extractOneJobDescription(job: JobIdentity, context: RunContext): 
         );
         break;
       } catch (error: unknown) {
-        if (attempt >= attemptCount) throw error;
+        if (attempt >= attemptCount) {
+          throw error;
+        }
         logger.warn("job description extraction attempt failed; waiting to try again.", {
           organization: job.organizationName,
           title: job.title,
@@ -210,7 +214,9 @@ async function sendJobCards(
   context: RunContext,
   state: DeliveryState,
 ): Promise<void> {
-  if (result.judgment?.state !== "matched") return;
+  if (result.judgment?.state !== "matched") {
+    return;
+  }
 
   for (const job of result.jobUpdate.addedJobs) {
     const silent = state.sentCount > 0;

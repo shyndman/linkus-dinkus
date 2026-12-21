@@ -94,28 +94,36 @@ class TelegramMessageBuilder {
   }
 
   bold(value: string): this {
-    if (value.length === 0) return this;
+    if (value.length === 0) {
+      return this;
+    }
     this.entities.push({ type: "bold", offset: this.text.length, length: value.length });
     this.text += value;
     return this;
   }
 
   italic(value: string): this {
-    if (value.length === 0) return this;
+    if (value.length === 0) {
+      return this;
+    }
     this.entities.push({ type: "italic", offset: this.text.length, length: value.length });
     this.text += value;
     return this;
   }
 
   link(label: string, url: string): this {
-    if (label.length === 0) return this;
+    if (label.length === 0) {
+      return this;
+    }
     this.entities.push({ type: "text_link", offset: this.text.length, length: label.length, url });
     this.text += label;
     return this;
   }
 
   expandableBlockquote(value: string): this {
-    if (value.length === 0) return this;
+    if (value.length === 0) {
+      return this;
+    }
     this.entities.push({
       type: "expandable_blockquote",
       offset: this.text.length,
@@ -145,7 +153,9 @@ class TelegramMessageBuilder {
 
 export function extractLogTail(log: string): string {
   const trimmed = log.trim();
-  if (trimmed.length === 0) return "";
+  if (trimmed.length === 0) {
+    return "";
+  }
 
   const lines = trimmed.split(/\r?\n/);
   let tail = lines.slice(-LOG_TAIL_LINE_LIMIT).join("\n");
@@ -153,9 +163,13 @@ export function extractLogTail(log: string): string {
   if (tail.length > LOG_TAIL_CHARACTER_LIMIT) {
     let start = tail.length - LOG_TAIL_CHARACTER_LIMIT;
     const firstCode = tail.charCodeAt(start);
-    if (firstCode >= LOW_SURROGATE_START && firstCode <= LOW_SURROGATE_END) start += 1;
+    if (firstCode >= LOW_SURROGATE_START && firstCode <= LOW_SURROGATE_END) {
+      start += 1;
+    }
     const prevCode = tail.charCodeAt(start - 1);
-    if (prevCode >= HIGH_SURROGATE_START && prevCode <= HIGH_SURROGATE_END) start += 1;
+    if (prevCode >= HIGH_SURROGATE_START && prevCode <= HIGH_SURROGATE_END) {
+      start += 1;
+    }
     tail = `…${tail.slice(start)}`;
   }
 
