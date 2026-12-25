@@ -4,8 +4,8 @@ import { generateText } from "ai";
 import { createLanguageModel } from "../integrations/ai.ts";
 import {
   PROMPT_NAMES,
+  buildPromptTelemetry,
   getTextPrompt,
-  toPromptLink,
   withRootTrace,
   withTelemetry,
 } from "../integrations/telemetry/index.ts";
@@ -33,11 +33,7 @@ try {
           model: createLanguageModel(),
           system: systemPrompt.compile(),
           prompt: promptText,
-          runtimeContext: { langfusePrompt: toPromptLink(systemPrompt) },
-          telemetry: {
-            functionId: QUIP_TRACE_NAME,
-            includeRuntimeContext: { langfusePrompt: true },
-          },
+          ...buildPromptTelemetry(QUIP_TRACE_NAME, systemPrompt),
         });
         span.update({ output: result.text });
         return result.text;

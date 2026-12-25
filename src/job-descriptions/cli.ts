@@ -8,6 +8,7 @@ import {
   runJobDescriptionExtractor,
   type JobDescriptionExtractionTask,
 } from "../integrations/agents.ts";
+import { withRootTrace, withTelemetry } from "../integrations/telemetry/index.ts";
 import { logger } from "../logger.ts";
 import { JobUrlSchema } from "../page-watch/jobs.ts";
 import { fail } from "../runtime.ts";
@@ -81,7 +82,11 @@ export async function extractJobDescriptionToMarkdown(
 
 async function main(): Promise<void> {
   const args = parseExtractJobDescriptionArguments(process.argv.slice(2));
-  const markdown = await extractJobDescriptionToMarkdown(args);
+  const markdown = await withTelemetry({}, () =>
+    withRootTrace({ traceName: "extract-job-description", input: args }, () =>
+      extractJobDescriptionToMarkdown(args),
+    ),
+  );
   process.stdout.write(markdown);
 }
 

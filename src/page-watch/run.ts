@@ -12,10 +12,10 @@ import { createLanguageModel } from "../integrations/ai.ts";
 import {
   PROMPT_NAMES,
   buildActiveTraceContextMeta,
+  buildPromptTelemetry,
   getActiveTraceId,
   getTextPrompt,
   resolveLangfuseTraceUrl,
-  toPromptLink,
   withRetrieverSpan,
   withRootTrace,
   withSpan,
@@ -55,6 +55,7 @@ const SCHEDULE_FILENAME = "schedule.json";
 const DATE_FORMAT = "+%b %-d, %-I:%M %p";
 const RUN_TRACE_NAME = "run";
 const PARSE_RUN_SCHEDULE_FUNCTION_ID = "parse-run-schedule";
+const NO_VALIDATION_ERROR = "None";
 const MILLISECONDS_PER_SECOND = 1_000;
 
 export type PageWatchRunOptions = Readonly<{
@@ -435,27 +436,18 @@ async function requestSchedule(
     { timeZone },
   );
 
-  const validationFeedback =
-    validationError === null
-      ? ""
-      : [
-          "",
-          "Your previous response failed validation.",
-          `Validation error: ${validationError}`,
-          "Correct the response without asking for a more exact schedule.",
-        ].join("\n");
   const schedulePrompt = await getTextPrompt(PROMPT_NAMES.parseRunSchedule);
-  const compiledPrompt = schedulePrompt.compile({ timeZone, runFrequency, validationFeedback });
+  const compiledPrompt = schedulePrompt.compile({
+    timeZone,
+    runFrequency,
+    validationError: validationError ?? NO_VALIDATION_ERROR,
+  });
 
   const result = await generateText({
     model: createLanguageModel(),
     prompt: compiledPrompt,
     timeout: Number(APPLICATION_CONFIG.agents.scheduleMaxTimeSeconds) * MILLISECONDS_PER_SECOND,
-    runtimeContext: { langfusePrompt: toPromptLink(schedulePrompt) },
-    telemetry: {
-      functionId: PARSE_RUN_SCHEDULE_FUNCTION_ID,
-      includeRuntimeContext: { langfusePrompt: true },
-    },
+    ...buildPromptTelemetry(PARSE_RUN_SCHEDULE_FUNCTION_ID, schedulePrompt),
   });
 
   recordLlmCallBestEffort({

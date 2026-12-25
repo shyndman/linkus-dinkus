@@ -42,6 +42,8 @@ const SHARED_BROWSER_NAME = "linkus-dinkus";
 const JOB_DESCRIPTION_SESSION_PREFIX = "job-description-";
 const JOB_DESCRIPTION_SESSION_BYTES = 4;
 const JOB_DESCRIPTION_TEMP_PREFIX = "page-watch-job-description-";
+const CAREERS_PAGE_URL_TYPE = "careers page";
+const JOB_LISTING_URL_TYPE = "job listing";
 
 export type JobDescriptionExtractionTask = Readonly<{
   url: string;
@@ -56,48 +58,49 @@ export type JobDescriptionExtractionTask = Readonly<{
 
 type JobListingsExtractorReason = JobListingsExtractorTask["reason"];
 
-const JOB_LISTINGS_EXTRACTOR_ROLES: Readonly<Record<JobListingsExtractorReason, OmpAgentRole>> = {
-  setup: OMP_AGENT_ROLES.setupJobListingsExtractor,
-  "scheduled-audit": OMP_AGENT_ROLES.auditJobListingsExtractor,
-  "organization-name": OMP_AGENT_ROLES.captureOrganizationName,
-};
+type JobListingsExtractorMode = Readonly<{
+  role: OmpAgentRole;
+  prompt: PromptName;
+  start: string;
+  finish: string;
+}>;
 
-const JOB_LISTINGS_EXTRACTOR_PROMPTS: Readonly<Record<JobListingsExtractorReason, PromptName>> = {
-  setup: PROMPT_NAMES.setupJobListingsExtractor,
-  "scheduled-audit": PROMPT_NAMES.auditJobListingsExtractor,
-  "organization-name": PROMPT_NAMES.captureOrganizationName,
-};
-
-const JOB_LISTINGS_EXTRACTOR_RUN_MESSAGES = {
+const JOB_LISTINGS_EXTRACTOR_MODES: Readonly<
+  Record<JobListingsExtractorReason, JobListingsExtractorMode>
+> = {
   setup: {
+    role: OMP_AGENT_ROLES.setupJobListingsExtractor,
+    prompt: PROMPT_NAMES.setupJobListingsExtractor,
     start: "starting job listings extractor setup.",
     finish: "job listings extractor setup finished.",
   },
   "scheduled-audit": {
+    role: OMP_AGENT_ROLES.auditJobListingsExtractor,
+    prompt: PROMPT_NAMES.auditJobListingsExtractor,
     start: "starting the scheduled job listings extractor audit.",
     finish: "job listings extractor audit finished.",
   },
   "organization-name": {
+    role: OMP_AGENT_ROLES.captureOrganizationName,
+    prompt: PROMPT_NAMES.captureOrganizationName,
     start: "starting organization-name capture.",
     finish: "organization-name capture finished.",
   },
-} as const satisfies Readonly<
-  Record<JobListingsExtractorReason, Readonly<{ start: string; finish: string }>>
->;
+};
 
 export async function runJobListingsExtractor(task: JobListingsExtractorTask): Promise<void> {
   const startedAt = performance.now();
-  const messages = JOB_LISTINGS_EXTRACTOR_RUN_MESSAGES[task.reason];
-  const fetchedPrompt = await getTextPrompt(JOB_LISTINGS_EXTRACTOR_PROMPTS[task.reason]);
+  const mode = JOB_LISTINGS_EXTRACTOR_MODES[task.reason];
+  const fetchedPrompt = await getTextPrompt(mode.prompt);
 
-  logger.info(messages.start, { snapshot: basename(task.currentSnapshot) });
+  logger.info(mode.start, { snapshot: basename(task.currentSnapshot) });
   try {
     await runOmpAgent(
       DEFAULT_AGENT_THINKING,
       APPLICATION_CONFIG.agents.jobListingsExtractorMaxTimeSeconds,
       fetchedPrompt.compile({ task: JSON.stringify(task) }),
       {
-        role: JOB_LISTINGS_EXTRACTOR_ROLES[task.reason],
+        role: mode.role,
         traceName: RUN_TRACE_NAME,
         input: task,
         prompt: toPromptLink(fetchedPrompt),
@@ -114,7 +117,7 @@ export async function runJobListingsExtractor(task: JobListingsExtractorTask): P
       durationMs: Math.round(performance.now() - startedAt),
     });
   }
-  logger.info(messages.finish, { durationMs: Math.round(performance.now() - startedAt) });
+  logger.info(mode.finish, { durationMs: Math.round(performance.now() - startedAt) });
 }
 
 // ---------------------------------------------------------------------------
@@ -231,14 +234,10 @@ function buildJobDescriptionExtractorVariables(
   task: JobDescriptionExtractionTask,
   browserSession: string,
 ): Readonly<Record<string, string>> {
-  const navigationGuidance = task.startsOnCareersPage
-    ? "The starting URL is a careers page. Locate the matching job title and navigate to its full job description."
-    : "Open the starting URL to read the job description.";
-
   return {
     sharedBrowserName: SHARED_BROWSER_NAME,
     browserSession,
-    navigationGuidance,
+    startingUrlType: task.startsOnCareersPage ? CAREERS_PAGE_URL_TYPE : JOB_LISTING_URL_TYPE,
     task: JSON.stringify(task),
   };
 }

@@ -39,7 +39,8 @@ export type OmpSpanDecoration = Readonly<{
   sessionId: string;
   environment: string;
   input?: unknown;
-  prompt?: LangfusePromptLink;
+  /** Langfuse prompt metadata stamped onto `chat` generation spans for version-level metrics. */
+  prompt: LangfusePromptLink;
   metadata?: Readonly<Record<string, string>>;
   traceMetadata?: Readonly<Record<string, string>>;
 }>;
@@ -280,11 +281,8 @@ function findAttribute(attributes: readonly KeyValue[], key: string): KeyValue |
 }
 
 /** Links a non-fallback Langfuse prompt version to an `omp` `chat` generation span. */
-function stampPromptAttributes(
-  attributes: KeyValue[],
-  prompt: LangfusePromptLink | undefined,
-): void {
-  if (prompt === undefined || prompt.isFallback) {
+function stampPromptAttributes(attributes: KeyValue[], prompt: LangfusePromptLink): void {
+  if (prompt.isFallback) {
     return;
   }
   upsertAttribute(
