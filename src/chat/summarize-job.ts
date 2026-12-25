@@ -45,7 +45,7 @@ export type JobSummarizer = Readonly<{
 
 /** Injectable dependencies for `createJobSummarizer` (defaults wire filesystem storage, Langfuse, and the configured LLM). */
 export type JobSummarizerDependencies = Readonly<{
-  /** Job description store used to read archived postings by job token. */
+  /** Job description store used to read archived job descriptions by job token. */
   jobDescriptions?: Pick<JobDescriptionStore, "read">;
   /** Loader returning the Langfuse `summarize-job` chat prompt for variable compilation and trace linking. */
   loadPrompt?: () => Promise<ChatPrompt>;
