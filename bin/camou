@@ -7,4 +7,4 @@ if [ -x "$development_camou" ]; then
 fi
 
 project_directory=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-exec "$project_directory/.tools/camoufox-cli/.venv/bin/camou" "$@"
+exec "$project_directory/.tools/camou-cli/.venv/bin/camou" "$@"

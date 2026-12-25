@@ -140,7 +140,9 @@ function createBookmarkRpcCaller(): (request: Command) => Promise<unknown> {
         ],
         { cwd: PROJECT_ROOT },
       );
-      if (stderr) process.stderr.write(stderr);
+      if (stderr) {
+        process.stderr.write(stderr);
+      }
       return JSON.parse(stdout) as unknown;
     } catch (error: unknown) {
       logger.error("the bookmark operation failed.", {

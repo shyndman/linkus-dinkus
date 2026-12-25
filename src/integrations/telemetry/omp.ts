@@ -3,6 +3,7 @@
  */
 
 import { isSpanContextValid, trace } from "@opentelemetry/api";
+import type { LangfusePromptLink } from "./prompts.ts";
 import { getActiveTelemetryRuntime } from "./runtime.ts";
 import { getActiveTraceMetadata } from "./spans.ts";
 
@@ -24,6 +25,8 @@ export type OmpRunTelemetryOptions = Readonly<{
   traceName: string;
   sessionId?: string;
   input?: unknown;
+  /** Langfuse prompt metadata stamped onto `omp` `chat` generation spans by the local OTLP proxy. */
+  prompt: LangfusePromptLink;
   metadata?: Readonly<Record<string, string>>;
 }>;
 
@@ -58,6 +61,7 @@ export function prepareOmpTelemetryEnvironment(
     sessionId,
     environment: runtime.environment,
     input: options.input,
+    prompt: options.prompt,
     metadata: options.metadata,
     traceMetadata: getActiveTraceMetadata(),
   });

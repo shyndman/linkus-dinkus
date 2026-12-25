@@ -9,8 +9,10 @@ import { z } from "zod";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { generateLanguageModelText } from "../integrations/ai.ts";
 import {
+  PROMPT_NAMES,
   buildActiveTraceContextMeta,
   getActiveTraceId,
+  getTextPrompt,
   resolveLangfuseTraceUrl,
   withRetrieverSpan,
   withRootTrace,
@@ -51,6 +53,7 @@ const SCHEDULE_FILENAME = "schedule.json";
 const DATE_FORMAT = "+%b %-d, %-I:%M %p";
 const RUN_TRACE_NAME = "run";
 const PARSE_RUN_SCHEDULE_FUNCTION_ID = "parse-run-schedule";
+const NO_VALIDATION_ERROR = "None";
 const MILLISECONDS_PER_SECOND = 1_000;
 
 export type PageWatchRunOptions = Readonly<{
@@ -143,7 +146,9 @@ function readMcpServerConfiguration(): McpServerConfiguration {
 
 function getToolText(result: unknown, toolName: string): string {
   const parsed = ToolTextResultSchema.safeParse(result);
-  if (!parsed.success) throw new Error(`${toolName} returned an invalid result`);
+  if (!parsed.success) {
+    throw new Error(`${toolName} returned an invalid result`);
+  }
   if (parsed.data.isError === true) {
     throw new Error(`${toolName} failed: ${JSON.stringify(parsed.data.content)}`);
   }
@@ -206,7 +211,9 @@ async function callSheetTool(
 function parseCells(text: string, rangeName: string): readonly (readonly unknown[])[] {
   const parsed: unknown = JSON.parse(text);
   const result = CellMatrixSchema.safeParse(parsed);
-  if (!result.success) throw new Error(`${rangeName} did not return a cell matrix`);
+  if (!result.success) {
+    throw new Error(`${rangeName} did not return a cell matrix`);
+  }
   return result.data;
 }
 
@@ -268,7 +275,9 @@ function buildInvalidUrlsAlert(
 
 function getHostDateTime(): string {
   const result: SpawnSyncReturns<string> = spawnSync("date", [DATE_FORMAT], { encoding: "utf8" });
-  if (result.error) throw new Error(`date failed to start: ${result.error.message}`);
+  if (result.error) {
+    throw new Error(`date failed to start: ${result.error.message}`);
+  }
   if (result.status !== 0) {
     const detail = result.stderr.trim() || `exit status ${result.status}`;
     throw new Error(`date failed: ${detail}`);
@@ -381,7 +390,9 @@ function readCachedRunFrequency(inputPath: string): string | null {
   try {
     return readFileSync(inputPath, "utf8");
   } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return null;
+    }
     throw error;
   }
 }
@@ -397,7 +408,9 @@ export function parseScheduleResponse(output: string): ScheduleParseResult {
   }
 
   const result = PageWatchScheduleSchema.safeParse(parsed);
-  if (!result.success) return { state: "invalid", detail: z.prettifyError(result.error) };
+  if (!result.success) {
+    return { state: "invalid", detail: z.prettifyError(result.error) };
+  }
   return { state: "valid", schedule: result.data };
 }
 
@@ -406,36 +419,6 @@ function resolveSchedulerTimeZone(): string {
   return configuredTimeZone !== undefined && configuredTimeZone.length > 0
     ? configuredTimeZone
     : Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
-
-export function buildSchedulePrompt(
-  runFrequency: string,
-  validationError: string | null,
-  timeZone: string,
-): string {
-  const promptParts = [
-    "Convert this schedule to scheduler jobs.",
-    "Return only a JSON object with one key named jobs, holding a non-empty array of job objects.",
-    "Each job object has exactly one of these shapes:",
-    '{"kind": "cyclic", "intervalMinutes": 15} runs repeatedly at that interval, at every hour of every day.',
-    '{"kind": "daily", "times": ["09:00", "13:30"]} runs every day at each listed time.',
-    '{"kind": "weekly", "days": ["monday", "friday"], "times": ["09:00"]} runs on each listed day at each listed time.',
-    "Times use 24-hour HH:MM. Days use lowercase English weekday names.",
-    "Times within one job must be unique, and days within one job must be unique.",
-    "To limit runs to certain hours or days, list every run time explicitly in a daily or weekly job.",
-    `Times are in the ${timeZone} timezone.`,
-    "Interpret approximate schedule terms yourself.",
-    "Do not use Markdown or add an explanation.",
-  ];
-  if (validationError !== null) {
-    promptParts.push(
-      "Your previous response failed validation.",
-      `Validation error: ${validationError}`,
-      "Correct the response without asking for a more exact schedule.",
-    );
-  }
-  promptParts.push("Schedule:", runFrequency);
-  return promptParts.join("\n");
 }
 
 async function requestSchedule(
@@ -451,9 +434,17 @@ async function requestSchedule(
     { timeZone },
   );
 
+  const schedulePrompt = await getTextPrompt(PROMPT_NAMES.parseRunSchedule);
+  const compiledPrompt = schedulePrompt.compile({
+    timeZone,
+    runFrequency,
+    validationError: validationError ?? NO_VALIDATION_ERROR,
+  });
+
   const result = await generateLanguageModelText({
     functionId: PARSE_RUN_SCHEDULE_FUNCTION_ID,
-    prompt: buildSchedulePrompt(runFrequency, validationError, timeZone),
+    promptLink: schedulePrompt,
+    prompt: compiledPrompt,
     timeoutMs: Number(APPLICATION_CONFIG.agents.scheduleMaxTimeSeconds) * MILLISECONDS_PER_SECOND,
   });
 
@@ -596,7 +587,9 @@ async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<Pag
   const dryRunWorkspace: DryRunWorkspace | null = options.dryRun
     ? await prepareDryRunWorkspace()
     : null;
-  if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
+  if (dryRunWorkspace !== null) {
+    printDryRunDirectory(dryRunWorkspace.snapshotRoot);
+  }
 
   try {
     const configuration = await loadRunConfiguration(options.dryRun);
@@ -631,7 +624,9 @@ async function executeTracedPageWatch(options: PageWatchRunOptions): Promise<Pag
       failures: summary.failures,
     };
   } finally {
-    if (dryRunWorkspace !== null) printDryRunDirectory(dryRunWorkspace.snapshotRoot);
+    if (dryRunWorkspace !== null) {
+      printDryRunDirectory(dryRunWorkspace.snapshotRoot);
+    }
   }
 }
 
@@ -695,7 +690,9 @@ function createGoogleSheetsClient(
 ): Readonly<{ client: Client; transport: StdioClientTransport }> {
   const serverEnvironment = getDefaultEnvironment();
   const credentialFile = process.env.GOOGLE_SERVICE_ACCOUNT_FILE;
-  if (credentialFile !== undefined) serverEnvironment.GOOGLE_SERVICE_ACCOUNT_FILE = credentialFile;
+  if (credentialFile !== undefined) {
+    serverEnvironment.GOOGLE_SERVICE_ACCOUNT_FILE = credentialFile;
+  }
 
   const client = new Client({ name: "linkus-dinkus", version: "1.0.0" });
   const transport = new StdioClientTransport({
@@ -714,7 +711,9 @@ async function closeGoogleSheetsClient(client: Client, throwOnError: boolean): P
     await client.close();
     logger.debug("closed the Google Sheets connection.");
   } catch (closeError: unknown) {
-    if (throwOnError) throw closeError;
+    if (throwOnError) {
+      throw closeError;
+    }
 
     logger.error("could not close the Google Sheets connection after a failure.", {
       error: errorDetail(closeError),

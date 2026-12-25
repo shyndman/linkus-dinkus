@@ -1,7 +1,6 @@
 /**
  * Unit tests for job description schemas, YAML frontmatter serialization,
- * atomic filesystem storage, the omp submission extension, prompt building,
- * and the on-demand CLI.
+ * atomic filesystem storage, the omp submission extension, and the on-demand CLI.
  */
 
 import assert from "node:assert/strict";
@@ -16,7 +15,6 @@ import {
   extractJobDescriptionToMarkdown,
   parseExtractJobDescriptionArguments,
 } from "../src/job-descriptions/cli.ts";
-import { buildJobDescriptionExtractorPrompt } from "../src/integrations/agents.ts";
 import {
   JOB_DESCRIPTION_RESULT_PATH_ENVIRONMENT_VARIABLE,
   JobDescriptionDocumentSchema,
@@ -412,48 +410,4 @@ test("parses on-demand CLI arguments, produces frontmatter Markdown, and keeps l
   );
 
   accessSync(resolve(PROJECT_ROOT, "scripts/extract-job-description"), constants.X_OK);
-});
-
-test("builds focused job description extractor prompts with session and careers-page guidance", (): void => {
-  const directPrompt = buildJobDescriptionExtractorPrompt(
-    {
-      url: "https://example.org/jobs/1",
-      title: "Analyst",
-      organizationName: "Example",
-      startsOnCareersPage: false,
-    },
-    "job-description-1234abcd",
-  );
-  assert.ok(
-    directPrompt.includes(
-      "bin/camou --share linkus-dinkus --session job-description-1234abcd open <url>",
-    ),
-  );
-  assert.ok(directPrompt.includes("bin/camou --session job-description-1234abcd"));
-  assert.ok(directPrompt.includes("pdftotext"));
-  assert.ok(directPrompt.includes("submit-job-description"));
-  assert.ok(directPrompt.includes("Open the starting URL"));
-  assert.ok(directPrompt.includes('"remote", "hybrid", or "on-site"'));
-  assert.ok(
-    directPrompt.includes(
-      '"full-time", "part-time", "contract", "temporary", "seasonal", or "internship"',
-    ),
-  );
-
-  const careersPrompt = buildJobDescriptionExtractorPrompt(
-    {
-      url: "https://shift.ca/careers",
-      title: "Project Manager",
-      organizationName: "Shift",
-      startsOnCareersPage: true,
-    },
-    "job-description-abcd1234",
-  );
-  assert.ok(
-    careersPrompt.includes(
-      "bin/camou --share linkus-dinkus --session job-description-abcd1234 open <url>",
-    ),
-  );
-  assert.ok(careersPrompt.includes("bin/camou --session job-description-abcd1234"));
-  assert.ok(careersPrompt.includes("careers page"));
 });

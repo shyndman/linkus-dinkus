@@ -103,7 +103,9 @@ export const SITE_LOG_TAG_ENVIRONMENT_VARIABLE = "PAGE_WATCH_SITE_TAG";
 const siteLogTagStorage = new AsyncLocalStorage<string>();
 
 function resolveConfiguredLogLevel(rawLevel: string | undefined): LogTapeLevel {
-  if (rawLevel === undefined) return DEFAULT_LOG_LEVEL;
+  if (rawLevel === undefined) {
+    return DEFAULT_LOG_LEVEL;
+  }
 
   if (Object.hasOwn(ENV_LOG_LEVEL_TO_LOGTAPE, rawLevel)) {
     return ENV_LOG_LEVEL_TO_LOGTAPE[rawLevel as AcceptedEnvLogLevel];
@@ -148,9 +150,15 @@ function formatLevel(level: LogLevel): string {
 }
 
 function valueColor(value: unknown): string {
-  if (typeof value === "string") return STRING_VALUE_COLOR;
-  if (typeof value === "number") return NUMBER_VALUE_COLOR;
-  if (typeof value === "boolean") return BOOLEAN_VALUE_COLOR;
+  if (typeof value === "string") {
+    return STRING_VALUE_COLOR;
+  }
+  if (typeof value === "number") {
+    return NUMBER_VALUE_COLOR;
+  }
+  if (typeof value === "boolean") {
+    return BOOLEAN_VALUE_COLOR;
+  }
 
   return NULL_VALUE_COLOR;
 }
@@ -160,7 +168,9 @@ function elideUrlQueries(text: string): string {
     const suffix = token.match(URL_TRAILING_PUNCTUATION_PATTERN)?.[0] ?? "";
     const url = token.slice(0, token.length - suffix.length);
     const queryStart = url.indexOf("?");
-    if (queryStart === -1) return token;
+    if (queryStart === -1) {
+      return token;
+    }
 
     return `${url.slice(0, queryStart)}?${QUERY_ELLIPSIS}${suffix}`;
   });
@@ -274,7 +284,9 @@ export function getSiteLogTag(): string | undefined {
 
 function writeLog(level: LogLevel, message: string, fields: LogFields = {}): void {
   const logtapeLevel = ENV_LOG_LEVEL_TO_LOGTAPE[level];
-  if (!logtapeLogger.isEnabledFor(logtapeLevel)) return;
+  if (!logtapeLogger.isEnabledFor(logtapeLevel)) {
+    return;
+  }
 
   const site = getSiteLogTag();
   const properties: Record<string, LogValue> =
@@ -304,7 +316,9 @@ export function withSiteLogTag<T>(site: string, callback: () => Promise<T>): Pro
 
 /** Formats an unknown error with its type, network/HTTP metadata, and cause chain for structured logs. */
 export function errorDetail(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
 
   const segments: string[] = [];
   let current: unknown = error;
@@ -327,9 +341,15 @@ export function errorDetail(error: unknown): string {
 }
 
 function nextErrorCause(error: Error): unknown {
-  if (error.cause !== undefined) return error.cause;
-  if (RetryError.isInstance(error)) return error.lastError;
-  if (error instanceof AggregateError && error.errors.length > 0) return error.errors[0];
+  if (error.cause !== undefined) {
+    return error.cause;
+  }
+  if (RetryError.isInstance(error)) {
+    return error.lastError;
+  }
+  if (error instanceof AggregateError && error.errors.length > 0) {
+    return error.errors[0];
+  }
   return undefined;
 }
 
@@ -353,8 +373,12 @@ function formatStructuredErrorParts(error: Error): string[] {
   const parts: string[] = [];
 
   if (APICallError.isInstance(error)) {
-    if (error.statusCode !== undefined) parts.push(`status ${error.statusCode}`);
-    if (error.url.length > 0) parts.push(`url ${elideUrlQueries(error.url)}`);
+    if (error.statusCode !== undefined) {
+      parts.push(`status ${error.statusCode}`);
+    }
+    if (error.url.length > 0) {
+      parts.push(`url ${elideUrlQueries(error.url)}`);
+    }
 
     const compactBody = error.responseBody?.replace(/\s+/gu, " ").trim();
     if (compactBody) {
@@ -368,7 +392,9 @@ function formatStructuredErrorParts(error: Error): string[] {
 
   if (RetryError.isInstance(error)) {
     parts.push(`reason ${error.reason}`);
-    if (error.errors.length > 0) parts.push(`attempts ${error.errors.length}`);
+    if (error.errors.length > 0) {
+      parts.push(`attempts ${error.errors.length}`);
+    }
   }
 
   if (error instanceof AggregateError && error.errors.length > 1) {

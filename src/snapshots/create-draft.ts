@@ -5,11 +5,15 @@ import { PROJECT_ROOT, fail, pathExists, runTool } from "../runtime.ts";
 
 async function main(): Promise<void> {
   const snapshotPath = process.argv[2];
-  if (!snapshotPath) throw new Error("Usage: bin/defuddle-snapshot <snapshot.html>");
-  if (!(await pathExists(snapshotPath)))
+  if (!snapshotPath) {
+    throw new Error("Usage: bin/defuddle-snapshot <snapshot.html>");
+  }
+  if (!(await pathExists(snapshotPath))) {
     throw new Error(`Snapshot does not exist: ${snapshotPath}`);
-  if (extname(snapshotPath) !== ".html")
+  }
+  if (extname(snapshotPath) !== ".html") {
     throw new Error(`Snapshot must be an HTML file: ${snapshotPath}`);
+  }
   logger.info("creating draft Markdown.", { snapshot: basename(snapshotPath) });
 
   const outputPath = snapshotPath.slice(0, -".html".length) + ".draft.md";

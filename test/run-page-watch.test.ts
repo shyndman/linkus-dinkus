@@ -4,7 +4,6 @@ import test from "node:test";
 import { closeServer, listenOnLoopback } from "../src/foundation/http.ts";
 import { withRootTrace, withTelemetry } from "../src/integrations/telemetry/index.ts";
 import {
-  buildSchedulePrompt,
   parseScheduleResponse,
   readConfigurationAndWriteTimestamp,
   syncRunFrequency,
@@ -61,12 +60,19 @@ function collectingStyler(): Readonly<{
 test("accepts valid URL entries without error notifications or error styling", async (): Promise<void> => {
   const client = {
     async callTool(request: ToolRequest): Promise<unknown> {
-      if (request.name === "write_cells") return textResult({ updated_cells: 1 });
+      if (request.name === "write_cells") {
+        return textResult({ updated_cells: 1 });
+      }
       const rangeName = request.arguments.range_notation;
-      if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
-      if (rangeName === "urls")
+      if (rangeName === "notificationTrigger") {
+        return textResult([["new job"]]);
+      }
+      if (rangeName === "runFrequency") {
+        return textResult([["every 15 minutes"]]);
+      }
+      if (rangeName === "urls") {
         return textResult([["https://one.example"], ["https://two.example"]]);
+      }
       throw new Error(`Unexpected range: ${rangeName}`);
     },
   };
@@ -92,10 +98,16 @@ test("accepts valid URL entries without error notifications or error styling", a
 test("skips invalid URL entries and notifies the admin with their locations", async (): Promise<void> => {
   const client = {
     async callTool(request: ToolRequest): Promise<unknown> {
-      if (request.name === "write_cells") return textResult({ updated_cells: 1 });
+      if (request.name === "write_cells") {
+        return textResult({ updated_cells: 1 });
+      }
       const rangeName = request.arguments.range_notation;
-      if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
+      if (rangeName === "notificationTrigger") {
+        return textResult([["new job"]]);
+      }
+      if (rangeName === "runFrequency") {
+        return textResult([["every 15 minutes"]]);
+      }
       if (rangeName === "urls") {
         return textResult([["https://one.example"], ["not a url"], ["https://two.example"]]);
       }
@@ -123,11 +135,19 @@ test("skips invalid URL entries and notifies the admin with their locations", as
 test("reports that no pages will be checked when every URL entry is invalid", async (): Promise<void> => {
   const client = {
     async callTool(request: ToolRequest): Promise<unknown> {
-      if (request.name === "write_cells") return textResult({ updated_cells: 1 });
+      if (request.name === "write_cells") {
+        return textResult({ updated_cells: 1 });
+      }
       const rangeName = request.arguments.range_notation;
-      if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
-      if (rangeName === "urls") return textResult([["oops"], [""]]);
+      if (rangeName === "notificationTrigger") {
+        return textResult([["new job"]]);
+      }
+      if (rangeName === "runFrequency") {
+        return textResult([["every 15 minutes"]]);
+      }
+      if (rangeName === "urls") {
+        return textResult([["oops"], [""]]);
+      }
       throw new Error(`Unexpected range: ${rangeName}`);
     },
   };
@@ -156,11 +176,19 @@ test("reports that no pages will be checked when every URL entry is invalid", as
 test("propagates admin notification failures instead of suppressing them", async (): Promise<void> => {
   const client = {
     async callTool(request: ToolRequest): Promise<unknown> {
-      if (request.name === "write_cells") return textResult({ updated_cells: 1 });
+      if (request.name === "write_cells") {
+        return textResult({ updated_cells: 1 });
+      }
       const rangeName = request.arguments.range_notation;
-      if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
-      if (rangeName === "urls") return textResult([["not a url"]]);
+      if (rangeName === "notificationTrigger") {
+        return textResult([["new job"]]);
+      }
+      if (rangeName === "runFrequency") {
+        return textResult([["every 15 minutes"]]);
+      }
+      if (rangeName === "urls") {
+        return textResult([["not a url"]]);
+      }
       throw new Error(`Unexpected range: ${rangeName}`);
     },
   };
@@ -179,11 +207,19 @@ test("propagates admin notification failures instead of suppressing them", async
 test("notifies even when marking the invalid cells fails, then propagates the styling error", async (): Promise<void> => {
   const client = {
     async callTool(request: ToolRequest): Promise<unknown> {
-      if (request.name === "write_cells") return textResult({ updated_cells: 1 });
+      if (request.name === "write_cells") {
+        return textResult({ updated_cells: 1 });
+      }
       const rangeName = request.arguments.range_notation;
-      if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
-      if (rangeName === "urls") return textResult([["not a url"]]);
+      if (rangeName === "notificationTrigger") {
+        return textResult([["new job"]]);
+      }
+      if (rangeName === "runFrequency") {
+        return textResult([["every 15 minutes"]]);
+      }
+      if (rangeName === "urls") {
+        return textResult([["not a url"]]);
+      }
       throw new Error(`Unexpected range: ${rangeName}`);
     },
   };
@@ -211,13 +247,6 @@ const WEEKDAY_BUSINESS_HOURS: PageWatchSchedule = {
     },
   ],
 };
-
-test("includes the scheduler timezone in the schedule prompt", (): void => {
-  const prompt = buildSchedulePrompt("every hour on weekdays", null, "America/Toronto");
-
-  assert.match(prompt, /Times are in the America\/Toronto timezone\./);
-  assert.match(prompt, /Schedule:\nevery hour on weekdays$/);
-});
 
 test("parses a schedule inside Markdown fences", (): void => {
   assert.deepEqual(
@@ -391,11 +420,19 @@ test("propagates W3C traceparent in MCP _meta when telemetry is active", async (
   const client = {
     async callTool(request: ToolRequest): Promise<unknown> {
       seenMeta.push(request._meta);
-      if (request.name === "write_cells") return textResult({ updated_cells: 1 });
+      if (request.name === "write_cells") {
+        return textResult({ updated_cells: 1 });
+      }
       const rangeName = request.arguments.range_notation;
-      if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
-      if (rangeName === "urls") return textResult([["https://one.example"]]);
+      if (rangeName === "notificationTrigger") {
+        return textResult([["new job"]]);
+      }
+      if (rangeName === "runFrequency") {
+        return textResult([["every 15 minutes"]]);
+      }
+      if (rangeName === "urls") {
+        return textResult([["https://one.example"]]);
+      }
       throw new Error(`Unexpected range: ${rangeName}`);
     },
   };

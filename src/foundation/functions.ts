@@ -10,7 +10,9 @@ export function once(fn: () => void): () => void {
   let executed = false;
 
   return (): void => {
-    if (executed) return;
+    if (executed) {
+      return;
+    }
     executed = true;
     fn();
   };

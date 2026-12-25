@@ -2,7 +2,10 @@
 
 import { APPLICATION_CONFIG } from "../config.ts";
 import { withPropagatedMetadata, withToolSpan } from "../integrations/telemetry/index.ts";
-import { buildJobDescriptionDocument } from "../job-descriptions/schema.ts";
+import {
+  buildJobDescriptionDocument,
+  type JobDescriptionExtractionResult,
+} from "../job-descriptions/schema.ts";
 import type { JobDescriptionStore } from "../job-descriptions/store.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { jobToken, type JobIdentity } from "./jobs.ts";
@@ -100,7 +103,9 @@ async function extractJobDescriptionsForMatches(
   const jobs = results.flatMap((result) =>
     result.judgment?.state === "matched" ? result.jobUpdate.addedJobs : [],
   );
-  if (jobs.length === 0) return;
+  if (jobs.length === 0) {
+    return;
+  }
 
   const concurrency = Math.min(APPLICATION_CONFIG.jobDescriptions.concurrency, jobs.length);
   logger.info("extracting job descriptions for newly matched listings.", {
@@ -122,20 +127,46 @@ async function extractJobDescriptionsForMatches(
   await Promise.all(Array.from({ length: concurrency }, runWorker));
 }
 
+/**
+ * Extracts and archives one job description, retrying only thrown extraction errors up to
+ * `attemptCount`; explicit `unavailable` results and archive failures skip retries and remove
+ * any stale description.
+ */
 async function extractOneJobDescription(job: JobIdentity, context: RunContext): Promise<void> {
   const token = jobToken(job);
+  const { attemptCount, retryDelayMs } = APPLICATION_CONFIG.jobDescriptions;
 
   try {
-    const result = await withPropagatedMetadata(
-      { organization: job.organizationName, title: job.title, url: job.link },
-      () =>
-        context.jobDescriptionExtractor.run({
-          url: job.link,
+    let result: JobDescriptionExtractionResult;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        result = await withPropagatedMetadata(
+          { organization: job.organizationName, title: job.title, url: job.link },
+          () =>
+            context.jobDescriptionExtractor.run({
+              url: job.link,
+              title: job.title,
+              organizationName: job.organizationName,
+              startsOnCareersPage: job.link === job.pageUrl,
+            }),
+        );
+        break;
+      } catch (error: unknown) {
+        if (attempt >= attemptCount) {
+          throw error;
+        }
+        logger.warn("job description extraction attempt failed; waiting to try again.", {
+          organization: job.organizationName,
           title: job.title,
-          organizationName: job.organizationName,
-          startsOnCareersPage: job.link === job.pageUrl,
-        }),
-    );
+          url: job.link,
+          attempt,
+          attemptCount,
+          retryDelayMs,
+          error: errorDetail(error),
+        });
+        await context.retryClock.wait(retryDelayMs);
+      }
+    }
 
     if (result.status === "unavailable") {
       throw new Error(`Job description extraction returned unavailable: ${result.reason}`);
@@ -183,7 +214,9 @@ async function sendJobCards(
   context: RunContext,
   state: DeliveryState,
 ): Promise<void> {
-  if (result.judgment?.state !== "matched") return;
+  if (result.judgment?.state !== "matched") {
+    return;
+  }
 
   for (const job of result.jobUpdate.addedJobs) {
     const silent = state.sentCount > 0;

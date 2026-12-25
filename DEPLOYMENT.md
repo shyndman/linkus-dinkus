@@ -121,15 +121,18 @@ also include the existing Homebrew runtime directory through that shared setup.
 
 ## GitHub-built images
 
-`.github/workflows/publish-image.yml` builds on pull requests, pushes to `main`,
+`.github/workflows/ci.yml` builds on pull requests, pushes to `main`,
 `v*` tags, and manual dispatch. Every build loads the image and checks installed
 runtimes, the TypeScript loader, the Python service module, and application-user
-access before publication. Pull requests never log in or publish. Other events publish
+access before publication. Pull requests never run the `publish` job or request
+package-write permission. Other events publish
 `ghcr.io/<repository>:sha-<full-commit-sha>`; `main` additionally publishes
 `latest`, and version tags publish their exact tag. A manual run on another
 branch publishes only its commit tag. BuildKit layers are cached through GitHub
-Actions. The workflow uses `GITHUB_TOKEN` with package-write permission; no
-provider, Telegram, or Google credentials are needed for builds.
+Actions, and `GITHUB_TOKEN` is passed as a BuildKit secret (`github_token`) so
+`camou install` authenticates its GitHub API requests. Only the `publish` job
+uses `GITHUB_TOKEN` with `packages: write`; no provider, Telegram, or Google
+credentials are needed for builds.
 
 For a private GHCR package, authenticate Docker with a token allowed to read that
 package before pulling. Public deployments require making the package public
@@ -138,7 +141,7 @@ publish packages. Runtime validation against real integrations still requires
 the private configuration above; CI's smoke check does not call external
 services.
 
-The browser CLI is installed from `camoufox-cli`, with `uv sync --prerelease=allow`
-and `camoufox fetch` selecting the current Camoufox release and its paired
+The browser CLI is installed from `camou-cli`, with `uv sync --prerelease=allow`
+and `camou install` selecting the current Camoucat release and its paired
 browser. Spreadsheet MCP is pinned with `SPREADSHEET_MCP_REVISION` and uses its
 committed frozen lockfile.

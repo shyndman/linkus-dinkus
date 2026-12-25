@@ -43,9 +43,15 @@ test("skips Google Sheets writes, invalid-cell styling, and notifications in dry
         throw new Error("dry-run must not write to Google Sheets");
       }
       const rangeName = request.arguments.range_notation;
-      if (rangeName === "notificationTrigger") return textResult([["new job"]]);
-      if (rangeName === "runFrequency") return textResult([["every 15 minutes"]]);
-      if (rangeName === "urls") return textResult([["https://one.example"], ["not a url"]]);
+      if (rangeName === "notificationTrigger") {
+        return textResult([["new job"]]);
+      }
+      if (rangeName === "runFrequency") {
+        return textResult([["every 15 minutes"]]);
+      }
+      if (rangeName === "urls") {
+        return textResult([["https://one.example"], ["not a url"]]);
+      }
       throw new Error(`Unexpected range: ${rangeName}`);
     },
   };
@@ -161,7 +167,9 @@ exec node --import tsx "$script_dir/extract.ts" "$@"
     await context.snapshots.collectExpired();
   } finally {
     await rm(sourceRoot, { recursive: true, force: true });
-    if (workspaceRoot !== null) await rm(workspaceRoot, { recursive: true, force: true });
+    if (workspaceRoot !== null) {
+      await rm(workspaceRoot, { recursive: true, force: true });
+    }
   }
 });
 
@@ -223,6 +231,8 @@ test("excludes production job-descriptions from dry-run copy and isolates dry-ru
     await context.jobFeed.sendJob(job);
   } finally {
     await rm(sourceRoot, { recursive: true, force: true });
-    if (workspaceRoot !== null) await rm(workspaceRoot, { recursive: true, force: true });
+    if (workspaceRoot !== null) {
+      await rm(workspaceRoot, { recursive: true, force: true });
+    }
   }
 });

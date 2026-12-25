@@ -1,15 +1,20 @@
 /** Summarizes stored job descriptions into concise bullet points for Telegram replies. */
 
-import { readFile } from "node:fs/promises";
+import type { ModelMessage } from "ai";
+import { z } from "zod";
 import { generateLanguageModelText } from "../integrations/ai.ts";
 import type { SummaryBullet } from "../integrations/telegram-format.ts";
+import {
+  PROMPT_NAMES,
+  getChatPrompt,
+  toPromptLink,
+  type ChatPrompt,
+  type LangfusePromptLink,
+} from "../integrations/telemetry/index.ts";
 import type { JobDescriptionDocument } from "../job-descriptions/schema.ts";
 import { createJobDescriptionStore, type JobDescriptionStore } from "../job-descriptions/store.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { jobToken, type JobIdentity } from "../page-watch/jobs.ts";
-
-const QUIP_SYSTEM_PROMPT_URL = new URL("../resources/quip-system-prompt.md", import.meta.url);
-const JOB_SUMMARY_PROMPT_URL = new URL("../resources/job-summary-prompt.md", import.meta.url);
 
 const UNAVAILABLE_SENTINEL = "UNAVAILABLE";
 const UNSTATED_FIELD_TEXT = "Not stated";
@@ -18,20 +23,39 @@ const MISSING_JOB_DESCRIPTION_REASON =
   "No stored job description is available for this job listing.";
 const SUMMARIZE_JOB_FUNCTION_ID = "summarize-job";
 
+const CompiledSummaryMessagesSchema = z
+  .array(
+    z.object({
+      role: z.enum(["system", "user", "assistant"]),
+      content: z.string(),
+    }),
+  )
+  .min(1);
+
 type JobSummaryResult =
   | Readonly<{ state: "ok"; bullets: readonly SummaryBullet[] }>
   | Readonly<{ state: "unavailable"; reason: string }>
   | Readonly<{ state: "error"; reason: string }>;
 
+/** Serialized job-description summarizer used by the Telegram callback bot. */
 export type JobSummarizer = Readonly<{
   summarize: (job: JobIdentity) => Promise<JobSummaryResult>;
 }>;
 
+/** Injectable dependencies for `createJobSummarizer` (defaults wire filesystem storage, Langfuse, and the configured LLM). */
 export type JobSummarizerDependencies = Readonly<{
+  /** Job description store used to read archived job descriptions by job token. */
   jobDescriptions?: Pick<JobDescriptionStore, "read">;
-  generateSummaryText?: (system: string, prompt: string) => Promise<string>;
+  /** Loader returning the Langfuse `summarize-job` chat prompt for variable compilation and trace linking. */
+  loadPrompt?: () => Promise<ChatPrompt>;
+  /** LLM invocation function receiving compiled chat messages and the prompt version reference. */
+  generateSummaryText?: (
+    messages: readonly ModelMessage[],
+    promptLink: LangfusePromptLink,
+  ) => Promise<string>;
 }>;
 
+/** Parses `- Label: value` bullets from model output, returning `null` for `UNAVAILABLE` or unparseable replies. */
 export function parseSummaryBullets(rawText: string): readonly SummaryBullet[] | null {
   const trimmed = rawText.trim();
   if (trimmed.length === 0 || trimmed.toUpperCase() === UNAVAILABLE_SENTINEL) {
@@ -43,7 +67,9 @@ export function parseSummaryBullets(rawText: string): readonly SummaryBullet[] |
     const match = BULLET_LINE_PATTERN.exec(line.trim());
     const rawLabel = match?.[1];
     const rawValue = match?.[2];
-    if (rawLabel === undefined || rawValue === undefined) continue;
+    if (rawLabel === undefined || rawValue === undefined) {
+      continue;
+    }
 
     const label = rawLabel.trim();
     const value = rawValue.trim();
@@ -55,41 +81,38 @@ export function parseSummaryBullets(rawText: string): readonly SummaryBullet[] |
   return bullets.length > 0 ? bullets : null;
 }
 
-async function loadSummarySystemPrompt(): Promise<string> {
-  const [persona, instructions] = await Promise.all([
-    readFile(QUIP_SYSTEM_PROMPT_URL, "utf8"),
-    readFile(JOB_SUMMARY_PROMPT_URL, "utf8"),
-  ]);
-  return `${persona.trim()}\n\n${instructions.trim()}`;
-}
-
-function buildSummaryUserPrompt(job: JobIdentity, document: JobDescriptionDocument): string {
+function buildSummaryVariables(
+  job: JobIdentity,
+  document: JobDescriptionDocument,
+): Record<string, string> {
   const { frontmatter, markdown } = document;
 
-  return [
-    `Organization: ${job.organizationName}`,
-    `Employer: ${frontmatter.employer}`,
-    `Job title: ${frontmatter.title}`,
-    `Listing URL: ${frontmatter.listingUrl}`,
-    `Department: ${frontmatter.department ?? UNSTATED_FIELD_TEXT}`,
-    `Location: ${frontmatter.location ?? UNSTATED_FIELD_TEXT}`,
-    `Work arrangement: ${frontmatter.workArrangement ?? UNSTATED_FIELD_TEXT}`,
-    `Employment type: ${frontmatter.employmentType ?? UNSTATED_FIELD_TEXT}`,
-    `Union status: ${frontmatter.unionStatus ?? UNSTATED_FIELD_TEXT}`,
-    `Compensation: ${frontmatter.compensation ?? UNSTATED_FIELD_TEXT}`,
-    `Posted date: ${frontmatter.postedDate ?? UNSTATED_FIELD_TEXT}`,
-    `Closing date: ${frontmatter.closingDate ?? UNSTATED_FIELD_TEXT}`,
-    "",
-    "Job description:",
+  return {
+    organizationName: job.organizationName,
+    employer: frontmatter.employer,
+    title: frontmatter.title,
+    listingUrl: frontmatter.listingUrl,
+    department: frontmatter.department ?? UNSTATED_FIELD_TEXT,
+    location: frontmatter.location ?? UNSTATED_FIELD_TEXT,
+    workArrangement: frontmatter.workArrangement ?? UNSTATED_FIELD_TEXT,
+    employmentType: frontmatter.employmentType ?? UNSTATED_FIELD_TEXT,
+    unionStatus: frontmatter.unionStatus ?? UNSTATED_FIELD_TEXT,
+    compensation: frontmatter.compensation ?? UNSTATED_FIELD_TEXT,
+    postedDate: frontmatter.postedDate ?? UNSTATED_FIELD_TEXT,
+    closingDate: frontmatter.closingDate ?? UNSTATED_FIELD_TEXT,
     markdown,
-  ].join("\n");
+  };
 }
 
-async function defaultGenerateSummaryText(system: string, prompt: string): Promise<string> {
+async function defaultGenerateSummaryText(
+  messages: readonly ModelMessage[],
+  promptLink: LangfusePromptLink,
+): Promise<string> {
   const result = await generateLanguageModelText({
     functionId: SUMMARIZE_JOB_FUNCTION_ID,
-    system,
-    prompt,
+    promptLink,
+    messages,
+    allowSystemInMessages: true,
   });
   return result.text;
 }
@@ -97,7 +120,11 @@ async function defaultGenerateSummaryText(system: string, prompt: string): Promi
 async function summarizeOneJob(
   job: JobIdentity,
   jobDescriptions: Pick<JobDescriptionStore, "read">,
-  generateSummary: (system: string, prompt: string) => Promise<string>,
+  loadPrompt: () => Promise<ChatPrompt>,
+  generateSummary: (
+    messages: readonly ModelMessage[],
+    promptLink: LangfusePromptLink,
+  ) => Promise<string>,
 ): Promise<JobSummaryResult> {
   const token = jobToken(job);
 
@@ -115,8 +142,11 @@ async function summarizeOneJob(
       };
     }
 
-    const system = await loadSummarySystemPrompt();
-    const raw = await generateSummary(system, buildSummaryUserPrompt(job, document));
+    const fetchedPrompt = await loadPrompt();
+    const messages = CompiledSummaryMessagesSchema.parse(
+      fetchedPrompt.compile(buildSummaryVariables(job, document)),
+    );
+    const raw = await generateSummary(messages, toPromptLink(fetchedPrompt));
     const bullets = parseSummaryBullets(raw);
 
     if (bullets === null) {
@@ -146,8 +176,12 @@ async function summarizeOneJob(
   }
 }
 
+/** Creates a serialized job-description summarizer backed by Langfuse prompt management. */
 export function createJobSummarizer(dependencies: JobSummarizerDependencies = {}): JobSummarizer {
   const jobDescriptions = dependencies.jobDescriptions ?? createJobDescriptionStore();
+  const loadPrompt =
+    dependencies.loadPrompt ??
+    ((): Promise<ChatPrompt> => getChatPrompt(PROMPT_NAMES.summarizeJob));
   const generateSummary = dependencies.generateSummaryText ?? defaultGenerateSummaryText;
   let queue: Promise<void> = Promise.resolve();
 
@@ -158,7 +192,7 @@ export function createJobSummarizer(dependencies: JobSummarizerDependencies = {}
         title: job.title,
       });
       const resultPromise = queue.then(() =>
-        summarizeOneJob(job, jobDescriptions, generateSummary),
+        summarizeOneJob(job, jobDescriptions, loadPrompt, generateSummary),
       );
       queue = resultPromise.then(
         () => undefined,

@@ -331,7 +331,9 @@ test("consults lookupRunTraceId across callbacks and fails open when lookup thro
       lookup: async () => DIRECT_JOB,
       lookupRunTraceId: async (token) => {
         lookedUpTokens.push(token);
-        if (shouldThrow) throw new Error("sqlite busy");
+        if (shouldThrow) {
+          throw new Error("sqlite busy");
+        }
         return "0af7651916cd43dd8448eb211c80319c";
       },
     },
@@ -419,7 +421,9 @@ test("records bookmark-interest scores on save/unsave and ERROR status when stor
   const handler = createBookmarkCallbackHandler({
     store: {
       save: async () => {
-        if (failSave) throw new Error("sheet write denied");
+        if (failSave) {
+          throw new Error("sheet write denied");
+        }
         return "saved";
       },
       remove: async () => "removed",

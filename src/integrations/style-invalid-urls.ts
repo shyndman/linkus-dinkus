@@ -34,7 +34,9 @@ export function createInvalidUrlCellStyler(
         ],
         { cwd: PROJECT_ROOT },
       );
-      if (stderr.length > 0) process.stderr.write(stderr);
+      if (stderr.length > 0) {
+        process.stderr.write(stderr);
+      }
       logger.info("marked invalid URL cells in the spreadsheet.", { cellCount: cells.length });
     } catch (error: unknown) {
       logger.error("could not mark invalid URL cells in the spreadsheet.", {

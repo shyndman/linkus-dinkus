@@ -163,7 +163,9 @@ function makeDependencies(
     detail: string | null,
   ): Promise<RecordResult> => {
     const custom = await recordResultOverride(url, result, detail);
-    if (custom !== undefined) return custom;
+    if (custom !== undefined) {
+      return custom;
+    }
     return {
       url,
       result,
@@ -405,7 +407,9 @@ test("keeps an audit due after failure and schedules it only after a successful 
     jobListingsExtractorAuditDue: async () => jobListingsExtractorAuditDue(directory),
     recordJobListingsExtractorAudit: async () => recordJobListingsExtractorAudit(directory),
     runJobListingsExtractor: async () => {
-      if (failAudit) throw new Error("The captured job board is incomplete.");
+      if (failAudit) {
+        throw new Error("The captured job board is incomplete.");
+      }
     },
   });
   try {
@@ -537,7 +541,9 @@ test("sends matched judgments when another page check fails", async (): Promise<
       snapshotDirectory: url === failedUrl ? "snapshots/failed" : "snapshots/matched",
     }),
     capturePage: async (url: string): Promise<string> => {
-      if (url === failedUrl) throw new Error("capture failed");
+      if (url === failedUrl) {
+        throw new Error("capture failed");
+      }
       return CURRENT_SNAPSHOT;
     },
     readOrganizationName: async (): Promise<string> => "Matched Organization",
@@ -658,7 +664,9 @@ test("retries a page stream after extraction failures", async (): Promise<void> 
     extractSnapshot: async (): Promise<string> => {
       calls.push("extract");
       extractionAttempts += 1;
-      if (extractionAttempts < 3) throw new Error("job list was absent");
+      if (extractionAttempts < 3) {
+        throw new Error("job list was absent");
+      }
       return CURRENT_SNAPSHOT.replace(/\.html$/, ".md");
     },
   });
@@ -696,7 +704,9 @@ test("recovers an incomplete capture with a longer render wait on retry", async 
       return CURRENT_SNAPSHOT;
     },
     extractSnapshot: async (): Promise<string> => {
-      if (!boardLoaded) throw new Error("BambooHR job board not found in snapshot");
+      if (!boardLoaded) {
+        throw new Error("BambooHR job board not found in snapshot");
+      }
       return CURRENT_SNAPSHOT.replace(/\.html$/, ".md");
     },
   });
@@ -1195,6 +1205,99 @@ test("overwrites existing stored job descriptions on re-appear and isolates extr
     );
     assert.equal(calls.filter((call) => call === "capture").length, 1);
     assert.equal(calls.includes("record-failure"), false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("retries failed job description extraction up to three attempts and skips retries on unavailable", async () => {
+  const calls: string[] = [];
+  const directory = mkdtempSync(join(tmpdir(), "watch-urls-job-description-retry-"));
+  const store = createJobDescriptionStore(directory);
+
+  const flakyJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Flaky Role",
+    link: "https://example.com/jobs/flaky",
+    pageUrl: URL,
+  };
+  const permanentlyFailingJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Stalled Role",
+    link: "https://example.com/jobs/stalled",
+    pageUrl: URL,
+  };
+  const unavailableJob: JobIdentity = {
+    organizationName: "Example Company",
+    title: "Closed Role",
+    link: "https://example.com/jobs/closed",
+    pageUrl: URL,
+  };
+
+  const attemptCounts = new Map<string, number>();
+
+  try {
+    const deps = makeDependencies(calls, {
+      compareSnapshots: async () => CHANGED_COMPARISON,
+      runJudgeAgent: async () => ({ state: "matched", text: "Three roles" }),
+      readJobs: async (snapshot) =>
+        snapshot === CHANGED_COMPARISON.current
+          ? [
+              { title: flakyJob.title, link: flakyJob.link },
+              { title: permanentlyFailingJob.title, link: permanentlyFailingJob.link },
+              { title: unavailableJob.title, link: unavailableJob.link },
+            ]
+          : [],
+      jobDescriptions: store,
+      extractJobDescription: async (task) => {
+        const attempt = (attemptCounts.get(task.title) ?? 0) + 1;
+        attemptCounts.set(task.title, attempt);
+
+        if (task.title === unavailableJob.title) {
+          return { status: "unavailable", reason: "Listing closed." };
+        }
+        if (task.title === permanentlyFailingJob.title) {
+          throw new Error("OpenAI completions stream stalled");
+        }
+        if (attempt < 3) {
+          throw new Error(`transient failure on attempt ${attempt}`);
+        }
+        return {
+          status: "extracted",
+          metadata: {
+            title: task.title,
+            employer: "Example Company",
+            listingUrl: task.url,
+            department: null,
+            location: "Toronto, ON",
+            workArrangement: null,
+            employmentType: null,
+            unionStatus: null,
+            compensation: null,
+            postedDate: null,
+            closingDate: null,
+          },
+          markdown: "Recovered on attempt 3.",
+        };
+      },
+    });
+
+    await executeCleanRun({ urls: [URL], notificationTrigger: "new jobs" }, deps);
+
+    assert.equal(attemptCounts.get(flakyJob.title), 3);
+    assert.equal(attemptCounts.get(permanentlyFailingJob.title), 3);
+    assert.equal(attemptCounts.get(unavailableJob.title), 1);
+
+    const recovered = await store.read(jobToken(flakyJob));
+    assert.equal(recovered?.markdown, "Recovered on attempt 3.");
+
+    const expectedRetryWaits = (APPLICATION_CONFIG.jobDescriptions.attemptCount - 1) * 2;
+    assert.equal(
+      calls.filter(
+        (call) => call === `wait-for-retry:${APPLICATION_CONFIG.jobDescriptions.retryDelayMs}`,
+      ).length,
+      expectedRetryWaits,
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

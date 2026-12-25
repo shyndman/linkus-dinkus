@@ -1,7 +1,8 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createTypeSafeAi } from "@ai-sdk/typesafe-ai";
-import { generateText, type Experimental_DecisionModel } from "ai";
+import { generateText, type Experimental_DecisionModel, type ModelMessage } from "ai";
 import { errorDetail, logger } from "../logger.ts";
+import { buildPromptTelemetry, type LangfusePromptLink } from "./telemetry/index.ts";
 
 import "../runtime.ts";
 
@@ -60,12 +61,16 @@ export function readDecisionModelConfig(): DecisionModelConfig {
   };
 }
 
-export type GenerateLanguageModelTextOptions = Readonly<{
-  functionId: string;
-  prompt: string;
-  system?: string;
-  timeoutMs?: number;
-}>;
+type LanguageModelPromptInput =
+  | Readonly<{ prompt: string; system?: string }>
+  | Readonly<{ messages: readonly ModelMessage[]; allowSystemInMessages?: boolean }>;
+
+export type GenerateLanguageModelTextOptions = LanguageModelPromptInput &
+  Readonly<{
+    functionId: string;
+    promptLink: LangfusePromptLink;
+    timeoutMs?: number;
+  }>;
 
 export type GeneratedLanguageModelText = Readonly<{
   text: string;
@@ -91,13 +96,25 @@ export async function generateLanguageModelText(
 
   logger.debug("the AI SDK model is ready.", { model: modelId });
 
+  const promptInput =
+    "messages" in options
+      ? {
+          messages: [...options.messages],
+          ...(options.allowSystemInMessages !== undefined
+            ? { allowSystemInMessages: options.allowSystemInMessages }
+            : {}),
+        }
+      : {
+          prompt: options.prompt,
+          ...(options.system !== undefined ? { system: options.system } : {}),
+        };
+
   try {
     const result = await generateText({
       model: provider.chatModel(modelId),
-      prompt: options.prompt,
-      ...(options.system !== undefined ? { system: options.system } : {}),
+      ...promptInput,
       ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
-      telemetry: { functionId: options.functionId },
+      ...buildPromptTelemetry(options.functionId, options.promptLink),
     });
 
     return {

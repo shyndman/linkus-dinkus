@@ -16,7 +16,7 @@ const STYLED_OMP_RUNNER_PATH = resolve(
   "run-omp-with-styled-output.ts",
 );
 
-export const DEFAULT_AGENT_THINKING = "high";
+export const DEFAULT_AGENT_THINKING = "low";
 
 export type OmpAgentRunResult = Readonly<{
   rootSpanId: string | undefined;
@@ -103,7 +103,9 @@ function spawnStyledOmpProcess(options: StyledOmpProcessOptions): Promise<void> 
   });
 
   child.once("close", (status: number | null, signal: NodeJS.Signals | null): void => {
-    if (startFailed) return;
+    if (startFailed) {
+      return;
+    }
     if (status !== 0) {
       logger.error("agent failed.", {
         role: options.role,

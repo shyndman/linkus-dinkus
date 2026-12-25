@@ -43,7 +43,9 @@ async function readStoredJobDescription(
   try {
     content = await readFile(filePath, "utf8");
   } catch (error: unknown) {
-    if (isEnoentError(error)) return null;
+    if (isEnoentError(error)) {
+      return null;
+    }
 
     logger.error("could not read the stored job description.", {
       token,
@@ -99,7 +101,9 @@ async function removeStoredJobDescription(directory: string, token: string): Pro
   try {
     await unlink(filePath);
   } catch (error: unknown) {
-    if (isEnoentError(error)) return;
+    if (isEnoentError(error)) {
+      return;
+    }
 
     logger.error("could not remove the stored job description.", {
       token,

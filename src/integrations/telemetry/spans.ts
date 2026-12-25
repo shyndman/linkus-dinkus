@@ -65,7 +65,9 @@ export async function withRootTrace<T>(
   fn: (span: LangfuseSpan) => Promise<T>,
 ): Promise<T> {
   return startActiveObservation(options.traceName, async (span): Promise<T> => {
-    if (options.input !== undefined) span.update({ input: options.input });
+    if (options.input !== undefined) {
+      span.update({ input: options.input });
+    }
     const sessionId =
       options.sessionId ??
       (options.useTraceIdAsSessionId === true ? getActiveTraceId() : undefined);
@@ -91,7 +93,9 @@ export async function withRootTrace<T>(
         },
       );
 
-    if (!hasMetadata) return runBody();
+    if (!hasMetadata) {
+      return runBody();
+    }
     const merged = { ...propagatedMetadataStorage.getStore(), ...sanitizedMetadata };
     return propagatedMetadataStorage.run(merged, runBody);
   });
@@ -172,7 +176,9 @@ export async function withPropagatedMetadata<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   const sanitized = sanitizePropagatedMetadata(metadata);
-  if (Object.keys(sanitized).length === 0) return fn();
+  if (Object.keys(sanitized).length === 0) {
+    return fn();
+  }
 
   const merged = { ...propagatedMetadataStorage.getStore(), ...sanitized };
   return propagatedMetadataStorage.run(merged, () =>
@@ -183,7 +189,9 @@ export async function withPropagatedMetadata<T>(
 /** Updates the active observation's `output` when telemetry is active, skipping no-op warnings when inactive. */
 export function setActiveObservationOutput(output: unknown): void {
   const active = getActiveValidSpan();
-  if (active === undefined) return;
+  if (active === undefined) {
+    return;
+  }
   spansWithOutput.add(active);
   updateActiveObservation({ output });
 }
@@ -191,7 +199,9 @@ export function setActiveObservationOutput(output: unknown): void {
 /** Updates the active observation's `output` only when `setActiveObservationOutput` has not already set it. */
 export function setActiveObservationOutputIfUnset(output: unknown): void {
   const active = getActiveValidSpan();
-  if (active === undefined || spansWithOutput.has(active)) return;
+  if (active === undefined || spansWithOutput.has(active)) {
+    return;
+  }
   spansWithOutput.add(active);
   updateActiveObservation({ output });
 }
@@ -214,7 +224,9 @@ export function getActiveTraceMetadata(): Readonly<Record<string, string>> | und
 /** Builds W3C trace context fields for MCP `_meta` propagation when telemetry is active. */
 export function buildActiveTraceContextMeta(): ActiveTraceContextMeta | undefined {
   const spanContext = getActiveValidSpanContext();
-  if (spanContext === undefined) return undefined;
+  if (spanContext === undefined) {
+    return undefined;
+  }
 
   const tracestate = spanContext.traceState?.serialize();
   return {
@@ -225,7 +237,9 @@ export function buildActiveTraceContextMeta(): ActiveTraceContextMeta | undefine
 
 /** Clamps a metadata string so its JSON-encoded representation fits within Langfuse's 200-character limit. */
 export function clampPropagatedMetadataValue(value: string): string {
-  if (JSON.stringify(value).length <= PROPAGATED_METADATA_JSON_MAX_CHARS) return value;
+  if (JSON.stringify(value).length <= PROPAGATED_METADATA_JSON_MAX_CHARS) {
+    return value;
+  }
 
   let end = Math.min(value.length, PROPAGATED_METADATA_JSON_MAX_CHARS - 2);
   while (
@@ -271,16 +285,22 @@ function sanitizePropagatedMetadata(
 ): Record<string, string> {
   const sanitized: Record<string, string> = {};
   for (const [key, rawValue] of Object.entries(metadata)) {
-    if (rawValue === undefined || rawValue.length === 0) continue;
+    if (rawValue === undefined || rawValue.length === 0) {
+      continue;
+    }
     sanitized[key] = clampPropagatedMetadataValue(rawValue);
   }
   return sanitized;
 }
 
 function getActiveValidSpan(): Span | undefined {
-  if (getActiveTelemetryRuntime() === undefined) return undefined;
+  if (getActiveTelemetryRuntime() === undefined) {
+    return undefined;
+  }
   const active = trace.getActiveSpan();
-  if (active === undefined || !isSpanContextValid(active.spanContext())) return undefined;
+  if (active === undefined || !isSpanContextValid(active.spanContext())) {
+    return undefined;
+  }
   return active;
 }
 

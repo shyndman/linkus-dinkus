@@ -1,6 +1,7 @@
 /**
- * Public API for Linkus Dinkus Langfuse OpenTelemetry tracing: scoped runtime
- * setup, trace/span wrappers, score recording, and `omp` subprocess telemetry propagation.
+ * Public API for Linkus Dinkus Langfuse observability and prompt management: scoped runtime
+ * setup, trace/span wrappers, score recording, prompt fetching and trace-to-prompt linking,
+ * and `omp` subprocess telemetry propagation.
  */
 
 export {
@@ -15,6 +16,17 @@ export {
   type OmpRunTelemetryOptions,
   type OmpTelemetryEnvironment,
 } from "./omp.ts";
+export {
+  PROMPT_NAMES,
+  buildPromptTelemetry,
+  getChatPrompt,
+  getTextPrompt,
+  toPromptLink,
+  type AiSdkPromptTelemetry,
+  type ChatPrompt,
+  type LangfusePromptLink,
+  type PromptName,
+} from "./prompts.ts";
 export { resolveLangfuseTraceUrl, withTelemetry, type TelemetryOptions } from "./runtime.ts";
 export { flushScores, recordScore, type LangfuseScoreInput, type ScoreDataType } from "./scores.ts";
 export {

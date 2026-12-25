@@ -1,12 +1,15 @@
 /** CLI entry point (`bin/quip`) that sends one prompt to the Linkus Dinkus persona and prints the reply. */
 
-import { readFile } from "node:fs/promises";
 import { generateLanguageModelText } from "../integrations/ai.ts";
-import { withRootTrace, withTelemetry } from "../integrations/telemetry/index.ts";
+import {
+  PROMPT_NAMES,
+  getTextPrompt,
+  withRootTrace,
+  withTelemetry,
+} from "../integrations/telemetry/index.ts";
 import { logger } from "../logger.ts";
 import { fail } from "../runtime.ts";
 
-const SYSTEM_PROMPT_URL = new URL("../resources/quip-system-prompt.md", import.meta.url);
 const QUIP_TRACE_NAME = "quip";
 const USAGE = 'Usage: bin/quip "your message"';
 
@@ -18,15 +21,16 @@ try {
 
   const promptText = messages[0];
   logger.debug("generating a quip from the CLI.", { promptChars: promptText.length });
-  const system = await readFile(SYSTEM_PROMPT_URL, "utf8");
 
   const responseText = await withTelemetry({}, () =>
     withRootTrace(
       { traceName: QUIP_TRACE_NAME, input: promptText },
       async (span): Promise<string> => {
+        const systemPrompt = await getTextPrompt(PROMPT_NAMES.quipSystem);
         const result = await generateLanguageModelText({
           functionId: QUIP_TRACE_NAME,
-          system,
+          promptLink: systemPrompt,
+          system: systemPrompt.compile(),
           prompt: promptText,
         });
         span.update({ output: result.text });

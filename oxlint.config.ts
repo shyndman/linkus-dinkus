@@ -1,4 +1,4 @@
-/** Oxlint configuration enforcing correctness, strict typing, size limits, Promise.withResolvers(), and banning manual type guards. */
+/** Oxlint configuration enforcing correctness, strict typing, braced control flow, size limits, Promise.withResolvers(), and banning manual type guards. */
 
 import { defineConfig } from "oxlint";
 
@@ -13,6 +13,7 @@ export default defineConfig({
   },
   rules: {
     "typescript/no-non-null-assertion": "error",
+    "eslint/curly": ["error", "all"],
     "eslint/no-unused-vars": "error",
     "eslint/max-lines": [
       "error",

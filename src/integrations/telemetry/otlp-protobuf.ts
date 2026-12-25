@@ -17,6 +17,7 @@ import {
 import type { Span } from "@buf/opentelemetry_opentelemetry.bufbuild_es/opentelemetry/proto/trace/v1/trace_pb.js";
 import { LangfuseOtelSpanAttributes } from "@langfuse/tracing";
 import { logger } from "../../logger.ts";
+import type { LangfusePromptLink } from "./prompts.ts";
 import { clampPropagatedMetadataValue } from "./spans.ts";
 
 const GEN_AI_OPERATION_NAME = "gen_ai.operation.name";
@@ -38,6 +39,8 @@ export type OmpSpanDecoration = Readonly<{
   sessionId: string;
   environment: string;
   input?: unknown;
+  /** Langfuse prompt metadata stamped onto `chat` generation spans for version-level metrics. */
+  prompt: LangfusePromptLink;
   metadata?: Readonly<Record<string, string>>;
   traceMetadata?: Readonly<Record<string, string>>;
 }>;
@@ -204,6 +207,9 @@ function decorateSpan(
   if (operation === INVOKE_AGENT_OPERATION && (agentName === undefined || agentName.length === 0)) {
     decorateInvokeAgentSpan(span, decoration, captureState);
   }
+  if (operation === CHAT_OPERATION) {
+    stampPromptAttributes(attributes, decoration.prompt);
+  }
 
   const estimatedCost = readNumericAttribute(attributes, OMP_ESTIMATED_COST_USD);
   if (
@@ -223,7 +229,9 @@ function stampPrefixedMetadata(
   prefix: string,
   metadata: Readonly<Record<string, string>> | undefined,
 ): void {
-  if (metadata === undefined) return;
+  if (metadata === undefined) {
+    return;
+  }
   for (const [key, value] of Object.entries(metadata)) {
     upsertAttribute(
       attributes,
@@ -255,10 +263,16 @@ function readStringAttribute(attributes: readonly KeyValue[], key: string): stri
 
 function readNumericAttribute(attributes: readonly KeyValue[], key: string): number | undefined {
   const value = findAttribute(attributes, key)?.value;
-  if (value === undefined) return undefined;
+  if (value === undefined) {
+    return undefined;
+  }
 
-  if (value.value.case === "doubleValue") return value.value.value;
-  if (value.value.case === "intValue") return Number(value.value.value);
+  if (value.value.case === "doubleValue") {
+    return value.value.value;
+  }
+  if (value.value.case === "intValue") {
+    return Number(value.value.value);
+  }
   return undefined;
 }
 
@@ -266,8 +280,29 @@ function findAttribute(attributes: readonly KeyValue[], key: string): KeyValue |
   return attributes.find((attribute) => attribute.key === key);
 }
 
+/** Links a non-fallback Langfuse prompt version to an `omp` `chat` generation span. */
+function stampPromptAttributes(attributes: KeyValue[], prompt: LangfusePromptLink): void {
+  if (prompt.isFallback) {
+    return;
+  }
+  upsertAttribute(
+    attributes,
+    LangfuseOtelSpanAttributes.OBSERVATION_PROMPT_NAME,
+    stringAnyValue(prompt.name),
+  );
+  upsertAttribute(
+    attributes,
+    LangfuseOtelSpanAttributes.OBSERVATION_PROMPT_VERSION,
+    intAnyValue(prompt.version),
+  );
+}
+
 function stringAnyValue(value: string): AnyValue {
   return create(AnyValueSchema, { value: { case: "stringValue", value } });
+}
+
+function intAnyValue(value: number): AnyValue {
+  return create(AnyValueSchema, { value: { case: "intValue", value: BigInt(value) } });
 }
 
 function doubleAnyValue(value: number): AnyValue {

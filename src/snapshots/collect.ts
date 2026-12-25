@@ -44,7 +44,9 @@ function latestAcceptedBasenames(entryNames: readonly string[]): ReadonlySet<str
       latest === undefined || entry.timestamp > latest.timestamp ? entry : latest,
     undefined,
   );
-  if (newest === undefined) return new Set();
+  if (newest === undefined) {
+    return new Set();
+  }
 
   const { timestamp } = newest;
   return new Set([
@@ -75,8 +77,9 @@ async function collectPageSnapshots(
   const retained = latestAcceptedBasenames(entries.map((entry) => entry.name));
   for (const entry of entries) {
     const match = SNAPSHOT_FILE_PATTERN.exec(entry.name);
-    if (match?.[1] === undefined || timestampMs(match[1]) > cutoffMs || retained.has(entry.name))
+    if (match?.[1] === undefined || timestampMs(match[1]) > cutoffMs || retained.has(entry.name)) {
       continue;
+    }
 
     await unlink(join(pageDirectory, entry.name));
     deletedSnapshots += 1;
@@ -84,9 +87,13 @@ async function collectPageSnapshots(
 
   const referencedObjects = new Set<string>();
   for (const entry of await readdir(pageDirectory, { withFileTypes: true })) {
-    if (!HTML_SNAPSHOT_PATTERN.test(entry.name)) continue;
+    if (!HTML_SNAPSHOT_PATTERN.test(entry.name)) {
+      continue;
+    }
     const snapshotPath = join(pageDirectory, entry.name);
-    if (!(await lstat(snapshotPath)).isSymbolicLink()) continue;
+    if (!(await lstat(snapshotPath)).isSymbolicLink()) {
+      continue;
+    }
     referencedObjects.add(basename(await readlink(snapshotPath)));
   }
 
@@ -98,8 +105,9 @@ async function collectPageSnapshots(
         !entry.isFile() ||
         !HTML_OBJECT_PATTERN.test(entry.name) ||
         referencedObjects.has(entry.name)
-      )
+      ) {
         continue;
+      }
       await unlink(join(objectDirectory, entry.name));
       deletedObjects += 1;
     }
@@ -112,14 +120,18 @@ export async function collectExpiredSnapshots(
   snapshotRoot: string = SNAPSHOT_ROOT,
   now: Date = new Date(),
 ): Promise<SnapshotCollectionResult> {
-  if (!(await pathExists(snapshotRoot))) return { deletedSnapshots: 0, deletedObjects: 0 };
+  if (!(await pathExists(snapshotRoot))) {
+    return { deletedSnapshots: 0, deletedObjects: 0 };
+  }
 
   const cutoffMs =
     now.getTime() - APPLICATION_CONFIG.snapshots.retentionDays * MILLISECONDS_PER_DAY;
   let deletedSnapshots = 0;
   let deletedObjects = 0;
   for (const entry of await readdir(snapshotRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name === JOB_DESCRIPTIONS_DIRECTORY_NAME) continue;
+    if (!entry.isDirectory() || entry.name === JOB_DESCRIPTIONS_DIRECTORY_NAME) {
+      continue;
+    }
     const result = await collectPageSnapshots(join(snapshotRoot, entry.name), cutoffMs);
     deletedSnapshots += result.deletedSnapshots;
     deletedObjects += result.deletedObjects;

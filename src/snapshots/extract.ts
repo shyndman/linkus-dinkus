@@ -79,7 +79,9 @@ async function readSnapshotStatistics(path: string): Promise<StoredSnapshotStati
   try {
     content = await readFile(path, "utf8");
   } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return null;
+    }
     logger.error("could not read snapshot statistics.", { path, error: errorDetail(error) });
     throw error;
   }
@@ -93,18 +95,25 @@ async function readSnapshotStatistics(path: string): Promise<StoredSnapshotStati
     });
   }
   const current = SNAPSHOT_STATISTICS_SCHEMA.safeParse(parsed);
-  if (current.success) return current.data;
+  if (current.success) {
+    return current.data;
+  }
   const legacy = LEGACY_SNAPSHOT_STATISTICS_SCHEMA.safeParse(parsed);
-  if (legacy.success) return legacy.data;
+  if (legacy.success) {
+    return legacy.data;
+  }
   logger.error("the snapshot statistics are invalid.", { path, error: current.error.message });
   throw new Error(`invalid snapshot statistics sidecar: ${path}`);
 }
 
 async function extractJobsFromHtml(htmlPath: string): Promise<SnapshotStatistics> {
-  if (!(await pathExists(htmlPath))) throw new Error(`Snapshot does not exist: ${htmlPath}`);
+  if (!(await pathExists(htmlPath))) {
+    throw new Error(`Snapshot does not exist: ${htmlPath}`);
+  }
   const extractorPath = join(dirname(htmlPath), "extract");
-  if (!(await pathExists(extractorPath)))
+  if (!(await pathExists(extractorPath))) {
     throw new Error(`Job listings extractor does not exist: ${extractorPath}`);
+  }
   const output = await runJobListingsExtractorScript(extractorPath, htmlPath);
   logger.info(
     "derived the job inventory from a legacy snapshot with the current job listings extractor.",
@@ -125,14 +134,17 @@ async function writeSnapshotStatistics(
 
 export async function extractSnapshot(snapshotPath: string): Promise<string> {
   const startedAt = performance.now();
-  if (!(await pathExists(snapshotPath)))
+  if (!(await pathExists(snapshotPath))) {
     throw new Error(`Snapshot does not exist: ${snapshotPath}`);
-  if (extname(snapshotPath) !== ".html")
+  }
+  if (extname(snapshotPath) !== ".html") {
     throw new Error(`Snapshot must be an HTML file: ${snapshotPath}`);
+  }
 
   const extractorPath = join(dirname(snapshotPath), "extract");
-  if (!(await pathExists(extractorPath)))
+  if (!(await pathExists(extractorPath))) {
     throw new Error(`Job listings extractor does not exist: ${extractorPath}`);
+  }
   logger.debug("running the saved job listings extractor.", {
     extractorPath,
     snapshot: basename(snapshotPath),
@@ -168,7 +180,9 @@ async function readInventory(canonicalPath: string): Promise<SnapshotStatistics>
   }
   const statisticsPath = siblingPath(canonicalPath, STATISTICS_SUFFIX);
   const stored = await readSnapshotStatistics(statisticsPath);
-  if (stored !== null && "jobs" in stored) return stored;
+  if (stored !== null && "jobs" in stored) {
+    return stored;
+  }
   const inventory = await extractJobsFromHtml(siblingPath(canonicalPath, HTML_SUFFIX));
   await writeSnapshotStatistics(statisticsPath, inventory);
   return inventory;
@@ -205,7 +219,9 @@ export async function recordSnapshotInspection(
 
 async function main(): Promise<void> {
   const snapshotPath = process.argv[2];
-  if (!snapshotPath) throw new Error("Usage: bin/extract-snapshot <snapshot.html>");
+  if (!snapshotPath) {
+    throw new Error("Usage: bin/extract-snapshot <snapshot.html>");
+  }
   process.stdout.write(`${await extractSnapshot(snapshotPath)}\n`);
 }
 

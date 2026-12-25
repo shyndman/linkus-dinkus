@@ -53,7 +53,9 @@ export async function readJobUpdate(
   for (const extracted of jobs) {
     const job = identifyJob(organizationName, pageUrl, extracted);
     const key = jobIdentityKey(job);
-    if (known.has(key)) continue;
+    if (known.has(key)) {
+      continue;
+    }
     known.add(key);
     addedJobs.push(job);
   }

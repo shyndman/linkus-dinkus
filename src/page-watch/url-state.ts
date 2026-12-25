@@ -48,7 +48,9 @@ export async function getUrlState(
 
 async function main(): Promise<void> {
   const url = process.argv[2];
-  if (!url) throw new Error("Usage: bin/url-state <url>");
+  if (!url) {
+    throw new Error("Usage: bin/url-state <url>");
+  }
   process.stdout.write(`${JSON.stringify(await getUrlState(url))}\n`);
 }
 

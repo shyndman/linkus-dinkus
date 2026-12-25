@@ -1,43 +1,48 @@
 /** Evaluates canonical Markdown diffs against the notification trigger using the decision model. */
 
 import { experimental_decide, type Experimental_DecisionModel } from "ai";
+import { z } from "zod";
 import { errorDetail, logger } from "../logger.ts";
 import type { JudgmentResult } from "../page-watch/judgment.ts";
 import type { ChangeJudgeTask } from "../page-watch/context.ts";
 import { createDecisionModel, readDecisionModelConfig } from "./ai.ts";
 import {
+  PROMPT_NAMES,
   getActiveObservationId,
   getActiveTraceId,
+  getTextPrompt,
   recordScore,
   setActiveObservationOutput,
+  toPromptLink,
   withGenerationSpan,
+  type LangfusePromptLink,
 } from "./telemetry/index.ts";
 
 export const EXTRACTION_FAILURE_THRESHOLD = 0.7;
 export const TRIGGER_MATCH_THRESHOLD = 0.5;
 const DECIDE_SPAN_NAME = "decide";
 
-const CHANGE_JUDGE_QUESTIONS = {
-  matches_trigger: {
-    type: "boolean",
-    instructions:
-      "Does the change shown in `canonical_markdown_diff` satisfy the condition in `notification_trigger`? Note that in a unified diff, if the exact same job listing appears on both a `-` line and a `+` line, it was only reordered/moved and is NOT a newly added listing. However, a change to an existing job's location (such as changing city or remote/hybrid status) DOES count as a match.",
-    criteria: {
-      true: "The diff introduces at least one genuinely new job listing (a `+` line for a job that was not already present on a `-` line), OR changes the location of an existing job listing.",
-      false:
-        "No genuinely new job listing was added and no job location changed — for example, only removals, a listing moved/reordered (same job on both `-` and `+`), pagination shifts when total open jobs decreased, formatting/URL tracking tweaks, non-location edits, or unrelated prose changes.",
-    },
-  },
-  looks_like_extraction_failure: {
-    type: "boolean",
-    instructions:
-      "Does `canonical_markdown_diff` look like a broken capture or extraction problem rather than a normal page update?",
-    criteria: {
-      true: "The diff shows signs of a bot block, error page, garbled or truncated output, or a broken job listings extractor that prevents a valid judgment.",
-      false: "The diff looks like clean, valid canonical Markdown from a normal page capture.",
-    },
-  },
-} as const;
+const BooleanDecisionQuestionSchema = z.object({
+  type: z.literal("boolean"),
+  instructions: z.string().min(1),
+  criteria: z.object({
+    true: z.string().min(1),
+    false: z.string().min(1),
+  }),
+});
+
+const ChangeJudgeConfigSchema = z.object({
+  questions: z.object({
+    matches_trigger: BooleanDecisionQuestionSchema,
+    looks_like_extraction_failure: BooleanDecisionQuestionSchema,
+  }),
+});
+
+/** Validated decision-model question definitions loaded from the Langfuse `judge-change` prompt config. */
+export type ChangeJudgeQuestions = z.infer<typeof ChangeJudgeConfigSchema>["questions"];
+
+/** Minimal Langfuse prompt shape required by `runChangeJudge` for config parsing and trace linking. */
+export type ChangeJudgePrompt = LangfusePromptLink & Readonly<{ config: unknown }>;
 
 export type ChangeJudgeState = Readonly<{
   organization: string;
@@ -50,6 +55,7 @@ export type ChangeJudgeState = Readonly<{
 export async function runChangeJudge(
   task: ChangeJudgeTask,
   injectedModel?: Experimental_DecisionModel,
+  loadPrompt: () => Promise<ChangeJudgePrompt> = () => getTextPrompt(PROMPT_NAMES.judgeChange),
 ): Promise<JudgmentResult> {
   const startedAt = Date.now();
   const state = buildChangeJudgeState(task);
@@ -62,9 +68,18 @@ export async function runChangeJudge(
     differenceBytes: Buffer.byteLength(task.comparison.diff),
   });
 
+  const fetchedPrompt = await loadPrompt();
+  const { questions } = ChangeJudgeConfigSchema.parse(fetchedPrompt.config);
+
   let decision;
   try {
-    decision = await runDecideGeneration(decisionTarget.model, decisionTarget.modelId, state);
+    decision = await runDecideGeneration(
+      decisionTarget.model,
+      decisionTarget.modelId,
+      state,
+      questions,
+      toPromptLink(fetchedPrompt),
+    );
   } catch (error: unknown) {
     logger.error("change judge decision model failed.", {
       url: task.url,
@@ -140,16 +155,19 @@ function resolveDecisionTarget(
   return { model: createDecisionModel(config), modelId: config.modelId, baseURL: config.baseURL };
 }
 
-/** Wraps `experimental_decide` in a `decide` generation span with thresholds and resolved model metadata. */
+/** Wraps `experimental_decide` in a `decide` generation span with prompt linkage, thresholds, and resolved model metadata. */
 async function runDecideGeneration(
   model: Experimental_DecisionModel,
   requestedModelId: string,
   state: ChangeJudgeState,
+  questions: ChangeJudgeQuestions,
+  promptLink: LangfusePromptLink,
 ) {
   return withGenerationSpan(DECIDE_SPAN_NAME, async (generation) => {
     generation.update({
       model: requestedModelId,
-      input: { state, questions: CHANGE_JUDGE_QUESTIONS },
+      input: { state, questions },
+      prompt: promptLink,
       modelParameters: {
         matchThreshold: TRIGGER_MATCH_THRESHOLD,
         failureThreshold: EXTRACTION_FAILURE_THRESHOLD,
@@ -159,7 +177,7 @@ async function runDecideGeneration(
     const result = await experimental_decide({
       model,
       state,
-      questions: CHANGE_JUDGE_QUESTIONS,
+      questions,
       telemetry: { isEnabled: false },
     });
 
@@ -186,7 +204,9 @@ function recordChangeJudgeScores(
   failureProbability: number,
 ): void {
   const traceId = getActiveTraceId();
-  if (traceId === undefined) return;
+  if (traceId === undefined) {
+    return;
+  }
 
   recordScore({
     traceId,

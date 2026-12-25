@@ -191,7 +191,9 @@ export class OtlpProxy {
 
   private async drainInFlightForwards(): Promise<void> {
     const pending = [...this.inFlight];
-    if (pending.length === 0) return;
+    if (pending.length === 0) {
+      return;
+    }
 
     logger.debug("draining forwarded OTLP trace batches.", { pendingCount: pending.length });
     const outcome = await raceWithTimeout(Promise.allSettled(pending), this.drainTimeoutMs);
@@ -217,7 +219,9 @@ async function decodeAndDecorateRequest(
 }
 
 function parseRunId(urlPath: string | undefined): string | null {
-  if (urlPath === undefined || !urlPath.startsWith(RUN_PATH_PREFIX)) return null;
+  if (urlPath === undefined || !urlPath.startsWith(RUN_PATH_PREFIX)) {
+    return null;
+  }
   const runId = urlPath.slice(RUN_PATH_PREFIX.length);
   return runId.length > 0 && !runId.includes("/") ? runId : null;
 }

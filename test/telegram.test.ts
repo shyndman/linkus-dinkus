@@ -124,7 +124,9 @@ test("routes job cards only to the job feed with UTF-16 exact entities and store
           register: async () => {
             const next = tokens[registerIndex];
             registerIndex += 1;
-            if (next === undefined) throw new Error(`Unexpected register call ${registerIndex}`);
+            if (next === undefined) {
+              throw new Error(`Unexpected register call ${registerIndex}`);
+            }
             return next;
           },
         },

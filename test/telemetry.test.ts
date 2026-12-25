@@ -28,11 +28,13 @@ import { readLangfuseConfig } from "../src/integrations/telemetry/config.ts";
 import {
   DEFAULT_TRACING_ENVIRONMENT,
   DRY_RUN_TRACING_ENVIRONMENT,
+  PROMPT_NAMES,
   buildActiveTraceContextMeta,
   flushScores,
   getActiveObservationId,
   getActiveTraceId,
   getActiveTraceMetadata,
+  getTextPrompt,
   recordScore,
   setActiveObservationOutput,
   setActiveObservationOutputIfUnset,
@@ -193,6 +195,7 @@ test("decorateOtlpTraceRequest decorates omp spans and preserves 64-bit timestam
     traceName: "run",
     sessionId: "run-trace-123",
     environment: "production",
+    prompt: { name: "setup-job-listings-extractor", version: 4, isFallback: false },
     metadata: { url: "https://example.com/careers", reason: "setup" },
   });
 
@@ -219,6 +222,16 @@ test("decorateOtlpTraceRequest decorates omp spans and preserves 64-bit timestam
     case: "doubleValue",
     value: 0.012,
   });
+  assert.deepEqual(attrValue(chatSpan.attributes, "langfuse.observation.prompt.name"), {
+    case: "stringValue",
+    value: "setup-job-listings-extractor",
+  });
+  assert.deepEqual(attrValue(chatSpan.attributes, "langfuse.observation.prompt.version"), {
+    case: "intValue",
+    value: 4n,
+  });
+  assert.equal(attrValue(rootSpan.attributes, "langfuse.observation.prompt.name"), undefined);
+  assert.equal(attrValue(toolSpan.attributes, "langfuse.observation.prompt.name"), undefined);
   assert.equal(toolSpan.name, "execute_tool bash");
 
   for (const span of spans) {
@@ -287,12 +300,14 @@ test("OtlpProxy routes concurrent runs, supports gzip, drains forwards, and fail
       traceName: "run",
       sessionId: "run-abc",
       environment: "dry-run",
+      prompt: { name: "setup-job-listings-extractor", version: 1, isFallback: false },
     });
     const runTwo = proxy.registerRun({
       role: "job-description-extractor",
       traceName: "run",
       sessionId: "run-abc",
       environment: "dry-run",
+      prompt: { name: "job-description-extractor", version: 1, isFallback: false },
     });
 
     const samplePayload = encodeOtlpTraceRequest(
@@ -448,6 +463,7 @@ test("decorateOtlpTraceRequest stamps traceMetadata, input, and captured submit-
     sessionId: "run-trace-123",
     environment: "dry-run",
     input: { url: "https://ecoworks.example/jobs/1", title: "Director" },
+    prompt: { name: "job-description-extractor", version: 1, isFallback: false },
     metadata: { organization: longOrg },
     traceMetadata: { dryRun: "true", url: `https://example.com/${"u".repeat(250)}` },
   };
@@ -762,6 +778,60 @@ test("getActiveTraceId returns undefined when telemetry is inactive and withTele
       });
     },
   );
+});
+
+test("getTextPrompt requires active telemetry runtime and fetches production-labeled prompts", async (): Promise<void> => {
+  await assert.rejects(
+    getTextPrompt(PROMPT_NAMES.quipSystem),
+    /An active Langfuse telemetry runtime is required to fetch prompts/,
+  );
+
+  const requestedUrls: string[] = [];
+  const mockServer = createServer((request: IncomingMessage, response: ServerResponse): void => {
+    if (request.url?.startsWith("/api/public/v2/prompts/quip-system")) {
+      requestedUrls.push(request.url);
+      response.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          type: "text",
+          name: "quip-system",
+          version: 5,
+          prompt: "Hello {{name}}.",
+          config: {},
+          labels: ["production", "latest"],
+          tags: [],
+        }),
+      );
+      return;
+    }
+    if (request.url?.startsWith("/api/public/otel/v1/traces")) {
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+      return;
+    }
+    response.writeHead(404).end();
+  });
+  const port = await listenOnLoopback(mockServer);
+
+  try {
+    await withEnv(
+      {
+        LANGFUSE_BASE_URL: `http://127.0.0.1:${port}`,
+        LANGFUSE_PUBLIC_KEY: "pk-test",
+        LANGFUSE_SECRET_KEY: "sk-test",
+      },
+      async (): Promise<void> => {
+        await withTelemetry({}, async (): Promise<void> => {
+          const prompt = await getTextPrompt(PROMPT_NAMES.quipSystem);
+          assert.equal(prompt.name, "quip-system");
+          assert.equal(prompt.version, 5);
+          assert.equal(prompt.compile({ name: "Scott" }), "Hello Scott.");
+        });
+        assert.equal(requestedUrls.length, 1);
+        assert.match(requestedUrls[0] ?? "", /label=production/);
+      },
+    );
+  } finally {
+    await closeServer(mockServer);
+  }
 });
 
 function stringKv(key: string, value: string): KeyValue {

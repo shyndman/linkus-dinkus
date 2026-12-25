@@ -11,7 +11,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=America/Toronto
 ENV XDG_CACHE_HOME=/usr/lib/linkus-dinkus/cache
 
-# libgtk-3-0t64, libasound2t64, and libx11-xcb1 cover the shared libraries in camoufox's ELF NEEDED headers;
+# libgtk-3-0t64, libasound2t64, and libx11-xcb1 cover the shared libraries in camoucat's ELF NEEDED headers;
 # dbus-x11 satisfies libgtk-3-0t64's dbus-session-bus dependency without pulling in systemd.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
@@ -42,7 +42,7 @@ ENV UV_LINK_MODE=copy
 
 COPY --from=uv /uv /usr/local/bin/uv
 
-# camoufox-cli has a git+https dependency, so uv sync needs git during build.
+# camou-cli has a git+https dependency, so uv sync needs git during build.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends git \
     && rm --recursive --force /var/lib/apt/lists/*
@@ -60,11 +60,12 @@ ARG SPREADSHEET_MCP_REVISION=598f4f53febe8ff4466b2babb582eaa9ef803745
 ADD https://github.com/shyndman/spreadsheet-mcp.git#${SPREADSHEET_MCP_REVISION} /opt/linkus-dinkus/.tools/spreadsheet-mcp
 RUN uv sync --directory /opt/linkus-dinkus/.tools/spreadsheet-mcp --frozen --no-dev
 
-FROM python-build AS camoufox
+FROM python-build AS camou-cli
 
-ADD https://github.com/shyndman/camoufox-cli.git /opt/linkus-dinkus/.tools/camoufox-cli
-RUN uv sync --directory /opt/linkus-dinkus/.tools/camoufox-cli --no-dev --prerelease=allow \
-    && /opt/linkus-dinkus/.tools/camoufox-cli/.venv/bin/camoufox fetch
+ADD https://github.com/shyndman/camou-cli.git /opt/linkus-dinkus/.tools/camou-cli
+RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN \
+    uv sync --directory /opt/linkus-dinkus/.tools/camou-cli --no-dev --prerelease=allow \
+    && /opt/linkus-dinkus/.tools/camou-cli/.venv/bin/camou install
 
 FROM python-build AS service-dependencies
 
@@ -89,8 +90,8 @@ WORKDIR /opt/linkus-dinkus
 
 COPY --from=node-dependencies /opt/linkus-dinkus/node_modules/ node_modules/
 COPY --from=spreadsheet-mcp /opt/linkus-dinkus/.tools/spreadsheet-mcp/ .tools/spreadsheet-mcp/
-COPY --from=camoufox /opt/linkus-dinkus/.tools/camoufox-cli/ .tools/camoufox-cli/
-COPY --from=camoufox --chown=linkus-dinkus:linkus-dinkus /usr/lib/linkus-dinkus/cache/ /usr/lib/linkus-dinkus/cache/
+COPY --from=camou-cli /opt/linkus-dinkus/.tools/camou-cli/ .tools/camou-cli/
+COPY --from=camou-cli --chown=linkus-dinkus:linkus-dinkus /usr/lib/linkus-dinkus/cache/ /usr/lib/linkus-dinkus/cache/
 COPY --from=service-dependencies /opt/linkus-dinkus/service/.venv/ service/.venv/
 
 ARG OMP_VERSION=latest

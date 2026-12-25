@@ -28,8 +28,9 @@ export async function compareSnapshots(snapshotDirectory: string): Promise<Snaps
     .sort();
   logger.debug("found canonical Markdown snapshots.", { snapshotCount: snapshots.length });
   const latestSnapshot = snapshots.at(-1);
-  if (latestSnapshot === undefined)
+  if (latestSnapshot === undefined) {
     throw new Error(`No canonical snapshots in ${snapshotDirectory}`);
+  }
 
   const currentPath = join(snapshotDirectory, latestSnapshot);
   const currentName = formatSnapshotPath(currentPath);
@@ -93,7 +94,9 @@ async function createUnifiedDiff(
 
 async function main(): Promise<void> {
   const snapshotDirectory = process.argv[2];
-  if (!snapshotDirectory) throw new Error("Usage: bin/compare-snapshots <snapshot-directory>");
+  if (!snapshotDirectory) {
+    throw new Error("Usage: bin/compare-snapshots <snapshot-directory>");
+  }
   process.stdout.write(`${JSON.stringify(await compareSnapshots(snapshotDirectory))}\n`);
 }
 
