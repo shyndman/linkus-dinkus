@@ -17,6 +17,7 @@ import {
 import type { Span } from "@buf/opentelemetry_opentelemetry.bufbuild_es/opentelemetry/proto/trace/v1/trace_pb.js";
 import { LangfuseOtelSpanAttributes } from "@langfuse/tracing";
 import { logger } from "../../logger.ts";
+import type { LangfusePromptLink } from "./prompts.ts";
 import { clampPropagatedMetadataValue } from "./spans.ts";
 
 const GEN_AI_OPERATION_NAME = "gen_ai.operation.name";
@@ -38,6 +39,7 @@ export type OmpSpanDecoration = Readonly<{
   sessionId: string;
   environment: string;
   input?: unknown;
+  prompt?: LangfusePromptLink;
   metadata?: Readonly<Record<string, string>>;
   traceMetadata?: Readonly<Record<string, string>>;
 }>;
@@ -204,6 +206,9 @@ function decorateSpan(
   if (operation === INVOKE_AGENT_OPERATION && (agentName === undefined || agentName.length === 0)) {
     decorateInvokeAgentSpan(span, decoration, captureState);
   }
+  if (operation === CHAT_OPERATION) {
+    stampPromptAttributes(attributes, decoration.prompt);
+  }
 
   const estimatedCost = readNumericAttribute(attributes, OMP_ESTIMATED_COST_USD);
   if (
@@ -274,8 +279,32 @@ function findAttribute(attributes: readonly KeyValue[], key: string): KeyValue |
   return attributes.find((attribute) => attribute.key === key);
 }
 
+/** Links a non-fallback Langfuse prompt version to an `omp` `chat` generation span. */
+function stampPromptAttributes(
+  attributes: KeyValue[],
+  prompt: LangfusePromptLink | undefined,
+): void {
+  if (prompt === undefined || prompt.isFallback) {
+    return;
+  }
+  upsertAttribute(
+    attributes,
+    LangfuseOtelSpanAttributes.OBSERVATION_PROMPT_NAME,
+    stringAnyValue(prompt.name),
+  );
+  upsertAttribute(
+    attributes,
+    LangfuseOtelSpanAttributes.OBSERVATION_PROMPT_VERSION,
+    intAnyValue(prompt.version),
+  );
+}
+
 function stringAnyValue(value: string): AnyValue {
   return create(AnyValueSchema, { value: { case: "stringValue", value } });
+}
+
+function intAnyValue(value: number): AnyValue {
+  return create(AnyValueSchema, { value: { case: "intValue", value: BigInt(value) } });
 }
 
 function doubleAnyValue(value: number): AnyValue {

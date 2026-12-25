@@ -10,9 +10,12 @@ import { z } from "zod";
 import { APPLICATION_CONFIG } from "../config.ts";
 import { createLanguageModel } from "../integrations/ai.ts";
 import {
+  PROMPT_NAMES,
   buildActiveTraceContextMeta,
   getActiveTraceId,
+  getTextPrompt,
   resolveLangfuseTraceUrl,
+  toPromptLink,
   withRetrieverSpan,
   withRootTrace,
   withSpan,
@@ -419,36 +422,6 @@ function resolveSchedulerTimeZone(): string {
     : Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-export function buildSchedulePrompt(
-  runFrequency: string,
-  validationError: string | null,
-  timeZone: string,
-): string {
-  const promptParts = [
-    "Convert this schedule to scheduler jobs.",
-    "Return only a JSON object with one key named jobs, holding a non-empty array of job objects.",
-    "Each job object has exactly one of these shapes:",
-    '{"kind": "cyclic", "intervalMinutes": 15} runs repeatedly at that interval, at every hour of every day.',
-    '{"kind": "daily", "times": ["09:00", "13:30"]} runs every day at each listed time.',
-    '{"kind": "weekly", "days": ["monday", "friday"], "times": ["09:00"]} runs on each listed day at each listed time.',
-    "Times use 24-hour HH:MM. Days use lowercase English weekday names.",
-    "Times within one job must be unique, and days within one job must be unique.",
-    "To limit runs to certain hours or days, list every run time explicitly in a daily or weekly job.",
-    `Times are in the ${timeZone} timezone.`,
-    "Interpret approximate schedule terms yourself.",
-    "Do not use Markdown or add an explanation.",
-  ];
-  if (validationError !== null) {
-    promptParts.push(
-      "Your previous response failed validation.",
-      `Validation error: ${validationError}`,
-      "Correct the response without asking for a more exact schedule.",
-    );
-  }
-  promptParts.push("Schedule:", runFrequency);
-  return promptParts.join("\n");
-}
-
 async function requestSchedule(
   runFrequency: string,
   validationError: string | null,
@@ -462,11 +435,27 @@ async function requestSchedule(
     { timeZone },
   );
 
+  const validationFeedback =
+    validationError === null
+      ? ""
+      : [
+          "",
+          "Your previous response failed validation.",
+          `Validation error: ${validationError}`,
+          "Correct the response without asking for a more exact schedule.",
+        ].join("\n");
+  const schedulePrompt = await getTextPrompt(PROMPT_NAMES.parseRunSchedule);
+  const compiledPrompt = schedulePrompt.compile({ timeZone, runFrequency, validationFeedback });
+
   const result = await generateText({
     model: createLanguageModel(),
-    prompt: buildSchedulePrompt(runFrequency, validationError, timeZone),
+    prompt: compiledPrompt,
     timeout: Number(APPLICATION_CONFIG.agents.scheduleMaxTimeSeconds) * MILLISECONDS_PER_SECOND,
-    telemetry: { functionId: PARSE_RUN_SCHEDULE_FUNCTION_ID },
+    runtimeContext: { langfusePrompt: toPromptLink(schedulePrompt) },
+    telemetry: {
+      functionId: PARSE_RUN_SCHEDULE_FUNCTION_ID,
+      includeRuntimeContext: { langfusePrompt: true },
+    },
   });
 
   recordLlmCallBestEffort({

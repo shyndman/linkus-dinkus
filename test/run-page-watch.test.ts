@@ -4,7 +4,6 @@ import test from "node:test";
 import { closeServer, listenOnLoopback } from "../src/foundation/http.ts";
 import { withRootTrace, withTelemetry } from "../src/integrations/telemetry/index.ts";
 import {
-  buildSchedulePrompt,
   parseScheduleResponse,
   readConfigurationAndWriteTimestamp,
   syncRunFrequency,
@@ -248,13 +247,6 @@ const WEEKDAY_BUSINESS_HOURS: PageWatchSchedule = {
     },
   ],
 };
-
-test("includes the scheduler timezone in the schedule prompt", (): void => {
-  const prompt = buildSchedulePrompt("every hour on weekdays", null, "America/Toronto");
-
-  assert.match(prompt, /Times are in the America\/Toronto timezone\./);
-  assert.match(prompt, /Schedule:\nevery hour on weekdays$/);
-});
 
 test("parses a schedule inside Markdown fences", (): void => {
   assert.deepEqual(
