@@ -15,6 +15,14 @@ export {
   type OmpRunTelemetryOptions,
   type OmpTelemetryEnvironment,
 } from "./omp.ts";
+export {
+  PROMPT_NAMES,
+  getChatPrompt,
+  getTextPrompt,
+  toPromptLink,
+  type LangfusePromptLink,
+  type PromptName,
+} from "./prompts.ts";
 export { resolveLangfuseTraceUrl, withTelemetry, type TelemetryOptions } from "./runtime.ts";
 export { flushScores, recordScore, type LangfuseScoreInput, type ScoreDataType } from "./scores.ts";
 export {

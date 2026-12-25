@@ -11,6 +11,8 @@ import {
   buildChangeJudgeState,
   classifyChangeJudgment,
   runChangeJudge,
+  type ChangeJudgePrompt,
+  type ChangeJudgeQuestions,
 } from "../src/integrations/change-judge.ts";
 import {
   withEvaluatorSpan,
@@ -37,6 +39,34 @@ const SAMPLE_TASK: ChangeJudgeTask = {
     diff: "+- [HR Administrator](<https://mosaicbc.bamboohr.com/careers/662>)\n",
   },
 };
+
+const SAMPLE_QUESTIONS: ChangeJudgeQuestions = {
+  matches_trigger: {
+    type: "boolean",
+    instructions: "Does the diff satisfy the notification trigger?",
+    criteria: {
+      true: "A genuinely new job listing was added or a location changed.",
+      false: "No genuinely new job listing was added.",
+    },
+  },
+  looks_like_extraction_failure: {
+    type: "boolean",
+    instructions: "Does the diff indicate an extraction failure?",
+    criteria: {
+      true: "The diff shows a bot block, error page, or broken extractor.",
+      false: "The diff is clean canonical Markdown.",
+    },
+  },
+};
+
+const STUB_JUDGE_PROMPT: ChangeJudgePrompt = {
+  name: "judge-change",
+  version: 2,
+  isFallback: false,
+  config: { questions: SAMPLE_QUESTIONS },
+};
+
+const loadStubJudgePrompt = async (): Promise<ChangeJudgePrompt> => STUB_JUDGE_PROMPT;
 
 function createStubDecisionModel(
   matchProbability: number,
@@ -85,15 +115,24 @@ test("runChangeJudge sends canonical_markdown_diff state and maps probabilities 
     createStubDecisionModel(0.98, 0.03, (state) => {
       capturedState = state;
     }),
+    loadStubJudgePrompt,
   );
 
   assert.deepEqual(matched, { state: "matched" });
   assert.deepEqual(capturedState, [{ type: "json", value: buildChangeJudgeState(SAMPLE_TASK) }]);
 
-  const notMatched = await runChangeJudge(SAMPLE_TASK, createStubDecisionModel(0.08, 0.05));
+  const notMatched = await runChangeJudge(
+    SAMPLE_TASK,
+    createStubDecisionModel(0.08, 0.05),
+    loadStubJudgePrompt,
+  );
   assert.deepEqual(notMatched, { state: "not-matched" });
 
-  const failed = await runChangeJudge(SAMPLE_TASK, createStubDecisionModel(0.12, 0.94));
+  const failed = await runChangeJudge(
+    SAMPLE_TASK,
+    createStubDecisionModel(0.12, 0.94),
+    loadStubJudgePrompt,
+  );
   assert.equal(failed.state, "failure");
   assert.ok(failed.text.includes("failure p=0.94"));
 });
@@ -118,15 +157,19 @@ test("readDecisionModelConfig requires all three DECISION_MODEL_* variables", as
   );
 });
 
-test("runChangeJudge records resolved model, threshold parameters, evaluator output, and scores when telemetry is active", async (): Promise<void> => {
+test("runChangeJudge fetches Langfuse prompt config, links prompt version on decide span, and records scores", async (): Promise<void> => {
   type JsonSpan = Readonly<{
     name: string;
     attributes: ReadonlyArray<
-      Readonly<{ key: string; value?: Readonly<{ stringValue?: string }> }>
+      Readonly<{
+        key: string;
+        value?: Readonly<{ stringValue?: string; intValue?: string | number }>;
+      }>
     >;
   }>;
   const otlpSpans: JsonSpan[] = [];
   const scoreBatches: Array<Array<Record<string, unknown>>> = [];
+  const promptRequests: string[] = [];
 
   const mockServer = createServer((request: IncomingMessage, response: ServerResponse): void => {
     const chunks: Buffer[] = [];
@@ -137,6 +180,22 @@ test("runChangeJudge records resolved model, threshold parameters, evaluator out
       const rawBody = Buffer.concat(chunks);
       const isGzip = request.headers["content-encoding"]?.toLowerCase().includes("gzip") ?? false;
       const body = isGzip ? gunzipSync(rawBody) : rawBody;
+
+      if (request.url?.startsWith("/api/public/v2/prompts/judge-change")) {
+        promptRequests.push(request.url);
+        response.writeHead(200, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            type: "text",
+            name: "judge-change",
+            version: 2,
+            prompt: "Decision questions stored in config.questions.",
+            config: { questions: SAMPLE_QUESTIONS },
+            labels: ["production", "latest"],
+            tags: [],
+          }),
+        );
+        return;
+      }
 
       if (request.url?.startsWith("/api/public/otel/v1/traces")) {
         const jsonPayload = JSON.parse(body.toString("utf8")) as {
@@ -206,9 +265,15 @@ test("runChangeJudge records resolved model, threshold parameters, evaluator out
 
     const stringAttr = (span: JsonSpan, key: string): string | undefined =>
       span.attributes.find((attribute) => attribute.key === key)?.value?.stringValue;
+    const intAttr = (span: JsonSpan, key: string): string | number | undefined =>
+      span.attributes.find((attribute) => attribute.key === key)?.value?.intValue;
     const judgeSpan = otlpSpans.find((span) => span.name === "judge-change");
     const decideSpan = otlpSpans.find((span) => span.name === "decide");
     assert.ok(judgeSpan !== undefined && decideSpan !== undefined);
+    assert.equal(promptRequests.length, 1);
+    assert.match(promptRequests[0] ?? "", /label=production/);
+    assert.equal(stringAttr(decideSpan, "langfuse.observation.prompt.name"), "judge-change");
+    assert.equal(Number(intAttr(decideSpan, "langfuse.observation.prompt.version")), 2);
     assert.deepEqual(JSON.parse(stringAttr(judgeSpan, "langfuse.observation.output") ?? "{}"), {
       state: "matched",
       matchProbability: 0.88,

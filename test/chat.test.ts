@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createJobSummarizer, parseSummaryBullets } from "../src/chat/summarize-job.ts";
+import type { LangfusePromptLink } from "../src/integrations/telemetry/index.ts";
 import { buildJobDescriptionDocument } from "../src/job-descriptions/schema.ts";
 import { jobToken } from "../src/page-watch/jobs.ts";
 
@@ -24,6 +25,26 @@ test("serializes concurrent job summaries from stored descriptions and handles m
   let active = 0;
   let maxActive = 0;
   const prompts: string[] = [];
+  const promptLinks: LangfusePromptLink[] = [];
+  const stubPrompt = {
+    name: "summarize-job",
+    version: 3,
+    isFallback: false,
+    compile: (variables: Record<string, string> = {}) => [
+      { role: "system" as const, content: "Linkus Dinkus summary instructions." },
+      {
+        role: "user" as const,
+        content: [
+          `Organization: ${variables.organizationName ?? ""}`,
+          `Employer: ${variables.employer ?? ""}`,
+          `Job title: ${variables.title ?? ""}`,
+          `Compensation: ${variables.compensation ?? ""}`,
+          "",
+          variables.markdown ?? "",
+        ].join("\n"),
+      },
+    ],
+  };
 
   const base = { organizationName: "Veritree", pageUrl: "https://apply.workable.com/veritree/" };
   const role1 = { ...base, title: "Role 1", link: "https://apply.workable.com/veritree/j/1" };
@@ -107,17 +128,22 @@ test("serializes concurrent job summaries from stored descriptions and handles m
     jobDescriptions: {
       read: async (token) => stored.get(token) ?? null,
     },
-    generateSummaryText: async (_system, prompt) => {
+    loadPrompt: async () => stubPrompt,
+    generateSummaryText: async (messages, promptLink) => {
+      const userContent = String(
+        messages.find((message) => message.role === "user")?.content ?? "",
+      );
       active += 1;
       maxActive = Math.max(maxActive, active);
-      prompts.push(prompt);
+      prompts.push(userContent);
+      promptLinks.push(promptLink);
       await delay(15);
       active -= 1;
 
-      if (prompt.includes("Trigger LLM error.")) {
+      if (userContent.includes("Trigger LLM error.")) {
         throw new Error("LLM timeout");
       }
-      if (prompt.includes("Unavailable")) {
+      if (userContent.includes("Unavailable")) {
         return "UNAVAILABLE";
       }
       return "- Location: Vancouver, BC\n- Compensation: $85,000 CAD/year\n- Focus: Restoration.";
@@ -135,6 +161,7 @@ test("serializes concurrent job summaries from stored descriptions and handles m
   assert.equal(ok.state, "ok");
   assert.ok(prompts[0]?.includes("Employer: Veritree Inc."));
   assert.ok(prompts[0]?.includes("Compensation: $85,000 CAD/year"));
+  assert.deepEqual(promptLinks[0], { name: "summarize-job", version: 3, isFallback: false });
   assert.deepEqual(missing, {
     state: "unavailable",
     reason: "No stored job description is available for this job listing.",
