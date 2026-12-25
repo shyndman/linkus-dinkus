@@ -38,8 +38,10 @@ const ChangeJudgeConfigSchema = z.object({
   }),
 });
 
+/** Validated decision-model question definitions loaded from the Langfuse `judge-change` prompt config. */
 export type ChangeJudgeQuestions = z.infer<typeof ChangeJudgeConfigSchema>["questions"];
 
+/** Minimal Langfuse prompt shape required by `runChangeJudge` for config parsing and trace linking. */
 export type ChangeJudgePrompt = LangfusePromptLink & Readonly<{ config: unknown }>;
 
 export type ChangeJudgeState = Readonly<{

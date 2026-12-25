@@ -1,13 +1,15 @@
 /** Summarizes stored job descriptions into concise bullet points for Telegram replies. */
 
-import type { ChatPromptClient } from "@langfuse/client";
 import { generateText, type ModelMessage } from "ai";
+import { z } from "zod";
 import { createLanguageModel } from "../integrations/ai.ts";
 import type { SummaryBullet } from "../integrations/telegram-format.ts";
 import {
   PROMPT_NAMES,
+  buildPromptTelemetry,
   getChatPrompt,
   toPromptLink,
+  type ChatPrompt,
   type LangfusePromptLink,
 } from "../integrations/telemetry/index.ts";
 import type { JobDescriptionDocument } from "../job-descriptions/schema.ts";
@@ -22,26 +24,39 @@ const MISSING_JOB_DESCRIPTION_REASON =
   "No stored job description is available for this job listing.";
 const SUMMARIZE_JOB_FUNCTION_ID = "summarize-job";
 
-type SummaryPrompt = LangfusePromptLink & Pick<ChatPromptClient, "compile">;
+const CompiledSummaryMessagesSchema = z
+  .array(
+    z.object({
+      role: z.enum(["system", "user", "assistant"]),
+      content: z.string(),
+    }),
+  )
+  .min(1);
 
 type JobSummaryResult =
   | Readonly<{ state: "ok"; bullets: readonly SummaryBullet[] }>
   | Readonly<{ state: "unavailable"; reason: string }>
   | Readonly<{ state: "error"; reason: string }>;
 
+/** Serialized job-description summarizer used by the Telegram callback bot. */
 export type JobSummarizer = Readonly<{
   summarize: (job: JobIdentity) => Promise<JobSummaryResult>;
 }>;
 
+/** Injectable dependencies for `createJobSummarizer` (defaults wire filesystem storage, Langfuse, and the configured LLM). */
 export type JobSummarizerDependencies = Readonly<{
+  /** Job description store used to read archived postings by job token. */
   jobDescriptions?: Pick<JobDescriptionStore, "read">;
-  loadPrompt?: () => Promise<SummaryPrompt>;
+  /** Loader returning the Langfuse `summarize-job` chat prompt for variable compilation and trace linking. */
+  loadPrompt?: () => Promise<ChatPrompt>;
+  /** LLM invocation function receiving compiled chat messages and the prompt version reference. */
   generateSummaryText?: (
     messages: readonly ModelMessage[],
     promptLink: LangfusePromptLink,
   ) => Promise<string>;
 }>;
 
+/** Parses `- Label: value` bullets from model output, returning `null` for `UNAVAILABLE` or unparseable replies. */
 export function parseSummaryBullets(rawText: string): readonly SummaryBullet[] | null {
   const trimmed = rawText.trim();
   if (trimmed.length === 0 || trimmed.toUpperCase() === UNAVAILABLE_SENTINEL) {
@@ -98,11 +113,7 @@ async function defaultGenerateSummaryText(
     model: createLanguageModel(),
     messages: [...messages],
     allowSystemInMessages: true,
-    runtimeContext: { langfusePrompt: promptLink },
-    telemetry: {
-      functionId: SUMMARIZE_JOB_FUNCTION_ID,
-      includeRuntimeContext: { langfusePrompt: true },
-    },
+    ...buildPromptTelemetry(SUMMARIZE_JOB_FUNCTION_ID, promptLink),
   });
   return result.text;
 }
@@ -110,7 +121,7 @@ async function defaultGenerateSummaryText(
 async function summarizeOneJob(
   job: JobIdentity,
   jobDescriptions: Pick<JobDescriptionStore, "read">,
-  loadPrompt: () => Promise<SummaryPrompt>,
+  loadPrompt: () => Promise<ChatPrompt>,
   generateSummary: (
     messages: readonly ModelMessage[],
     promptLink: LangfusePromptLink,
@@ -133,7 +144,9 @@ async function summarizeOneJob(
     }
 
     const fetchedPrompt = await loadPrompt();
-    const messages = fetchedPrompt.compile(buildSummaryVariables(job, document)) as ModelMessage[];
+    const messages = CompiledSummaryMessagesSchema.parse(
+      fetchedPrompt.compile(buildSummaryVariables(job, document)),
+    );
     const raw = await generateSummary(messages, toPromptLink(fetchedPrompt));
     const bullets = parseSummaryBullets(raw);
 
@@ -164,11 +177,12 @@ async function summarizeOneJob(
   }
 }
 
+/** Creates a serialized job-description summarizer backed by Langfuse prompt management. */
 export function createJobSummarizer(dependencies: JobSummarizerDependencies = {}): JobSummarizer {
   const jobDescriptions = dependencies.jobDescriptions ?? createJobDescriptionStore();
   const loadPrompt =
     dependencies.loadPrompt ??
-    ((): Promise<SummaryPrompt> => getChatPrompt(PROMPT_NAMES.summarizeJob));
+    ((): Promise<ChatPrompt> => getChatPrompt(PROMPT_NAMES.summarizeJob));
   const generateSummary = dependencies.generateSummaryText ?? defaultGenerateSummaryText;
   let queue: Promise<void> = Promise.resolve();
 

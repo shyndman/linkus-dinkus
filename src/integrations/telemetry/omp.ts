@@ -25,7 +25,8 @@ export type OmpRunTelemetryOptions = Readonly<{
   traceName: string;
   sessionId?: string;
   input?: unknown;
-  prompt?: LangfusePromptLink;
+  /** Langfuse prompt metadata stamped onto `omp` `chat` generation spans by the local OTLP proxy. */
+  prompt: LangfusePromptLink;
   metadata?: Readonly<Record<string, string>>;
 }>;
 
