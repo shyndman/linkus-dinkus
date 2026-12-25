@@ -102,7 +102,7 @@ jobs:
             pnpm --version
             omp --version
             python3 --version
-            test -x /opt/linkus-dinkus/.tools/camoufox-cli/.venv/bin/camou
+            test -x /opt/linkus-dinkus/.tools/camou-cli/.venv/bin/camou
             test -x /opt/linkus-dinkus/.tools/spreadsheet-mcp/.venv/bin/spreadsheet-mcp
             test -x /opt/linkus-dinkus/service/.venv/bin/python
             test -x /opt/linkus-dinkus/bin/check-omp-extensions

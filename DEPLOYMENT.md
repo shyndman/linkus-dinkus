@@ -130,7 +130,7 @@ package-write permission. Other events publish
 `latest`, and version tags publish their exact tag. A manual run on another
 branch publishes only its commit tag. BuildKit layers are cached through GitHub
 Actions, and `GITHUB_TOKEN` is passed as a BuildKit secret (`github_token`) so
-`camoufox fetch` authenticates its GitHub API requests. Only the `publish` job
+`camou install` authenticates its GitHub API requests. Only the `publish` job
 uses `GITHUB_TOKEN` with `packages: write`; no provider, Telegram, or Google
 credentials are needed for builds.
 
@@ -141,7 +141,7 @@ publish packages. Runtime validation against real integrations still requires
 the private configuration above; CI's smoke check does not call external
 services.
 
-The browser CLI is installed from `camoufox-cli`, with `uv sync --prerelease=allow`
-and `camoufox fetch` selecting the current Camoufox release and its paired
+The browser CLI is installed from `camou-cli`, with `uv sync --prerelease=allow`
+and `camou install` selecting the current Camoucat release and its paired
 browser. Spreadsheet MCP is pinned with `SPREADSHEET_MCP_REVISION` and uses its
 committed frozen lockfile.

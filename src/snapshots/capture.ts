@@ -85,7 +85,7 @@ export async function capturePage(
       logger.error("browser response did not start with an HTML document.", {
         bytes: Buffer.byteLength(html),
       });
-      throw new Error(`Camoufox returned invalid HTML for ${url}`);
+      throw new Error(`Camou returned invalid HTML for ${url}`);
     }
     logger.debug("browser returned a valid HTML document.", { bytes: Buffer.byteLength(html) });
 
