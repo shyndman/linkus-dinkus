@@ -12,7 +12,6 @@
     "src/page-watch/record-result.ts",
     "src/page-watch/url-state.ts",
     "src/page-watch/view.ts",
-    "src/prototype/main.ts",
     "src/snapshots/capture.ts",
     "src/snapshots/compare.ts",
     "src/snapshots/create-draft.ts",
