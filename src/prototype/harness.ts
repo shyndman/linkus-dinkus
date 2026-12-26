@@ -5,9 +5,10 @@
  * Exposes `read`, `write`, `edit`, and `complete` tools to the model while
  * keeping browser operations (`snapshot`, `click`, `text`, `eval`, `html`)
  * inside the authored script's `BrowserApi`. Each `write` or `edit` triggers an
- * immediate typecheck-and-run cycle against the target page, and `complete` is
- * gated on the current buffer passing typecheck, runtime execution, and the
- * expected job listing count.
+ * immediate typecheck-and-run cycle against a pre-warmed browser session
+ * (resetting in the background after each run), and `complete` is gated on the
+ * current buffer passing typecheck, runtime execution, and the expected job
+ * listing count.
  */
 
 import { generateText, stepCountIs, tool, type LanguageModel, type ToolSet } from "ai";
@@ -18,7 +19,7 @@ import { createScriptBuffer, type ScriptBuffer } from "./buffer.ts";
 import type { PrototypeBrowser } from "./camou-browser.ts";
 import { MAX_CAPTURED_LOG_BYTES } from "./console-capture.ts";
 import { STARTER_BUFFER, type Job } from "./contract.ts";
-import { evaluateBuffer, type RunFeedback } from "./runner.ts";
+import { createScriptRunner, type RunFeedback, type ScriptRunner } from "./runner.ts";
 
 const DEFAULT_MAX_STEPS = 25;
 const BYTES_PER_KIBIBYTE = 1024;
@@ -69,17 +70,14 @@ type RunToolResult =
 
 /**
  * Runs the single-buffer Vercel AI SDK loop until `complete` passes validation
- * or `maxSteps` is exhausted.
+ * or `maxSteps` is exhausted, settling any background browser reset before exit.
  */
 export async function runPrototypeHarness(options: HarnessOptions): Promise<HarnessResult> {
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const buffer = createScriptBuffer(STARTER_BUFFER);
   const state: LoopState = { latestRun: null, completed: false, summary: "" };
-  const tools = buildHarnessTools(buffer, state, {
-    targetUrl: options.targetUrl,
-    expectedJobCount: options.expectedJobCount,
-    browser: options.browser,
-  });
+  const runner = createScriptRunner(options.targetUrl, options.browser);
+  const tools = buildHarnessTools(buffer, state, runner, options.expectedJobCount);
 
   logger.info("starting prototype harness.", {
     targetUrl: options.targetUrl,
@@ -88,61 +86,66 @@ export async function runPrototypeHarness(options: HarnessOptions): Promise<Harn
   });
 
   let stepNumber = 0;
-  const result = await generateText({
-    model: options.model ?? createLanguageModel(),
-    system: buildSystemPrompt(options.expectedJobCount),
-    prompt: `Write a reusable TypeScript script that extracts all job listing titles (including across any pagination) from the careers page loaded in the browser. Verify it returns ${options.expectedJobCount} job listings, then call complete.`,
-    tools,
-    stopWhen: [(): boolean => state.completed, stepCountIs(maxSteps)],
-    telemetry: { functionId: HARNESS_TELEMETRY_ID },
-    onStepFinish: (step): void => {
-      stepNumber += 1;
-      const toolNames = step.toolCalls.map((call): string => call.toolName).join(", ");
-      logger.info("prototype harness step finished.", {
-        step: stepNumber,
-        tools: toolNames || "none",
-        completed: state.completed,
-      });
-    },
-  });
+  try {
+    const result = await generateText({
+      model: options.model ?? createLanguageModel(),
+      system: buildSystemPrompt(options.expectedJobCount),
+      prompt: `Write a reusable TypeScript script that extracts all job listing titles (including across any pagination) from the careers page loaded in the browser. Verify it returns ${options.expectedJobCount} job listings, then call complete.`,
+      tools,
+      stopWhen: [(): boolean => state.completed, stepCountIs(maxSteps)],
+      telemetry: { functionId: HARNESS_TELEMETRY_ID },
+      onStepFinish: (step): void => {
+        stepNumber += 1;
+        const toolNames = step.toolCalls.map((call): string => call.toolName).join(", ");
+        logger.info("prototype harness step finished.", {
+          step: stepNumber,
+          tools: toolNames || "none",
+          completed: state.completed,
+        });
+      },
+    });
 
-  const jobs =
-    state.latestRun !== null &&
-    state.latestRun.source === buffer.content() &&
-    state.latestRun.feedback.ok
-      ? state.latestRun.feedback.jobs
-      : [];
+    const jobs =
+      state.latestRun !== null &&
+      state.latestRun.source === buffer.content() &&
+      state.latestRun.feedback.ok
+        ? state.latestRun.feedback.jobs
+        : [];
 
-  return {
-    completed: state.completed,
-    script: buffer.content(),
-    jobs,
-    steps: result.steps.length,
-    summary: state.summary,
-  };
+    return {
+      completed: state.completed,
+      script: buffer.content(),
+      jobs,
+      steps: result.steps.length,
+      summary: state.summary,
+    };
+  } finally {
+    await runner.settle();
+  }
 }
 
-type HarnessToolOptions = Readonly<{
-  targetUrl: string;
-  expectedJobCount: number;
-  browser: PrototypeBrowser;
-}>;
-
-/** Wires the `read`, `write`, `edit`, and `complete` tools around the shared buffer state. */
+/**
+ * Wires the `read`, `write`, `edit`, and `complete` tools around the shared buffer state.
+ *
+ * Manual `tool()` Zod schemas and descriptions are acceptable for this prototype; when
+ * tightening this up for production, replace them with a build-time generator deriving
+ * schemas and descriptions from TypeScript function declarations, types, and JSDoc.
+ */
 function buildHarnessTools(
   buffer: ScriptBuffer,
   state: LoopState,
-  options: HarnessToolOptions,
+  runner: ScriptRunner,
+  expectedJobCount: number,
 ): ToolSet {
   /** Evaluates the current buffer and binds the outcome to the exact source string tested. */
   async function verifyCurrentBuffer(): Promise<RunToolResult> {
     const source = buffer.content();
     state.latestRun = null;
 
-    const feedback = await evaluateBuffer(source, options.targetUrl, options.browser);
+    const feedback = await runner.evaluate(source);
     state.latestRun = { source, feedback };
 
-    return feedback.ok ? { ...feedback, expectedJobCount: options.expectedJobCount } : feedback;
+    return feedback.ok ? { ...feedback, expectedJobCount } : feedback;
   }
 
   return {
@@ -182,7 +185,7 @@ function buildHarnessTools(
         return verifyCurrentBuffer();
       },
     }),
-    complete: buildCompleteTool(buffer, state, options.expectedJobCount),
+    complete: buildCompleteTool(buffer, state, expectedJobCount),
   };
 }
 
@@ -250,7 +253,7 @@ When the script runs, the browser has already been reset to the employer's caree
 
 Workflow:
 1. Start by calling \`read\` to inspect the starter buffer.
-2. Use \`write\` or \`edit\` to develop the script incrementally. Every \`write\` or \`edit\` automatically typechecks the buffer; if typechecking passes, the harness resets the browser to the careers page, runs your script, and returns its \`jobs\`, \`jobCount\`, and captured \`console\` logs.
+2. Use \`write\` or \`edit\` to develop the script incrementally. Every \`write\` or \`edit\` automatically typechecks the buffer; if typechecking passes, the harness runs your script against a freshly reset careers page and returns its \`jobs\`, \`jobCount\`, and captured \`console\` logs.
 3. Inspect the page by logging from your script with \`console.log\` (output is capped at ${maxLogKib} KB per run, so print targeted snippets).
 4. If the careers page is paginated, your script must traverse every page one by one until the end and extract every job listing title.
 5. For this verification page, the expected job listing count is ${expectedJobCount}.

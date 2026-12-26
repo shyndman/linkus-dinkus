@@ -1,11 +1,13 @@
 /**
  * Typecheck and execution pipeline for the experimental single-buffer harness.
  *
- * On each agent `write` or `edit`, materializes the buffer inside an ephemeral
- * temporary directory alongside `harness.d.ts` and a strict `tsconfig.json`,
- * runs the local TypeScript compiler for immediate diagnostics, and—when
- * typechecking passes—resets the browser to the target page, runs `extract`
- * in-process with a timeout and bounded console capture, and validates `Job[]`.
+ * `createScriptRunner` pre-warms the browser to `targetUrl` on creation and
+ * kicks off a background reset immediately after every script execution so
+ * navigation overlaps with the model's next turn. Typecheck failures return
+ * `tsc --noEmit` diagnostics without touching browser state; passing edits
+ * await the already-running reset, execute `extract(browser)` in-process with a
+ * timeout and bounded console capture, validate `Job[]`, and schedule the next
+ * reset in `finally`.
  */
 
 import { execFile } from "node:child_process";
@@ -85,57 +87,119 @@ export type RunFeedback =
       logs: string;
     }>;
 
-/** Tunable execution limits for `evaluateBuffer`. */
-export type EvaluateBufferOptions = Readonly<{
+/** Tunable execution limits for `createScriptRunner`. */
+export type ScriptRunnerOptions = Readonly<{
   /** Maximum runtime allowed for `extract(browser)` in milliseconds (default 30,000). */
   timeoutMs?: number;
   /** Maximum UTF-8 bytes captured from script `console` calls (default 20,000). */
   maxLogBytes?: number;
 }>;
 
+/** Scoped script evaluator managing pre-warmed and post-run background browser resets. */
+export type ScriptRunner = Readonly<{
+  /** Typechecks `source`; if clean, awaits the ready page, runs `extract`, and resets afterwards. */
+  evaluate: (source: string) => Promise<RunFeedback>;
+  /** Waits for any in-flight background browser reset to settle before session teardown. */
+  settle: () => Promise<void>;
+}>;
+
 type TscResult = Readonly<{ ok: true }> | Readonly<{ ok: false; diagnostics: string }>;
 
+type PageResetter = Readonly<{
+  ensureReady: () => Promise<void>;
+  scheduleReset: () => void;
+  settle: () => Promise<void>;
+}>;
+
 /**
- * Typechecks `source` in an isolated temp directory; when typechecking passes,
- * resets `browser` to `targetUrl` and executes the script's default export.
+ * Creates a `ScriptRunner` scoped to `(targetUrl, browser)` and immediately
+ * starts pre-warming the browser to `targetUrl` in the background.
  */
-export async function evaluateBuffer(
-  source: string,
+export function createScriptRunner(
   targetUrl: string,
   browser: PrototypeBrowser,
-  options: EvaluateBufferOptions = {},
-): Promise<RunFeedback> {
+  options: ScriptRunnerOptions = {},
+): ScriptRunner {
   const timeoutMs = options.timeoutMs ?? DEFAULT_EXECUTION_TIMEOUT_MS;
   const maxLogBytes = options.maxLogBytes ?? MAX_CAPTURED_LOG_BYTES;
-  const tempDirectory = await mkdtemp(join(tmpdir(), TEMP_DIRECTORY_PREFIX));
+  const resetter = createPageResetter(browser, targetUrl);
 
-  try {
-    const scriptPath = join(tempDirectory, "script.ts");
-    const tsconfigPath = join(tempDirectory, "tsconfig.json");
-    await Promise.all([
-      writeFile(join(tempDirectory, "harness.d.ts"), HARNESS_DECLARATION_SOURCE, "utf8"),
-      writeFile(scriptPath, source, "utf8"),
-      writeFile(tsconfigPath, TEMP_TSCONFIG, "utf8"),
-    ]);
+  return {
+    evaluate: async (source: string): Promise<RunFeedback> => {
+      const tempDirectory = await mkdtemp(join(tmpdir(), TEMP_DIRECTORY_PREFIX));
 
-    const typecheck = await runTsc(tsconfigPath);
-    if (!typecheck.ok) {
-      logger.debug("prototype script failed typecheck.");
-      return { ok: false, phase: "typecheck", diagnostics: typecheck.diagnostics };
-    }
+      try {
+        const scriptPath = join(tempDirectory, "script.ts");
+        const tsconfigPath = join(tempDirectory, "tsconfig.json");
+        await Promise.all([
+          writeFile(join(tempDirectory, "harness.d.ts"), HARNESS_DECLARATION_SOURCE, "utf8"),
+          writeFile(scriptPath, source, "utf8"),
+          writeFile(tsconfigPath, TEMP_TSCONFIG, "utf8"),
+        ]);
 
-    try {
-      await browser.resetTo(targetUrl);
-    } catch (error: unknown) {
-      const detail = errorDetail(error);
-      logger.warn("failed to reset prototype browser before script run.", { error: detail });
-      return { ok: false, phase: "runtime", error: detail, logs: "" };
-    }
+        const typecheck = await runTsc(tsconfigPath);
+        if (!typecheck.ok) {
+          logger.debug("prototype script failed typecheck.");
+          return { ok: false, phase: "typecheck", diagnostics: typecheck.diagnostics };
+        }
 
-    return await executeScriptModule(scriptPath, browser, timeoutMs, maxLogBytes);
-  } finally {
-    await rm(tempDirectory, { recursive: true, force: true });
+        try {
+          await resetter.ensureReady();
+        } catch (error: unknown) {
+          const detail = errorDetail(error);
+          logger.warn("failed to reset prototype browser before script run.", { error: detail });
+          return { ok: false, phase: "runtime", error: detail, logs: "" };
+        }
+
+        try {
+          return await executeScriptModule(scriptPath, browser, timeoutMs, maxLogBytes);
+        } finally {
+          resetter.scheduleReset();
+        }
+      } finally {
+        await rm(tempDirectory, { recursive: true, force: true });
+      }
+    },
+    settle: resetter.settle,
+  };
+}
+
+/**
+ * Manages background `browser.resetTo(targetUrl)` promises so resets overlap with
+ * LLM thinking while never leaving unhandled rejections or racing teardown.
+ */
+function createPageResetter(browser: PrototypeBrowser, targetUrl: string): PageResetter {
+  let pendingReset: Promise<void> | null = null;
+
+  function scheduleReset(): void {
+    const task = browser.resetTo(targetUrl);
+    task.catch((): void => {});
+    pendingReset = task;
   }
+
+  scheduleReset();
+
+  return {
+    ensureReady: async (): Promise<void> => {
+      if (pendingReset === null) {
+        scheduleReset();
+      }
+
+      const task = pendingReset;
+      pendingReset = null;
+      if (task !== null) {
+        await task;
+      }
+    },
+    scheduleReset,
+    settle: async (): Promise<void> => {
+      const task = pendingReset;
+      pendingReset = null;
+      if (task !== null) {
+        await task.catch((): void => {});
+      }
+    },
+  };
 }
 
 /**
