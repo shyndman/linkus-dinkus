@@ -1,19 +1,33 @@
-/** Typechecks and runs the prototype TypeScript buffer against the live browser session. */
+/**
+ * Typecheck and execution pipeline for the experimental single-buffer harness.
+ *
+ * On each agent `write` or `edit`, materializes the buffer inside an ephemeral
+ * temporary directory alongside `harness.d.ts` and a strict `tsconfig.json`,
+ * runs the local TypeScript compiler for immediate diagnostics, and—when
+ * typechecking passes—resets the browser to the target page, runs `extract`
+ * in-process with a timeout and bounded console capture, and validates `Job[]`.
+ */
 
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { format, promisify } from "node:util";
+import { promisify } from "node:util";
 import { z } from "zod";
-import { errorDetail } from "../logger.ts";
+import { raceWithTimeout } from "../foundation/promises.ts";
+import { errorDetail, logger } from "../logger.ts";
 import { PROJECT_ROOT } from "../runtime.ts";
 import type { PrototypeBrowser } from "./camou-browser.ts";
-import { HARNESS_DECLARATION_SOURCE, jobListSchema, type BrowserApi, type Job } from "./types.ts";
+import { MAX_CAPTURED_LOG_BYTES, withCapturedConsole } from "./console-capture.ts";
+import {
+  HARNESS_DECLARATION_SOURCE,
+  jobListSchema,
+  type BrowserApi,
+  type Job,
+} from "./contract.ts";
 
 const DEFAULT_EXECUTION_TIMEOUT_MS = 30_000;
-const MAX_CAPTURED_LOG_BYTES = 20_000;
 const TEMP_DIRECTORY_PREFIX = "linkus-prototype-";
 const TSC_BINARY_PATH = resolve(PROJECT_ROOT, "node_modules/.bin/tsc");
 const execFileAsync = promisify(execFile);
@@ -42,173 +56,49 @@ const tscExitErrorSchema = z.object({
   stderr: z.string().optional(),
 });
 
+/** Discriminated feedback produced by typechecking and running one buffer revision. */
 export type RunFeedback =
   | Readonly<{
+      /** Indicates typecheck, execution, and runtime `Job[]` validation all succeeded. */
       ok: true;
+      /** Validated job listings returned by `extract(browser)`. */
       jobs: readonly Job[];
+      /** Convenience length of `jobs`. */
       jobCount: number;
+      /** Bounded console output captured during script execution. */
       logs: string;
     }>
   | Readonly<{
+      /** Indicates the buffer failed `tsc --noEmit` before touching the browser. */
       ok: false;
       phase: "typecheck";
+      /** Raw compiler diagnostics returned directly to the agent. */
       diagnostics: string;
     }>
   | Readonly<{
+      /** Indicates browser reset, script execution, timeout, or `Job[]` validation failed. */
       ok: false;
       phase: "runtime";
+      /** Human-readable failure description returned to the agent. */
       error: string;
+      /** Bounded console output captured before the failure occurred. */
       logs: string;
     }>;
 
+/** Tunable execution limits for `evaluateBuffer`. */
 export type EvaluateBufferOptions = Readonly<{
+  /** Maximum runtime allowed for `extract(browser)` in milliseconds (default 30,000). */
   timeoutMs?: number;
+  /** Maximum UTF-8 bytes captured from script `console` calls (default 20,000). */
   maxLogBytes?: number;
 }>;
 
-type LogCollector = Readonly<{
-  append: (level: string, args: readonly unknown[]) => void;
-  read: () => string;
-}>;
+type TscResult = Readonly<{ ok: true }> | Readonly<{ ok: false; diagnostics: string }>;
 
-async function runTsc(tsconfigPath: string): Promise<string | null> {
-  try {
-    await execFileAsync(TSC_BINARY_PATH, ["--noEmit", "--project", tsconfigPath], {
-      cwd: PROJECT_ROOT,
-      encoding: "utf8",
-    });
-    return null;
-  } catch (error: unknown) {
-    const parsed = tscExitErrorSchema.safeParse(error);
-    if (!parsed.success) {
-      throw error;
-    }
-    const output = `${parsed.data.stdout ?? ""}${parsed.data.stderr ?? ""}`.trim();
-    return output || "TypeScript typecheck failed with no output.";
-  }
-}
-
-function createLogCollector(maxBytes: number): LogCollector {
-  let collected = "";
-  let collectedBytes = 0;
-  let truncated = false;
-
-  return {
-    append: (level: string, args: readonly unknown[]): void => {
-      if (truncated) {
-        return;
-      }
-
-      const prefix = level === "log" ? "" : `[${level}] `;
-      const line = `${prefix}${format(...args)}\n`;
-      const lineBytes = Buffer.byteLength(line, "utf8");
-
-      if (collectedBytes + lineBytes <= maxBytes) {
-        collected += line;
-        collectedBytes += lineBytes;
-        return;
-      }
-
-      const remaining = Math.max(0, maxBytes - collectedBytes);
-      collected += Buffer.from(line, "utf8").subarray(0, remaining).toString("utf8");
-      truncated = true;
-    },
-    read: (): string => {
-      if (!truncated) {
-        return collected.trimEnd();
-      }
-      return `${collected.trimEnd()}\n...[output truncated at ${maxBytes} bytes]`;
-    },
-  };
-}
-
-async function withCapturedConsole<T>(
-  collector: LogCollector,
-  callback: () => Promise<T>,
-): Promise<T> {
-  const original = {
-    log: console.log,
-    info: console.info,
-    warn: console.warn,
-    error: console.error,
-    debug: console.debug,
-  };
-
-  console.log = (...args: unknown[]): void => collector.append("log", args);
-  console.info = (...args: unknown[]): void => collector.append("info", args);
-  console.warn = (...args: unknown[]): void => collector.append("warn", args);
-  console.error = (...args: unknown[]): void => collector.append("error", args);
-  console.debug = (...args: unknown[]): void => collector.append("debug", args);
-
-  try {
-    return await callback();
-  } finally {
-    Object.assign(console, original);
-  }
-}
-
-async function runWithTimeout<T>(operation: () => Promise<T>, timeoutMs: number): Promise<T> {
-  const { promise: timeoutPromise, reject: rejectTimeout } = Promise.withResolvers<never>();
-  const timer = setTimeout((): void => {
-    rejectTimeout(new Error(`Script execution timed out after ${timeoutMs}ms.`));
-  }, timeoutMs);
-
-  try {
-    return await Promise.race([operation(), timeoutPromise]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function executeScriptModule(
-  scriptPath: string,
-  browser: BrowserApi,
-  timeoutMs: number,
-  maxLogBytes: number,
-): Promise<RunFeedback> {
-  const collector = createLogCollector(maxLogBytes);
-
-  try {
-    const rawResult = await withCapturedConsole(collector, () =>
-      runWithTimeout(async (): Promise<unknown> => {
-        const { default: extract }: { default?: unknown } = await import(
-          pathToFileURL(scriptPath).href
-        );
-        if (typeof extract !== "function") {
-          throw new Error(
-            "Script must export a default async function `extract(browser: BrowserApi): Promise<Job[]>`.",
-          );
-        }
-        return await (extract as (api: BrowserApi) => Promise<unknown>)(browser);
-      }, timeoutMs),
-    );
-
-    const parsed = jobListSchema.safeParse(rawResult);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        phase: "runtime",
-        error: `Script returned an invalid Job[] value: ${parsed.error.message}`,
-        logs: collector.read(),
-      };
-    }
-
-    return {
-      ok: true,
-      jobs: parsed.data,
-      jobCount: parsed.data.length,
-      logs: collector.read(),
-    };
-  } catch (error: unknown) {
-    return {
-      ok: false,
-      phase: "runtime",
-      error: errorDetail(error),
-      logs: collector.read(),
-    };
-  }
-}
-
+/**
+ * Typechecks `source` in an isolated temp directory; when typechecking passes,
+ * resets `browser` to `targetUrl` and executes the script's default export.
+ */
 export async function evaluateBuffer(
   source: string,
   targetUrl: string,
@@ -228,14 +118,139 @@ export async function evaluateBuffer(
       writeFile(tsconfigPath, TEMP_TSCONFIG, "utf8"),
     ]);
 
-    const diagnostics = await runTsc(tsconfigPath);
-    if (diagnostics !== null) {
-      return { ok: false, phase: "typecheck", diagnostics };
+    const typecheck = await runTsc(tsconfigPath);
+    if (!typecheck.ok) {
+      logger.debug("prototype script failed typecheck.");
+      return { ok: false, phase: "typecheck", diagnostics: typecheck.diagnostics };
     }
 
-    await browser.resetTo(targetUrl);
+    try {
+      await browser.resetTo(targetUrl);
+    } catch (error: unknown) {
+      const detail = errorDetail(error);
+      logger.warn("failed to reset prototype browser before script run.", { error: detail });
+      return { ok: false, phase: "runtime", error: detail, logs: "" };
+    }
+
     return await executeScriptModule(scriptPath, browser, timeoutMs, maxLogBytes);
   } finally {
     await rm(tempDirectory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Executes the compiled temp module in-process behind a run-scoped `BrowserApi`
+ * guard so any timed-out async work cannot race subsequent browser runs.
+ */
+async function executeScriptModule(
+  scriptPath: string,
+  browser: BrowserApi,
+  timeoutMs: number,
+  maxLogBytes: number,
+): Promise<RunFeedback> {
+  let aborted = false;
+  const guardedBrowser = createGuardedBrowser(browser, (): boolean => aborted);
+  let capturedLogs = "";
+
+  try {
+    const captured = await withCapturedConsole(maxLogBytes, async () => {
+      const outcome = await raceWithTimeout(
+        invokeDefaultExport(scriptPath, guardedBrowser),
+        timeoutMs,
+      );
+      if (outcome.status === "timed-out") {
+        aborted = true;
+        throw new Error(`Script execution timed out after ${timeoutMs}ms.`);
+      }
+      return outcome.value;
+    });
+
+    capturedLogs = captured.logs;
+    const parsed = jobListSchema.safeParse(captured.result);
+    if (!parsed.success) {
+      logger.debug("prototype script returned invalid Job[] output.");
+      return {
+        ok: false,
+        phase: "runtime",
+        error: `Script returned an invalid Job[] value: ${parsed.error.message}`,
+        logs: capturedLogs,
+      };
+    }
+
+    logger.debug("prototype script executed cleanly.", { jobCount: parsed.data.length });
+    return { ok: true, jobs: parsed.data, jobCount: parsed.data.length, logs: capturedLogs };
+  } catch (error: unknown) {
+    aborted = true;
+    const detail = errorDetail(error);
+    logger.debug("prototype script failed at runtime.", { error: detail });
+    return { ok: false, phase: "runtime", error: detail, logs: capturedLogs };
+  } finally {
+    aborted = true;
+  }
+}
+
+/** Dynamically imports `scriptPath` and invokes its default `extract(browser)` export. */
+async function invokeDefaultExport(scriptPath: string, browser: BrowserApi): Promise<unknown> {
+  const { default: extract }: { default?: unknown } = await import(pathToFileURL(scriptPath).href);
+  if (typeof extract !== "function") {
+    throw new Error(
+      "Script must export a default async function `extract(browser: BrowserApi): Promise<Job[]>`.",
+    );
+  }
+
+  return await (extract as (api: BrowserApi) => Promise<unknown>)(browser);
+}
+
+/** Wraps `browser` so calls reject immediately once the script run has ended or timed out. */
+function createGuardedBrowser(browser: BrowserApi, isAborted: () => boolean): BrowserApi {
+  function assertActive(): void {
+    if (isAborted()) {
+      throw new Error("Script execution has already ended; browser session is no longer active.");
+    }
+  }
+
+  return {
+    snapshot: async (options) => {
+      assertActive();
+      return browser.snapshot(options);
+    },
+    click: async (ref) => {
+      assertActive();
+      return browser.click(ref);
+    },
+    text: async (target) => {
+      assertActive();
+      return browser.text(target);
+    },
+    eval: async <T = unknown>(expression: string): Promise<T> => {
+      assertActive();
+      return browser.eval<T>(expression);
+    },
+    html: async (selector) => {
+      assertActive();
+      return browser.html(selector);
+    },
+  };
+}
+
+/** Runs `./node_modules/.bin/tsc --noEmit` against the temp project and returns diagnostics. */
+async function runTsc(tsconfigPath: string): Promise<TscResult> {
+  try {
+    await execFileAsync(TSC_BINARY_PATH, ["--noEmit", "--project", tsconfigPath], {
+      cwd: PROJECT_ROOT,
+      encoding: "utf8",
+    });
+    return { ok: true };
+  } catch (error: unknown) {
+    const parsed = tscExitErrorSchema.safeParse(error);
+    if (!parsed.success) {
+      throw error;
+    }
+
+    const output = `${parsed.data.stdout ?? ""}${parsed.data.stderr ?? ""}`.trim();
+    return {
+      ok: false,
+      diagnostics: output || "TypeScript typecheck failed with no output.",
+    };
   }
 }

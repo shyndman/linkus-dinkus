@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { MockLanguageModelV4 } from "ai/test";
-import { createScriptBuffer } from "../src/prototype/buffer.ts";
-import type { PrototypeBrowser } from "../src/prototype/camou-browser.ts";
-import { runPrototypeHarness } from "../src/prototype/harness.ts";
-import { evaluateBuffer } from "../src/prototype/runner.ts";
-import { STARTER_BUFFER } from "../src/prototype/types.ts";
+import {
+  STARTER_BUFFER,
+  createScriptBuffer,
+  evaluateBuffer,
+  runPrototypeHarness,
+  type PrototypeBrowser,
+} from "../src/prototype/index.ts";
 
 const EMPTY_USAGE = {
   inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -72,11 +75,11 @@ test("script buffer supports 1-indexed read ranges, full write, and exact single
   assert.equal(buffer.read(3, 2).ok, false);
   assert.equal(buffer.read(5, 6).ok, false);
 
-  const missing = buffer.edit("delta", "DELTA");
-  assert.equal(missing.ok, false);
+  assert.equal(buffer.edit("delta", "DELTA").ok, false);
+  assert.equal(buffer.edit("beta", "BETA").ok, false);
 
-  const ambiguous = buffer.edit("beta", "BETA");
-  assert.equal(ambiguous.ok, false);
+  const overlapBuffer = createScriptBuffer("aaa");
+  assert.equal(overlapBuffer.edit("aa", "bb").ok, false);
 
   const exact = buffer.edit("beta\ngamma", "BETA\nGAMMA");
   assert.deepEqual(exact, { ok: true });
@@ -135,7 +138,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   assert.match(validFeedback.logs, /\[warn\] clicked: clicked @e1/);
 });
 
-test("evaluateBuffer validates runtime return shape, truncates logs, and enforces timeout", async (): Promise<void> => {
+test("evaluateBuffer validates runtime return shape, truncates logs, and blocks timed-out scripts from reusing browser", async (): Promise<void> => {
   const { browser } = createFakeBrowser();
 
   const invalidReturn = await evaluateBuffer(
@@ -165,25 +168,44 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   assert.equal(truncated.ok, true);
   assert.match(truncated.logs, /\.\.\.\[output truncated at 64 bytes\]$/);
 
+  let lateClickReachedBrowser = false;
+  const releaseHang = Promise.withResolvers<string>();
   const timedOut = await evaluateBuffer(
     `import type { BrowserApi, Job } from "./harness.ts";
 export default async function extract(browser: BrowserApi): Promise<Job[]> {
   await browser.eval("hang");
+  await browser.click("@e1").catch(() => {});
   return [];
 }`,
     "https://example.test/jobs",
     createFakeBrowser({
-      eval: async <T = unknown>(): Promise<T> => Promise.withResolvers<T>().promise,
+      eval: async <T = unknown>(): Promise<T> => (await releaseHang.promise) as unknown as T,
+      click: async (): Promise<string> => {
+        lateClickReachedBrowser = true;
+        return "clicked";
+      },
     }).browser,
     { timeoutMs: 40 },
   );
   assert.equal(timedOut.ok, false);
   assert.equal(timedOut.phase, "runtime");
   assert.match(timedOut.error, /timed out/i);
+
+  releaseHang.resolve("done");
+  await delay(10);
+  assert.equal(lateClickReachedBrowser, false);
 });
 
-test("runPrototypeHarness gates complete on expected job count and stops once accepted", async (): Promise<void> => {
-  const { browser } = createFakeBrowser();
+test("runPrototypeHarness gates complete on current verified buffer and expected job count", async (): Promise<void> => {
+  let failNextReset = false;
+  const { browser } = createFakeBrowser({
+    resetTo: async (): Promise<void> => {
+      if (failNextReset) {
+        failNextReset = false;
+        throw new Error("camou open failed");
+      }
+    },
+  });
   const observedToolResults: Array<Record<string, unknown>> = [];
 
   const model = new MockLanguageModelV4({
@@ -199,7 +221,7 @@ test("runPrototypeHarness gates complete on expected job count and stops once ac
 
       const callIndex = model.doGenerateCalls.length;
       if (callIndex === 1) {
-        return toolCallStep("c1", "complete", { summary: "too early" });
+        return toolCallStep("c1", "complete", {});
       }
       if (callIndex === 2) {
         return toolCallStep("c2", "write", {
@@ -211,15 +233,25 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
         });
       }
       if (callIndex === 3) {
-        return toolCallStep("c3", "complete", { summary: "still wrong count" });
+        return toolCallStep("c3", "complete", {});
       }
       if (callIndex === 4) {
+        failNextReset = true;
         return toolCallStep("c4", "edit", {
           needle: 'return [{ title: "Only One" }];',
           replacement: 'return [{ title: "Job A" }, { title: "Job B" }];',
         });
       }
-      return toolCallStep("c5", "complete", { summary: "extracted both jobs" });
+      if (callIndex === 5) {
+        return toolCallStep("c5", "complete", {});
+      }
+      if (callIndex === 6) {
+        return toolCallStep("c6", "edit", {
+          needle: "Job B",
+          replacement: "Job B Verified",
+        });
+      }
+      return toolCallStep("c7", "complete", {});
     },
   });
 
@@ -232,12 +264,13 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   });
 
   assert.equal(result.completed, true);
-  assert.equal(result.steps, 5);
-  assert.equal(result.summary, "extracted both jobs");
-  assert.deepEqual(result.jobs, [{ title: "Job A" }, { title: "Job B" }]);
-  assert.match(result.script, /Job B/);
+  assert.equal(result.steps, 7);
+  assert.deepEqual(result.jobs, [{ title: "Job A" }, { title: "Job B Verified" }]);
+  assert.match(result.script, /Job B Verified/);
   assert.equal(observedToolResults[0]?.accepted, false);
   assert.equal(observedToolResults[2]?.accepted, false);
+  assert.equal(observedToolResults[3]?.ok, false);
+  assert.equal(observedToolResults[4]?.accepted, false);
 });
 
 test("runPrototypeHarness returns completed=false when step cap is reached", async (): Promise<void> => {
