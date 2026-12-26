@@ -61,6 +61,8 @@ const tscExitErrorSchema = z.object({
 /** Discriminated feedback produced by typechecking and running one buffer revision. */
 export type RunFeedback =
   | Readonly<{
+      /** Full, unabbreviated ARIA snapshot of the page right after `extract(browser)` finished. */
+      pageSnapshot: string;
       /** Indicates typecheck, execution, and runtime `Job[]` validation all succeeded. */
       ok: true;
       /** Validated job listings returned by `extract(browser)`. */
@@ -78,6 +80,8 @@ export type RunFeedback =
       diagnostics: string;
     }>
   | Readonly<{
+      /** Full, unabbreviated ARIA snapshot captured after a script runtime failure, if loaded. */
+      pageSnapshot?: string;
       /** Indicates browser reset, script execution, timeout, or `Job[]` validation failed. */
       ok: false;
       phase: "runtime";
@@ -97,7 +101,9 @@ export type ScriptRunnerOptions = Readonly<{
 
 /** Scoped script evaluator managing pre-warmed and post-run background browser resets. */
 export type ScriptRunner = Readonly<{
-  /** Typechecks `source`; if clean, awaits the ready page, runs `extract`, and resets afterwards. */
+  /** Awaits the pre-warmed page load and captures its full initial ARIA snapshot. */
+  captureInitialSnapshot: () => Promise<string>;
+  /** Typechecks `source`; if clean, runs `extract`, captures the post-run snapshot, and resets. */
   evaluate: (source: string) => Promise<RunFeedback>;
   /** Waits for any in-flight background browser reset to settle before session teardown. */
   settle: () => Promise<void>;
@@ -125,6 +131,10 @@ export function createScriptRunner(
   const resetter = createPageResetter(browser, targetUrl);
 
   return {
+    captureInitialSnapshot: async (): Promise<string> => {
+      await resetter.ensureReady();
+      return browser.snapshot();
+    },
     evaluate: async (source: string): Promise<RunFeedback> => {
       const tempDirectory = await mkdtemp(join(tmpdir(), TEMP_DIRECTORY_PREFIX));
 
@@ -169,29 +179,33 @@ export function createScriptRunner(
  * LLM thinking while never leaving unhandled rejections or racing teardown.
  */
 function createPageResetter(browser: PrototypeBrowser, targetUrl: string): PageResetter {
+  let ready = false;
   let pendingReset: Promise<void> | null = null;
 
-  function scheduleReset(): void {
+  function scheduleReset(): Promise<void> {
+    ready = false;
     const task = browser.resetTo(targetUrl);
     task.catch((): void => {});
     pendingReset = task;
+    return task;
   }
 
   scheduleReset();
 
   return {
     ensureReady: async (): Promise<void> => {
-      if (pendingReset === null) {
-        scheduleReset();
+      if (ready) {
+        return;
       }
 
-      const task = pendingReset;
+      const task = pendingReset ?? scheduleReset();
       pendingReset = null;
-      if (task !== null) {
-        await task;
-      }
+      await task;
+      ready = true;
     },
-    scheduleReset,
+    scheduleReset: (): void => {
+      scheduleReset();
+    },
     settle: async (): Promise<void> => {
       const task = pendingReset;
       pendingReset = null;
@@ -204,7 +218,8 @@ function createPageResetter(browser: PrototypeBrowser, targetUrl: string): PageR
 
 /**
  * Executes the compiled temp module in-process behind a run-scoped `BrowserApi`
- * guard so any timed-out async work cannot race subsequent browser runs.
+ * guard so any timed-out async work cannot race subsequent browser runs, then
+ * captures the unabbreviated post-run page snapshot.
  */
 async function executeScriptModule(
   scriptPath: string,
@@ -215,41 +230,53 @@ async function executeScriptModule(
   let aborted = false;
   const guardedBrowser = createGuardedBrowser(browser, (): boolean => aborted);
 
-  try {
-    const captured = await withCapturedConsole(maxLogBytes, async () => {
+  const captured = await withCapturedConsole(maxLogBytes, async () => {
+    try {
       const outcome = await raceWithTimeout(
         invokeDefaultExport(scriptPath, guardedBrowser),
         timeoutMs,
       );
       if (outcome.status === "timed-out") {
-        aborted = true;
         throw new Error(`Script execution timed out after ${timeoutMs}ms.`);
       }
       return outcome.value;
-    });
-
-    if (!captured.ok) {
-      const detail = errorDetail(captured.error);
-      logger.debug("prototype script failed at runtime.", { error: detail });
-      return { ok: false, phase: "runtime", error: detail, logs: captured.logs };
+    } finally {
+      aborted = true;
     }
+  });
 
-    const parsed = jobListSchema.safeParse(captured.value);
-    if (!parsed.success) {
-      logger.debug("prototype script returned invalid Job[] output.");
-      return {
-        ok: false,
-        phase: "runtime",
-        error: `Script returned an invalid Job[] value: ${parsed.error.message}`,
-        logs: captured.logs,
-      };
-    }
+  const pageSnapshot = await browser.snapshot().catch((error: unknown): string => {
+    const detail = errorDetail(error);
+    logger.warn("failed to capture post-run prototype snapshot.", { error: detail });
+    return `[snapshot failed: ${detail}]`;
+  });
 
-    logger.debug("prototype script executed cleanly.", { jobCount: parsed.data.length });
-    return { ok: true, jobs: parsed.data, jobCount: parsed.data.length, logs: captured.logs };
-  } finally {
-    aborted = true;
+  if (!captured.ok) {
+    const detail = errorDetail(captured.error);
+    logger.debug("prototype script failed at runtime.", { error: detail });
+    return { pageSnapshot, ok: false, phase: "runtime", error: detail, logs: captured.logs };
   }
+
+  const parsed = jobListSchema.safeParse(captured.value);
+  if (!parsed.success) {
+    logger.debug("prototype script returned invalid Job[] output.");
+    return {
+      pageSnapshot,
+      ok: false,
+      phase: "runtime",
+      error: `Script returned an invalid Job[] value: ${parsed.error.message}`,
+      logs: captured.logs,
+    };
+  }
+
+  logger.debug("prototype script executed cleanly.", { jobCount: parsed.data.length });
+  return {
+    pageSnapshot,
+    ok: true,
+    jobs: parsed.data,
+    jobCount: parsed.data.length,
+    logs: captured.logs,
+  };
 }
 
 /** Dynamically imports `scriptPath` and invokes its default `extract(browser)` export. */
