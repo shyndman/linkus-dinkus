@@ -111,3 +111,9 @@ tasks:
     cmds:
       - bin/run-page-watch --dry-run
     silent: true
+
+  prototype:
+    desc: Run the experimental single-buffer extractor harness
+    cmds:
+      - ./node_modules/.bin/tsx src/prototype/main.ts
+    silent: true

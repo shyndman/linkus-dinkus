@@ -1,6 +1,11 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createTypeSafeAi } from "@ai-sdk/typesafe-ai";
-import { generateText, type Experimental_DecisionModel, type ModelMessage } from "ai";
+import {
+  generateText,
+  type Experimental_DecisionModel,
+  type LanguageModel,
+  type ModelMessage,
+} from "ai";
 import { errorDetail, logger } from "../logger.ts";
 import { buildPromptTelemetry, type LangfusePromptLink } from "./telemetry/index.ts";
 
@@ -79,12 +84,10 @@ export type GeneratedLanguageModelText = Readonly<{
   outputTokens: number;
 }>;
 
-/** Calls the configured LLM provider with unified structured failure logging. */
-export async function generateLanguageModelText(
-  options: GenerateLanguageModelTextOptions,
-): Promise<GeneratedLanguageModelText> {
-  const startedAt = performance.now();
-  const { baseURL, apiKey, modelId, modelProvider } = readLlmProviderConfig();
+export function createLanguageModel(
+  config: LlmProviderConfig = readLlmProviderConfig(),
+): LanguageModel {
+  const { baseURL, apiKey, modelId, modelProvider } = config;
   const provider = createOpenAICompatible({
     baseURL: new URL(API_VERSION_PATH, baseURL).href,
     apiKey,
@@ -95,6 +98,16 @@ export async function generateLanguageModelText(
   });
 
   logger.debug("the AI SDK model is ready.", { model: modelId });
+  return provider.chatModel(modelId);
+}
+
+/** Calls the configured LLM provider with unified structured failure logging. */
+export async function generateLanguageModelText(
+  options: GenerateLanguageModelTextOptions,
+): Promise<GeneratedLanguageModelText> {
+  const startedAt = performance.now();
+  const config = readLlmProviderConfig();
+  const model = createLanguageModel(config);
 
   const promptInput =
     "messages" in options
@@ -111,7 +124,7 @@ export async function generateLanguageModelText(
 
   try {
     const result = await generateText({
-      model: provider.chatModel(modelId),
+      model,
       ...promptInput,
       ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
       ...buildPromptTelemetry(options.functionId, options.promptLink),
@@ -119,15 +132,15 @@ export async function generateLanguageModelText(
 
     return {
       text: result.text,
-      modelId,
+      modelId: config.modelId,
       inputTokens: result.usage.inputTokens ?? 0,
       outputTokens: result.usage.outputTokens ?? 0,
     };
   } catch (error: unknown) {
     logger.error("LLM model request failed.", {
       functionId: options.functionId,
-      baseURL,
-      model: modelId,
+      baseURL: config.baseURL,
+      model: config.modelId,
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       durationMs: Math.round(performance.now() - startedAt),
       error: errorDetail(error),
