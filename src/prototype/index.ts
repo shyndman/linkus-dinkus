@@ -8,4 +8,4 @@ export { createScriptBuffer } from "./buffer.ts";
 export { createCamouBrowser, type PrototypeBrowser } from "./camou-browser.ts";
 export { STARTER_BUFFER } from "./contract.ts";
 export { runPrototypeHarness } from "./harness.ts";
-export { createScriptRunner } from "./runner.ts";
+export { ScriptRunner } from "./runner.ts";

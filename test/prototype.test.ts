@@ -4,8 +4,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { MockLanguageModelV4 } from "ai/test";
 import {
   STARTER_BUFFER,
+  ScriptRunner,
   createScriptBuffer,
-  createScriptRunner,
   runPrototypeHarness,
   type PrototypeBrowser,
 } from "../src/prototype/index.ts";
@@ -89,7 +89,7 @@ test("script buffer supports 1-indexed read ranges, full write, and exact single
   assert.equal(buffer.content(), "fresh");
 });
 
-test("createScriptRunner pre-warms once, captures initial and post-run snapshots before reset, and skips resets on typecheck errors", async (): Promise<void> => {
+test("ScriptRunner pre-warms once, captures initial and post-run snapshots before reset, and skips resets on typecheck errors", async (): Promise<void> => {
   const events: string[] = [];
   let pageState = "initial-page";
   const { browser, resetUrls } = createFakeBrowser({
@@ -110,7 +110,7 @@ test("createScriptRunner pre-warms once, captures initial and post-run snapshots
       return label;
     },
   });
-  const runner = createScriptRunner("https://example.test/jobs", browser);
+  const runner = new ScriptRunner("https://example.test/jobs", browser);
 
   assert.deepEqual(resetUrls, ["https://example.test/jobs"]);
   assert.equal(await runner.captureInitialSnapshot(), "full:initial-page");
@@ -170,9 +170,9 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   await runner.settle();
 });
 
-test("createScriptRunner validates runtime return shape, truncates logs, and blocks timed-out scripts from reusing browser", async (): Promise<void> => {
+test("ScriptRunner validates runtime return shape, truncates logs, and blocks timed-out scripts from reusing browser", async (): Promise<void> => {
   const { browser } = createFakeBrowser();
-  const runner = createScriptRunner("https://example.test/jobs", browser, { maxLogBytes: 64 });
+  const runner = new ScriptRunner("https://example.test/jobs", browser, { maxLogBytes: 64 });
 
   const invalidReturn = await runner.evaluate(`import type { BrowserApi, Job } from "./harness.ts";
 export default async function extract(browser: BrowserApi): Promise<Job[]> {
@@ -197,7 +197,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
 
   let lateClickReachedBrowser = false;
   const releaseHang = Promise.withResolvers<string>();
-  const timeoutRunner = createScriptRunner(
+  const timeoutRunner = new ScriptRunner(
     "https://example.test/jobs",
     createFakeBrowser({
       eval: async <T = unknown>(): Promise<T> => (await releaseHang.promise) as unknown as T,

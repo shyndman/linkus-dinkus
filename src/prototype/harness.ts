@@ -20,7 +20,7 @@ import { createScriptBuffer, type ScriptBuffer } from "./buffer.ts";
 import type { PrototypeBrowser } from "./camou-browser.ts";
 import { MAX_CAPTURED_LOG_BYTES } from "./console-capture.ts";
 import { STARTER_BUFFER, type Job } from "./contract.ts";
-import { createScriptRunner, type RunFeedback, type ScriptRunner } from "./runner.ts";
+import { ScriptRunner, type RunFeedback } from "./runner.ts";
 
 const DEFAULT_MAX_STEPS = 25;
 const BYTES_PER_KIBIBYTE = 1024;
@@ -79,7 +79,7 @@ export async function runPrototypeHarness(options: HarnessOptions): Promise<Harn
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const buffer = createScriptBuffer(STARTER_BUFFER);
   const state: LoopState = { latestRun: null, completed: false, summary: "" };
-  const runner = createScriptRunner(options.targetUrl, options.browser);
+  const runner = new ScriptRunner(options.targetUrl, options.browser);
   const tools = buildHarnessTools(buffer, state, runner, options.expectedJobCount);
 
   logger.info("starting prototype harness.", {
