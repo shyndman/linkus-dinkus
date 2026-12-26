@@ -4,9 +4,10 @@
  *
  * Exposes `read`, `write`, `edit`, and `complete` tools to the model while
  * keeping browser operations (`snapshot`, `click`, `text`, `eval`, `html`)
- * inside the authored script's `BrowserApi`. Each `write` or `edit` triggers an
- * immediate typecheck-and-run cycle against a pre-warmed browser session
- * (resetting in the background after each run), and `complete` is gated on the
+ * inside the authored script's `BrowserApi`. Seeds the initial prompt with the
+ * full pre-warmed page snapshot; each `write` or `edit` triggers an immediate
+ * typecheck-and-run cycle returning the full post-run `pageSnapshot` first
+ * (resetting in the background afterwards), and `complete` is gated on the
  * current buffer passing typecheck, runtime execution, and the expected job
  * listing count.
  */
@@ -24,6 +25,8 @@ import { createScriptRunner, type RunFeedback, type ScriptRunner } from "./runne
 const DEFAULT_MAX_STEPS = 25;
 const BYTES_PER_KIBIBYTE = 1024;
 const HARNESS_TELEMETRY_ID = "prototype-harness";
+const EXECUTION_RESULT_DESCRIPTION =
+  "Typechecked runs return the full post-run pageSnapshot first, followed by extracted jobs or runtime error and logs.";
 
 /** Configuration for one experimental extractor authoring session. */
 export type HarnessOptions = Readonly<{
@@ -91,7 +94,7 @@ export async function runPrototypeHarness(options: HarnessOptions): Promise<Harn
     const result = await generateText({
       model: options.model ?? createLanguageModel(),
       system: buildSystemPrompt(options.expectedJobCount),
-      prompt: `Write a reusable TypeScript script that extracts all job listing titles from the careers page loaded in the browser. Verify it returns ${options.expectedJobCount} job listings, then call complete.\n\nInitial page snapshot (full, unabbreviated):\n${initialSnapshot}`,
+      prompt: `Initial page snapshot (full, unabbreviated):\n${initialSnapshot}\n\nWrite a reusable TypeScript script that extracts all job listing titles from the careers page loaded in the browser. Verify it returns ${options.expectedJobCount} job listings, then call complete.`,
       tools,
       stopWhen: [(): boolean => state.completed, stepCountIs(maxSteps)],
       telemetry: { functionId: HARNESS_TELEMETRY_ID },
@@ -160,8 +163,7 @@ function buildHarnessTools(
       execute: async ({ startLine, endLine }) => buffer.read(startLine, endLine),
     }),
     write: tool({
-      description:
-        "Overwrite the entire TypeScript buffer with new source code, then immediately typecheck and run it against the browser. Passing runs return the full post-run pageSnapshot first, followed by extracted jobs and logs.",
+      description: `Overwrite the entire TypeScript buffer with new source code, then immediately typecheck and run it against the browser. ${EXECUTION_RESULT_DESCRIPTION}`,
       inputSchema: z.object({
         content: z.string(),
       }),
@@ -171,8 +173,7 @@ function buildHarnessTools(
       },
     }),
     edit: tool({
-      description:
-        "Replace one exact multi-line substring in the TypeScript buffer, then immediately typecheck and run it. Fails if needle does not match exactly once. Passing runs return the full post-run pageSnapshot first, followed by extracted jobs and logs.",
+      description: `Replace one exact multi-line substring in the TypeScript buffer, then immediately typecheck and run it. Fails if needle does not match exactly once. ${EXECUTION_RESULT_DESCRIPTION}`,
       inputSchema: z.object({
         needle: z.string(),
         replacement: z.string(),
