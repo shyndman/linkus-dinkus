@@ -1,7 +1,7 @@
 /**
  * Typecheck and execution pipeline for the experimental single-buffer harness.
  *
- * `createScriptRunner` pre-warms the browser to `targetUrl` on creation, exposes
+ * `ScriptRunner` pre-warms the browser to `targetUrl` on construction, exposes
  * `captureInitialSnapshot` to read the pre-warmed page without reloading, and
  * kicks off a background reset immediately after every script execution so
  * navigation overlaps with the model's next turn. Typecheck failures return
@@ -92,7 +92,7 @@ export type RunFeedback =
       logs: string;
     }>;
 
-/** Tunable execution limits for `createScriptRunner`. */
+/** Tunable execution limits for `ScriptRunner`. */
 export type ScriptRunnerOptions = Readonly<{
   /** Maximum runtime allowed for `extract(browser)` in milliseconds (default 30,000). */
   timeoutMs?: number;
@@ -100,125 +100,114 @@ export type ScriptRunnerOptions = Readonly<{
   maxLogBytes?: number;
 }>;
 
-/** Scoped script evaluator managing pre-warmed and post-run background browser resets. */
-export type ScriptRunner = Readonly<{
-  /** Awaits the pre-warmed page load and captures its full initial ARIA snapshot. */
-  captureInitialSnapshot: () => Promise<string>;
-  /** Typechecks `source`; if clean, runs `extract`, captures the post-run snapshot, and resets. */
-  evaluate: (source: string) => Promise<RunFeedback>;
-  /** Waits for any in-flight background browser reset to settle before session teardown. */
-  settle: () => Promise<void>;
-}>;
-
 type TscResult = Readonly<{ ok: true }> | Readonly<{ ok: false; diagnostics: string }>;
 
-type PageResetter = Readonly<{
-  ensureReady: () => Promise<void>;
-  scheduleReset: () => void;
-  settle: () => Promise<void>;
-}>;
-
 /**
- * Creates a `ScriptRunner` scoped to `(targetUrl, browser)` and immediately
- * starts pre-warming the browser to `targetUrl` in the background.
+ * Scoped script evaluator managing pre-warmed and post-run background browser
+ * resets around each typechecked `extract(browser)` execution.
  */
-export function createScriptRunner(
-  targetUrl: string,
-  browser: PrototypeBrowser,
-  options: ScriptRunnerOptions = {},
-): ScriptRunner {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_EXECUTION_TIMEOUT_MS;
-  const maxLogBytes = options.maxLogBytes ?? MAX_CAPTURED_LOG_BYTES;
-  const resetter = createPageResetter(browser, targetUrl);
+export class ScriptRunner {
+  private readonly targetUrl: string;
+  private readonly browser: PrototypeBrowser;
+  private readonly timeoutMs: number;
+  private readonly maxLogBytes: number;
+  private ready = false;
+  private pendingReset: Promise<void> | null = null;
 
-  return {
-    captureInitialSnapshot: async (): Promise<string> => {
-      await resetter.ensureReady();
-      const pageSnapshot = await browser.snapshot();
-      logger.debug("captured initial prototype page snapshot.", {
-        snapshotBytes: Buffer.byteLength(pageSnapshot, "utf8"),
-      });
-      return pageSnapshot;
-    },
-    evaluate: async (source: string): Promise<RunFeedback> => {
-      const tempDirectory = await mkdtemp(join(tmpdir(), TEMP_DIRECTORY_PREFIX));
+  /** Creates a `ScriptRunner` and immediately starts pre-warming `browser` to `targetUrl`. */
+  public constructor(
+    targetUrl: string,
+    browser: PrototypeBrowser,
+    options: ScriptRunnerOptions = {},
+  ) {
+    this.targetUrl = targetUrl;
+    this.browser = browser;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_EXECUTION_TIMEOUT_MS;
+    this.maxLogBytes = options.maxLogBytes ?? MAX_CAPTURED_LOG_BYTES;
+    this.scheduleReset();
+  }
+
+  /** Awaits the pre-warmed page load and captures its full initial ARIA snapshot. */
+  public async captureInitialSnapshot(): Promise<string> {
+    await this.ensureReady();
+    const pageSnapshot = await this.browser.snapshot();
+    logger.debug("captured initial prototype page snapshot.", {
+      snapshotBytes: Buffer.byteLength(pageSnapshot, "utf8"),
+    });
+    return pageSnapshot;
+  }
+
+  /** Typechecks `source`; if clean, runs `extract`, captures the post-run snapshot, and resets. */
+  public async evaluate(source: string): Promise<RunFeedback> {
+    const tempDirectory = await mkdtemp(join(tmpdir(), TEMP_DIRECTORY_PREFIX));
+
+    try {
+      const scriptPath = join(tempDirectory, "script.ts");
+      const tsconfigPath = join(tempDirectory, "tsconfig.json");
+      await Promise.all([
+        writeFile(join(tempDirectory, "harness.d.ts"), HARNESS_DECLARATION_SOURCE, "utf8"),
+        writeFile(scriptPath, source, "utf8"),
+        writeFile(tsconfigPath, TEMP_TSCONFIG, "utf8"),
+      ]);
+
+      const typecheck = await runTsc(tsconfigPath);
+      if (!typecheck.ok) {
+        logger.debug("prototype script failed typecheck.");
+        return { ok: false, phase: "typecheck", diagnostics: typecheck.diagnostics };
+      }
 
       try {
-        const scriptPath = join(tempDirectory, "script.ts");
-        const tsconfigPath = join(tempDirectory, "tsconfig.json");
-        await Promise.all([
-          writeFile(join(tempDirectory, "harness.d.ts"), HARNESS_DECLARATION_SOURCE, "utf8"),
-          writeFile(scriptPath, source, "utf8"),
-          writeFile(tsconfigPath, TEMP_TSCONFIG, "utf8"),
-        ]);
-
-        const typecheck = await runTsc(tsconfigPath);
-        if (!typecheck.ok) {
-          logger.debug("prototype script failed typecheck.");
-          return { ok: false, phase: "typecheck", diagnostics: typecheck.diagnostics };
-        }
-
-        try {
-          await resetter.ensureReady();
-        } catch (error: unknown) {
-          const detail = errorDetail(error);
-          logger.warn("failed to reset prototype browser before script run.", { error: detail });
-          return { ok: false, phase: "runtime", error: detail, logs: "" };
-        }
-
-        try {
-          return await executeScriptModule(scriptPath, browser, timeoutMs, maxLogBytes);
-        } finally {
-          resetter.scheduleReset();
-        }
-      } finally {
-        await rm(tempDirectory, { recursive: true, force: true });
+        await this.ensureReady();
+      } catch (error: unknown) {
+        const detail = errorDetail(error);
+        logger.warn("failed to reset prototype browser before script run.", { error: detail });
+        return { ok: false, phase: "runtime", error: detail, logs: "" };
       }
-    },
-    settle: resetter.settle,
-  };
-}
 
-/**
- * Manages background `browser.resetTo(targetUrl)` promises so resets overlap with
- * LLM thinking while never leaving unhandled rejections or racing teardown.
- */
-function createPageResetter(browser: PrototypeBrowser, targetUrl: string): PageResetter {
-  let ready = false;
-  let pendingReset: Promise<void> | null = null;
+      try {
+        return await executeScriptModule(
+          scriptPath,
+          this.browser,
+          this.timeoutMs,
+          this.maxLogBytes,
+        );
+      } finally {
+        this.scheduleReset();
+      }
+    } finally {
+      await rm(tempDirectory, { recursive: true, force: true });
+    }
+  }
 
-  function scheduleReset(): Promise<void> {
-    ready = false;
-    const task = browser.resetTo(targetUrl);
+  /** Waits for any in-flight background browser reset to settle before session teardown. */
+  public async settle(): Promise<void> {
+    const task = this.pendingReset;
+    this.pendingReset = null;
+    if (task !== null) {
+      await task.catch((): void => {});
+    }
+  }
+
+  /** Starts a background `resetTo(targetUrl)` so navigation overlaps with the model's next turn. */
+  private scheduleReset(): Promise<void> {
+    this.ready = false;
+    const task = this.browser.resetTo(this.targetUrl);
     task.catch((): void => {});
-    pendingReset = task;
+    this.pendingReset = task;
     return task;
   }
 
-  scheduleReset();
+  /** Awaits the in-flight reset (or triggers one if the previous reset failed) and marks ready. */
+  private async ensureReady(): Promise<void> {
+    if (this.ready) {
+      return;
+    }
 
-  return {
-    ensureReady: async (): Promise<void> => {
-      if (ready) {
-        return;
-      }
-
-      const task = pendingReset ?? scheduleReset();
-      pendingReset = null;
-      await task;
-      ready = true;
-    },
-    scheduleReset: (): void => {
-      scheduleReset();
-    },
-    settle: async (): Promise<void> => {
-      const task = pendingReset;
-      pendingReset = null;
-      if (task !== null) {
-        await task.catch((): void => {});
-      }
-    },
-  };
+    const task = this.pendingReset ?? this.scheduleReset();
+    this.pendingReset = null;
+    await task;
+    this.ready = true;
+  }
 }
 
 /**
