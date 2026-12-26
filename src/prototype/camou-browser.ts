@@ -4,7 +4,8 @@
  * Isolates all browser interactions for a harness run inside one named `camou`
  * session so each script iteration can reset back to the target careers page
  * via `open <url>` without cold-starting the browser, then tear down cleanly
- * with `quit` when the run ends.
+ * with `quit` when the run ends. `close()` waits for any in-flight `resetTo()`
+ * so teardown never races a background navigation.
  */
 
 import { randomBytes } from "node:crypto";
@@ -40,6 +41,7 @@ export type PrototypeBrowser = BrowserApi &
 /** Creates a `PrototypeBrowser` backed by one isolated `bin/camou --session` instance. */
 export function createCamouBrowser(): PrototypeBrowser {
   const session = `${SESSION_PREFIX}${randomBytes(SESSION_RANDOM_BYTES).toString("hex")}`;
+  let inFlightReset: Promise<void> | null = null;
   logger.debug("created prototype browser session.", { session });
 
   const runCamou = (args: readonly string[]): Promise<string> =>
@@ -60,9 +62,22 @@ export function createCamouBrowser(): PrototypeBrowser {
   return {
     resetTo: async (url: string): Promise<void> => {
       logger.debug("resetting prototype browser session to watched page.", { session, url });
-      await runCamou(["open", url]);
+      const resetPromise = runCamou(["open", url]).then((): void => {});
+      inFlightReset = resetPromise;
+
+      try {
+        await resetPromise;
+      } finally {
+        if (inFlightReset === resetPromise) {
+          inFlightReset = null;
+        }
+      }
     },
     close: async (): Promise<void> => {
+      if (inFlightReset !== null) {
+        await inFlightReset.catch((): void => {});
+      }
+
       logger.debug("closing prototype browser session.", { session });
       await runCamou(["quit"]);
     },

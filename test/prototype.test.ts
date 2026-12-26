@@ -5,7 +5,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import {
   STARTER_BUFFER,
   createScriptBuffer,
-  evaluateBuffer,
+  createScriptRunner,
   runPrototypeHarness,
   type PrototypeBrowser,
 } from "../src/prototype/index.ts";
@@ -89,95 +89,76 @@ test("script buffer supports 1-indexed read ranges, full write, and exact single
   assert.equal(buffer.content(), "fresh");
 });
 
-test("evaluateBuffer returns typecheck diagnostics without resetting the browser", async (): Promise<void> => {
+test("createScriptRunner pre-warms once, skips resets on typecheck errors, and resets after each script run", async (): Promise<void> => {
   const { browser, resetUrls } = createFakeBrowser();
-  const feedback = await evaluateBuffer(
-    `import type { BrowserApi, Job } from "./harness.ts";
+  const runner = createScriptRunner("https://example.test/jobs", browser);
+
+  assert.deepEqual(resetUrls, ["https://example.test/jobs"]);
+
+  const typeErrorFeedback =
+    await runner.evaluate(`import type { BrowserApi, Job } from "./harness.ts";
 export default async function extract(browser: BrowserApi): Promise<Job[]> {
   void browser;
   return [{ title: 123 }];
-}`,
-    "https://example.test/jobs",
-    browser,
-  );
+}`);
+  assert.equal(typeErrorFeedback.ok, false);
+  assert.equal(typeErrorFeedback.phase, "typecheck");
+  assert.match(typeErrorFeedback.diagnostics, /TS2322/);
+  assert.equal(resetUrls.length, 1);
 
-  assert.equal(feedback.ok, false);
-  assert.equal(feedback.phase, "typecheck");
-  assert.match(feedback.diagnostics, /TS2322/);
-  assert.deepEqual(resetUrls, []);
-});
-
-test("evaluateBuffer resets the browser, runs the starter and valid scripts, and captures logs", async (): Promise<void> => {
-  const { browser, resetUrls } = createFakeBrowser();
-
-  const starterFeedback = await evaluateBuffer(
-    STARTER_BUFFER,
-    "https://example.test/jobs",
-    browser,
-  );
+  const starterFeedback = await runner.evaluate(STARTER_BUFFER);
   assert.deepEqual(starterFeedback, { ok: true, jobs: [], jobCount: 0, logs: "" });
-  assert.deepEqual(resetUrls, ["https://example.test/jobs"]);
+  assert.equal(resetUrls.length, 2);
 
-  const validFeedback = await evaluateBuffer(
-    `import type { BrowserApi, Job } from "./harness.ts";
+  const secondTypeError = await runner.evaluate('const x: number = "oops"; export default x;');
+  assert.equal(secondTypeError.ok, false);
+  assert.equal(secondTypeError.phase, "typecheck");
+  assert.equal(resetUrls.length, 2);
+
+  const validFeedback = await runner.evaluate(`import type { BrowserApi, Job } from "./harness.ts";
 export default async function extract(browser: BrowserApi): Promise<Job[]> {
   const snap = await browser.snapshot({ interactive: true });
   console.log("snap:", snap);
   const clicked = await browser.click("@e1");
   console.warn("clicked:", clicked);
   return [{ title: "Software Engineer" }, { title: "Planner" }];
-}`,
-    "https://example.test/jobs",
-    browser,
-  );
-
+}`);
   assert.equal(validFeedback.ok, true);
   assert.equal(validFeedback.jobCount, 2);
   assert.deepEqual(validFeedback.jobs, [{ title: "Software Engineer" }, { title: "Planner" }]);
   assert.match(validFeedback.logs, /snap: link "Next"/);
   assert.match(validFeedback.logs, /\[warn\] clicked: clicked @e1/);
+  assert.equal(resetUrls.length, 3);
+
+  await runner.settle();
 });
 
-test("evaluateBuffer validates runtime return shape, truncates logs, and blocks timed-out scripts from reusing browser", async (): Promise<void> => {
+test("createScriptRunner validates runtime return shape, truncates logs, and blocks timed-out scripts from reusing browser", async (): Promise<void> => {
   const { browser } = createFakeBrowser();
+  const runner = createScriptRunner("https://example.test/jobs", browser, { maxLogBytes: 64 });
 
-  const invalidReturn = await evaluateBuffer(
-    `import type { BrowserApi, Job } from "./harness.ts";
+  const invalidReturn = await runner.evaluate(`import type { BrowserApi, Job } from "./harness.ts";
 export default async function extract(browser: BrowserApi): Promise<Job[]> {
   void browser;
   return [{ title: "   " }];
-}`,
-    "https://example.test/jobs",
-    browser,
-  );
+}`);
   assert.equal(invalidReturn.ok, false);
   assert.equal(invalidReturn.phase, "runtime");
   assert.match(invalidReturn.error, /invalid Job\[\]/);
 
-  const truncated = await evaluateBuffer(
-    `import type { BrowserApi, Job } from "./harness.ts";
+  const truncated = await runner.evaluate(`import type { BrowserApi, Job } from "./harness.ts";
 export default async function extract(browser: BrowserApi): Promise<Job[]> {
   void browser;
   console.log("x".repeat(500));
   return [{ title: "Analyst" }];
-}`,
-    "https://example.test/jobs",
-    browser,
-    { maxLogBytes: 64 },
-  );
+}`);
   assert.equal(truncated.ok, true);
   assert.match(truncated.logs, /\.\.\.\[output truncated at 64 bytes\]$/);
+  await runner.settle();
 
   let lateClickReachedBrowser = false;
   const releaseHang = Promise.withResolvers<string>();
-  const timedOut = await evaluateBuffer(
-    `import type { BrowserApi, Job } from "./harness.ts";
-export default async function extract(browser: BrowserApi): Promise<Job[]> {
-  console.log("before-timeout");
-  await browser.eval("hang");
-  await browser.click("@e1").catch(() => {});
-  return [];
-}`,
+  const timeoutRunner = createScriptRunner(
     "https://example.test/jobs",
     createFakeBrowser({
       eval: async <T = unknown>(): Promise<T> => (await releaseHang.promise) as unknown as T,
@@ -188,6 +169,14 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
     }).browser,
     { timeoutMs: 40 },
   );
+  const timedOut =
+    await timeoutRunner.evaluate(`import type { BrowserApi, Job } from "./harness.ts";
+export default async function extract(browser: BrowserApi): Promise<Job[]> {
+  console.log("before-timeout");
+  await browser.eval("hang");
+  await browser.click("@e1").catch(() => {});
+  return [];
+}`);
   assert.equal(timedOut.ok, false);
   assert.equal(timedOut.phase, "runtime");
   assert.match(timedOut.error, /timed out/i);
@@ -196,14 +185,16 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   releaseHang.resolve("done");
   await delay(10);
   assert.equal(lateClickReachedBrowser, false);
+  await timeoutRunner.settle();
 });
 
-test("runPrototypeHarness gates complete on current verified buffer and expected job count", async (): Promise<void> => {
-  let failNextReset = false;
+test("runPrototypeHarness gates complete on current verified buffer and recovers from a failed background reset", async (): Promise<void> => {
+  let resetCalls = 0;
   const { browser } = createFakeBrowser({
     resetTo: async (): Promise<void> => {
-      if (failNextReset) {
-        failNextReset = false;
+      resetCalls += 1;
+      // Fail the post-run background reset triggered after step 2's write.
+      if (resetCalls === 2) {
         throw new Error("camou open failed");
       }
     },
@@ -238,7 +229,6 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
         return toolCallStep("c3", "complete", { summary: "wrong count" });
       }
       if (callIndex === 4) {
-        failNextReset = true;
         return toolCallStep("c4", "edit", {
           needle: 'return [{ title: "Only One" }];',
           replacement: 'return [{ title: "Job A" }, { title: "Job B" }];',
