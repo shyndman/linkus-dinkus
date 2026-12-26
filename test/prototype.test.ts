@@ -181,6 +181,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
 }`);
   assert.equal(invalidReturn.ok, false);
   assert.equal(invalidReturn.phase, "runtime");
+  assert.equal(Object.keys(invalidReturn)[0], "pageSnapshot");
   assert.equal(invalidReturn.pageSnapshot, 'link "Next" [ref=@e1]');
   assert.match(invalidReturn.error, /invalid Job\[\]/);
 
@@ -217,6 +218,8 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
 }`);
   assert.equal(timedOut.ok, false);
   assert.equal(timedOut.phase, "runtime");
+  assert.equal(Object.keys(timedOut)[0], "pageSnapshot");
+  assert.equal(timedOut.pageSnapshot, 'link "Next" [ref=@e1]');
   assert.match(timedOut.error, /timed out/i);
   assert.match(timedOut.logs, /before-timeout/);
 
@@ -305,7 +308,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
     initialUserMessage?.role === "user"
       ? initialUserMessage.content.map((part) => (part.type === "text" ? part.text : "")).join("\n")
       : "";
-  assert.match(initialUserPromptText, /Initial page snapshot[\s\S]*link "Next" \[ref=@e1\]/);
+  assert.match(initialUserPromptText, /^Initial page snapshot[\s\S]*link "Next" \[ref=@e1\]/);
   assert.equal(observedToolResults[0]?.accepted, false);
   assert.equal(Object.keys(observedToolResults[1] ?? {})[0], "pageSnapshot");
   assert.equal(observedToolResults[1]?.pageSnapshot, 'link "Next" [ref=@e1]');

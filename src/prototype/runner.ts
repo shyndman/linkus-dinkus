@@ -1,13 +1,14 @@
 /**
  * Typecheck and execution pipeline for the experimental single-buffer harness.
  *
- * `createScriptRunner` pre-warms the browser to `targetUrl` on creation and
+ * `createScriptRunner` pre-warms the browser to `targetUrl` on creation, exposes
+ * `captureInitialSnapshot` to read the pre-warmed page without reloading, and
  * kicks off a background reset immediately after every script execution so
  * navigation overlaps with the model's next turn. Typecheck failures return
  * `tsc --noEmit` diagnostics without touching browser state; passing edits
- * await the already-running reset, execute `extract(browser)` in-process with a
- * timeout and bounded console capture, validate `Job[]`, and schedule the next
- * reset in `finally`.
+ * await the ready page, execute `extract(browser)` in-process with a timeout
+ * and bounded console capture, capture the full post-run `pageSnapshot` before
+ * resetting, validate `Job[]`, and schedule the next reset in `finally`.
  */
 
 import { execFile } from "node:child_process";
@@ -133,7 +134,11 @@ export function createScriptRunner(
   return {
     captureInitialSnapshot: async (): Promise<string> => {
       await resetter.ensureReady();
-      return browser.snapshot();
+      const pageSnapshot = await browser.snapshot();
+      logger.debug("captured initial prototype page snapshot.", {
+        snapshotBytes: Buffer.byteLength(pageSnapshot, "utf8"),
+      });
+      return pageSnapshot;
     },
     evaluate: async (source: string): Promise<RunFeedback> => {
       const tempDirectory = await mkdtemp(join(tmpdir(), TEMP_DIRECTORY_PREFIX));
@@ -245,21 +250,18 @@ async function executeScriptModule(
     }
   });
 
-  const pageSnapshot = await browser.snapshot().catch((error: unknown): string => {
-    const detail = errorDetail(error);
-    logger.warn("failed to capture post-run prototype snapshot.", { error: detail });
-    return `[snapshot failed: ${detail}]`;
-  });
+  const pageSnapshot = await browser.snapshot();
+  const snapshotBytes = Buffer.byteLength(pageSnapshot, "utf8");
 
   if (!captured.ok) {
     const detail = errorDetail(captured.error);
-    logger.debug("prototype script failed at runtime.", { error: detail });
+    logger.debug("prototype script failed at runtime.", { error: detail, snapshotBytes });
     return { pageSnapshot, ok: false, phase: "runtime", error: detail, logs: captured.logs };
   }
 
   const parsed = jobListSchema.safeParse(captured.value);
   if (!parsed.success) {
-    logger.debug("prototype script returned invalid Job[] output.");
+    logger.debug("prototype script returned invalid Job[] output.", { snapshotBytes });
     return {
       pageSnapshot,
       ok: false,
@@ -269,7 +271,10 @@ async function executeScriptModule(
     };
   }
 
-  logger.debug("prototype script executed cleanly.", { jobCount: parsed.data.length });
+  logger.debug("prototype script executed cleanly.", {
+    jobCount: parsed.data.length,
+    snapshotBytes,
+  });
   return {
     pageSnapshot,
     ok: true,
