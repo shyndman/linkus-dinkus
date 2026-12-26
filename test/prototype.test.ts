@@ -89,11 +89,32 @@ test("script buffer supports 1-indexed read ranges, full write, and exact single
   assert.equal(buffer.content(), "fresh");
 });
 
-test("createScriptRunner pre-warms once, skips resets on typecheck errors, and resets after each script run", async (): Promise<void> => {
-  const { browser, resetUrls } = createFakeBrowser();
+test("createScriptRunner pre-warms once, captures initial and post-run snapshots before reset, and skips resets on typecheck errors", async (): Promise<void> => {
+  const events: string[] = [];
+  let pageState = "initial-page";
+  const { browser, resetUrls } = createFakeBrowser({
+    resetTo: async (url: string): Promise<void> => {
+      resetUrls.push(url);
+      pageState = "initial-page";
+      events.push("reset");
+    },
+    click: async (ref: string): Promise<string> => {
+      pageState = `after-click:${ref}`;
+      events.push(`click:${ref}`);
+      return `clicked ${ref}`;
+    },
+    snapshot: async (options): Promise<string> => {
+      const label =
+        options?.interactive === true ? `interactive:${pageState}` : `full:${pageState}`;
+      events.push(`snapshot:${label}`);
+      return label;
+    },
+  });
   const runner = createScriptRunner("https://example.test/jobs", browser);
 
   assert.deepEqual(resetUrls, ["https://example.test/jobs"]);
+  assert.equal(await runner.captureInitialSnapshot(), "full:initial-page");
+  assert.equal(resetUrls.length, 1);
 
   const typeErrorFeedback =
     await runner.evaluate(`import type { BrowserApi, Job } from "./harness.ts";
@@ -104,10 +125,18 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   assert.equal(typeErrorFeedback.ok, false);
   assert.equal(typeErrorFeedback.phase, "typecheck");
   assert.match(typeErrorFeedback.diagnostics, /TS2322/);
+  assert.equal("pageSnapshot" in typeErrorFeedback, false);
   assert.equal(resetUrls.length, 1);
 
   const starterFeedback = await runner.evaluate(STARTER_BUFFER);
-  assert.deepEqual(starterFeedback, { ok: true, jobs: [], jobCount: 0, logs: "" });
+  assert.deepEqual(starterFeedback, {
+    pageSnapshot: "full:initial-page",
+    ok: true,
+    jobs: [],
+    jobCount: 0,
+    logs: "",
+  });
+  assert.equal(Object.keys(starterFeedback)[0], "pageSnapshot");
   assert.equal(resetUrls.length, 2);
 
   const secondTypeError = await runner.evaluate('const x: number = "oops"; export default x;');
@@ -115,6 +144,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   assert.equal(secondTypeError.phase, "typecheck");
   assert.equal(resetUrls.length, 2);
 
+  events.length = 0;
   const validFeedback = await runner.evaluate(`import type { BrowserApi, Job } from "./harness.ts";
 export default async function extract(browser: BrowserApi): Promise<Job[]> {
   const snap = await browser.snapshot({ interactive: true });
@@ -124,10 +154,17 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   return [{ title: "Software Engineer" }, { title: "Planner" }];
 }`);
   assert.equal(validFeedback.ok, true);
+  assert.equal(validFeedback.pageSnapshot, "full:after-click:@e1");
   assert.equal(validFeedback.jobCount, 2);
   assert.deepEqual(validFeedback.jobs, [{ title: "Software Engineer" }, { title: "Planner" }]);
-  assert.match(validFeedback.logs, /snap: link "Next"/);
+  assert.match(validFeedback.logs, /snap: interactive:initial-page/);
   assert.match(validFeedback.logs, /\[warn\] clicked: clicked @e1/);
+  assert.deepEqual(events, [
+    "snapshot:interactive:initial-page",
+    "click:@e1",
+    "snapshot:full:after-click:@e1",
+    "reset",
+  ]);
   assert.equal(resetUrls.length, 3);
 
   await runner.settle();
@@ -144,6 +181,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
 }`);
   assert.equal(invalidReturn.ok, false);
   assert.equal(invalidReturn.phase, "runtime");
+  assert.equal(invalidReturn.pageSnapshot, 'link "Next" [ref=@e1]');
   assert.match(invalidReturn.error, /invalid Job\[\]/);
 
   const truncated = await runner.evaluate(`import type { BrowserApi, Job } from "./harness.ts";
@@ -260,9 +298,20 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   assert.equal(result.summary, "extracted both jobs");
   assert.deepEqual(result.jobs, [{ title: "Job A" }, { title: "Job B Verified" }]);
   assert.match(result.script, /Job B Verified/);
+  const initialUserMessage = model.doGenerateCalls[0]?.prompt.find(
+    (message) => message.role === "user",
+  );
+  const initialUserPromptText =
+    initialUserMessage?.role === "user"
+      ? initialUserMessage.content.map((part) => (part.type === "text" ? part.text : "")).join("\n")
+      : "";
+  assert.match(initialUserPromptText, /Initial page snapshot[\s\S]*link "Next" \[ref=@e1\]/);
   assert.equal(observedToolResults[0]?.accepted, false);
+  assert.equal(Object.keys(observedToolResults[1] ?? {})[0], "pageSnapshot");
+  assert.equal(observedToolResults[1]?.pageSnapshot, 'link "Next" [ref=@e1]');
   assert.equal(observedToolResults[2]?.accepted, false);
   assert.equal(observedToolResults[3]?.ok, false);
+  assert.equal(observedToolResults[3]?.pageSnapshot, undefined);
   assert.equal(observedToolResults[4]?.accepted, false);
 });
 
