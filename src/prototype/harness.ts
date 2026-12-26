@@ -48,6 +48,8 @@ export type HarnessResult = Readonly<{
   jobs: readonly Job[];
   /** Total model steps taken during the loop. */
   steps: number;
+  /** Short agent-supplied summary recorded when `complete` succeeds. */
+  summary: string;
 }>;
 
 type VerifiedRun = Readonly<{
@@ -58,6 +60,7 @@ type VerifiedRun = Readonly<{
 type LoopState = {
   latestRun: VerifiedRun | null;
   completed: boolean;
+  summary: string;
 };
 
 type RunToolResult =
@@ -71,7 +74,7 @@ type RunToolResult =
 export async function runPrototypeHarness(options: HarnessOptions): Promise<HarnessResult> {
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const buffer = createScriptBuffer(STARTER_BUFFER);
-  const state: LoopState = { latestRun: null, completed: false };
+  const state: LoopState = { latestRun: null, completed: false, summary: "" };
   const tools = buildHarnessTools(buffer, state, {
     targetUrl: options.targetUrl,
     expectedJobCount: options.expectedJobCount,
@@ -115,6 +118,7 @@ export async function runPrototypeHarness(options: HarnessOptions): Promise<Harn
     script: buffer.content(),
     jobs,
     steps: result.steps.length,
+    summary: state.summary,
   };
 }
 
@@ -190,8 +194,10 @@ function buildCompleteTool(buffer: ScriptBuffer, state: LoopState, expectedJobCo
   return tool({
     description:
       "Finish the session once the latest script passes typechecking, runs cleanly, and extracts the expected number of job listings.",
-    inputSchema: z.object({}),
-    execute: async () => {
+    inputSchema: z.object({
+      summary: z.string().min(1),
+    }),
+    execute: async ({ summary }) => {
       const latest = state.latestRun;
       if (latest === null || latest.source !== buffer.content()) {
         return {
@@ -217,6 +223,7 @@ function buildCompleteTool(buffer: ScriptBuffer, state: LoopState, expectedJobCo
       }
 
       state.completed = true;
+      state.summary = summary;
       return { accepted: true, jobCount: expectedJobCount };
     },
   });
