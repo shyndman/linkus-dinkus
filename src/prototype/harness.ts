@@ -87,10 +87,11 @@ export async function runPrototypeHarness(options: HarnessOptions): Promise<Harn
 
   let stepNumber = 0;
   try {
+    const initialSnapshot = await runner.captureInitialSnapshot();
     const result = await generateText({
       model: options.model ?? createLanguageModel(),
       system: buildSystemPrompt(options.expectedJobCount),
-      prompt: `Write a reusable TypeScript script that extracts all job listing titles (including across any pagination) from the careers page loaded in the browser. Verify it returns ${options.expectedJobCount} job listings, then call complete.`,
+      prompt: `Write a reusable TypeScript script that extracts all job listing titles from the careers page loaded in the browser. Verify it returns ${options.expectedJobCount} job listings, then call complete.\n\nInitial page snapshot (full, unabbreviated):\n${initialSnapshot}`,
       tools,
       stopWhen: [(): boolean => state.completed, stepCountIs(maxSteps)],
       telemetry: { functionId: HARNESS_TELEMETRY_ID },
@@ -160,7 +161,7 @@ function buildHarnessTools(
     }),
     write: tool({
       description:
-        "Overwrite the entire TypeScript buffer with new source code, then immediately typecheck and run it against the browser.",
+        "Overwrite the entire TypeScript buffer with new source code, then immediately typecheck and run it against the browser. Passing runs return the full post-run pageSnapshot first, followed by extracted jobs and logs.",
       inputSchema: z.object({
         content: z.string(),
       }),
@@ -171,7 +172,7 @@ function buildHarnessTools(
     }),
     edit: tool({
       description:
-        "Replace one exact multi-line substring in the TypeScript buffer, then immediately typecheck and run it. Fails if needle does not match exactly once.",
+        "Replace one exact multi-line substring in the TypeScript buffer, then immediately typecheck and run it. Fails if needle does not match exactly once. Passing runs return the full post-run pageSnapshot first, followed by extracted jobs and logs.",
       inputSchema: z.object({
         needle: z.string(),
         replacement: z.string(),
@@ -252,10 +253,10 @@ When the script runs, the browser has already been reset to the employer's caree
 - \`browser.html(selector?)\`: returns \`outerHTML\` for the document or a CSS selector.
 
 Workflow:
-1. Start by calling \`read\` to inspect the starter buffer.
-2. Use \`write\` or \`edit\` to develop the script incrementally. Every \`write\` or \`edit\` automatically typechecks the buffer; if typechecking passes, the harness runs your script against a freshly reset careers page and returns its \`jobs\`, \`jobCount\`, and captured \`console\` logs.
-3. Inspect the page by logging from your script with \`console.log\` (output is capped at ${maxLogKib} KB per run, so print targeted snippets).
-4. If the careers page is paginated, your script must traverse every page one by one until the end and extract every job listing title.
+1. Review the full initial page snapshot provided in the prompt and call \`read\` to inspect the starter buffer.
+2. Use \`write\` or \`edit\` to develop the script incrementally. Every \`write\` or \`edit\` automatically typechecks the buffer; if typechecking passes, the harness runs your script against a freshly reset careers page and returns the full post-execution \`pageSnapshot\` (the exact state your script left the page in) first, followed by \`jobs\`, \`jobCount\`, and captured \`console\` logs.
+3. Use \`console.log\` when you need targeted DOM details such as exact CSS selectors or class names (output is capped at ${maxLogKib} KB per run, so print targeted snippets).
+4. Check the snapshot to see whether the careers page actually paginates. Only write pagination logic when pagination controls exist on the page, targeting the real controls you observe rather than guessing.
 5. For this verification page, the expected job listing count is ${expectedJobCount}.
 6. Remove noisy debug logging once extraction works, verify the clean script runs and returns ${expectedJobCount} genuine job titles, then call \`complete\`.`;
 }
