@@ -1,10 +1,17 @@
-/** CLI entry point for the experimental single-buffer Vercel AI SDK extractor harness. */
+/**
+ * CLI entry point for running the experimental single-buffer extractor harness
+ * against the hardcoded Nanaimo careers page.
+ *
+ * Wraps the harness run in Langfuse telemetry, tears down the dedicated `camou`
+ * browser session in `finally`, prints the final authored TypeScript script to
+ * stdout on completion, and exits nonzero if the step budget is exhausted
+ * before `complete` succeeds.
+ */
 
 import { withRootTrace, withTelemetry } from "../integrations/telemetry/index.ts";
 import { errorDetail, logger } from "../logger.ts";
 import { fail } from "../runtime.ts";
-import { createCamouBrowser } from "./camou-browser.ts";
-import { runPrototypeHarness } from "./harness.ts";
+import { createCamouBrowser, runPrototypeHarness } from "./index.ts";
 
 const TARGET_URL = "https://www.nanaimo.ca/your-government/careers/job-postings";
 const EXPECTED_JOB_COUNT = 15;
@@ -31,7 +38,6 @@ async function main(): Promise<void> {
               completed: harnessResult.completed,
               steps: harnessResult.steps,
               jobCount: harnessResult.jobs.length,
-              summary: harnessResult.summary,
             },
           });
           return harnessResult;
