@@ -173,6 +173,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   const timedOut = await evaluateBuffer(
     `import type { BrowserApi, Job } from "./harness.ts";
 export default async function extract(browser: BrowserApi): Promise<Job[]> {
+  console.log("before-timeout");
   await browser.eval("hang");
   await browser.click("@e1").catch(() => {});
   return [];
@@ -190,6 +191,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
   assert.equal(timedOut.ok, false);
   assert.equal(timedOut.phase, "runtime");
   assert.match(timedOut.error, /timed out/i);
+  assert.match(timedOut.logs, /before-timeout/);
 
   releaseHang.resolve("done");
   await delay(10);

@@ -150,7 +150,6 @@ async function executeScriptModule(
 ): Promise<RunFeedback> {
   let aborted = false;
   const guardedBrowser = createGuardedBrowser(browser, (): boolean => aborted);
-  let capturedLogs = "";
 
   try {
     const captured = await withCapturedConsole(maxLogBytes, async () => {
@@ -165,25 +164,25 @@ async function executeScriptModule(
       return outcome.value;
     });
 
-    capturedLogs = captured.logs;
-    const parsed = jobListSchema.safeParse(captured.result);
+    if (!captured.ok) {
+      const detail = errorDetail(captured.error);
+      logger.debug("prototype script failed at runtime.", { error: detail });
+      return { ok: false, phase: "runtime", error: detail, logs: captured.logs };
+    }
+
+    const parsed = jobListSchema.safeParse(captured.value);
     if (!parsed.success) {
       logger.debug("prototype script returned invalid Job[] output.");
       return {
         ok: false,
         phase: "runtime",
         error: `Script returned an invalid Job[] value: ${parsed.error.message}`,
-        logs: capturedLogs,
+        logs: captured.logs,
       };
     }
 
     logger.debug("prototype script executed cleanly.", { jobCount: parsed.data.length });
-    return { ok: true, jobs: parsed.data, jobCount: parsed.data.length, logs: capturedLogs };
-  } catch (error: unknown) {
-    aborted = true;
-    const detail = errorDetail(error);
-    logger.debug("prototype script failed at runtime.", { error: detail });
-    return { ok: false, phase: "runtime", error: detail, logs: capturedLogs };
+    return { ok: true, jobs: parsed.data, jobCount: parsed.data.length, logs: captured.logs };
   } finally {
     aborted = true;
   }
