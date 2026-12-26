@@ -223,7 +223,7 @@ test("runPrototypeHarness gates complete on current verified buffer and expected
 
       const callIndex = model.doGenerateCalls.length;
       if (callIndex === 1) {
-        return toolCallStep("c1", "complete", {});
+        return toolCallStep("c1", "complete", { summary: "too early" });
       }
       if (callIndex === 2) {
         return toolCallStep("c2", "write", {
@@ -235,7 +235,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
         });
       }
       if (callIndex === 3) {
-        return toolCallStep("c3", "complete", {});
+        return toolCallStep("c3", "complete", { summary: "wrong count" });
       }
       if (callIndex === 4) {
         failNextReset = true;
@@ -245,7 +245,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
         });
       }
       if (callIndex === 5) {
-        return toolCallStep("c5", "complete", {});
+        return toolCallStep("c5", "complete", { summary: "unverified edit" });
       }
       if (callIndex === 6) {
         return toolCallStep("c6", "edit", {
@@ -253,7 +253,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
           replacement: "Job B Verified",
         });
       }
-      return toolCallStep("c7", "complete", {});
+      return toolCallStep("c7", "complete", { summary: "extracted both jobs" });
     },
   });
 
@@ -267,6 +267,7 @@ export default async function extract(browser: BrowserApi): Promise<Job[]> {
 
   assert.equal(result.completed, true);
   assert.equal(result.steps, 7);
+  assert.equal(result.summary, "extracted both jobs");
   assert.deepEqual(result.jobs, [{ title: "Job A" }, { title: "Job B Verified" }]);
   assert.match(result.script, /Job B Verified/);
   assert.equal(observedToolResults[0]?.accepted, false);

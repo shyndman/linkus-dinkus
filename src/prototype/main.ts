@@ -38,6 +38,7 @@ async function main(): Promise<void> {
               completed: harnessResult.completed,
               steps: harnessResult.steps,
               jobCount: harnessResult.jobs.length,
+              summary: harnessResult.summary,
             },
           });
           return harnessResult;
@@ -57,6 +58,7 @@ async function main(): Promise<void> {
     logger.info("prototype harness completed.", {
       steps: result.steps,
       jobCount: result.jobs.length,
+      summary: result.summary,
     });
     process.stdout.write(`${result.script.trimEnd()}\n`);
   } finally {
