@@ -61,15 +61,8 @@ type LoopState = {
 };
 
 type RunToolResult =
-  | Readonly<{
-      ok: true;
-      jobs: readonly Job[];
-      jobCount: number;
-      expectedJobCount: number;
-      logs: string;
-    }>
-  | Readonly<{ ok: false; phase: "typecheck"; diagnostics: string }>
-  | Readonly<{ ok: false; phase: "runtime"; error: string; logs: string }>;
+  | (Extract<RunFeedback, { ok: true }> & Readonly<{ expectedJobCount: number }>)
+  | Exclude<RunFeedback, { ok: true }>;
 
 /**
  * Runs the single-buffer Vercel AI SDK loop until `complete` passes validation

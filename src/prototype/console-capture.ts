@@ -3,14 +3,18 @@
  *
  * Intercepts `console.{log,info,warn,error,debug}` for the duration of an
  * in-process script run so debug output is returned to the model as tool
- * feedback without corrupting the harness's stdout or flooding the context
- * window past the configured byte cap.
+ * feedback—even when the script throws or times out—without corrupting the
+ * harness's stdout or flooding the context window past the configured byte cap.
  */
 
 import { format } from "node:util";
 
 /** Default byte cap on captured script console output returned to the agent per run. */
 export const MAX_CAPTURED_LOG_BYTES = 20_000;
+
+type CapturedConsoleOutcome<T> =
+  | Readonly<{ ok: true; value: T; logs: string }>
+  | Readonly<{ ok: false; error: unknown; logs: string }>;
 
 type LogCollector = Readonly<{
   append: (level: string, args: readonly unknown[]) => void;
@@ -24,7 +28,7 @@ type LogCollector = Readonly<{
 export async function withCapturedConsole<T>(
   maxBytes: number,
   callback: () => Promise<T>,
-): Promise<Readonly<{ result: T; logs: string }>> {
+): Promise<CapturedConsoleOutcome<T>> {
   const collector = createLogCollector(maxBytes);
   const original = {
     log: console.log,
@@ -41,8 +45,10 @@ export async function withCapturedConsole<T>(
   console.debug = (...args: unknown[]): void => collector.append("debug", args);
 
   try {
-    const result = await callback();
-    return { result, logs: collector.read() };
+    const value = await callback();
+    return { ok: true, value, logs: collector.read() };
+  } catch (error: unknown) {
+    return { ok: false, error, logs: collector.read() };
   } finally {
     Object.assign(console, original);
   }
